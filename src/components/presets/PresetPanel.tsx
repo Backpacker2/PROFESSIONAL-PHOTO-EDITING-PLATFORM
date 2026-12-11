@@ -72,9 +72,11 @@ export function PresetPanel() {
 
   const applyAt = async (preset: Preset, base: DevelopSettings, amount: number) => {
     const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
+    const before = useDevelop.getState().doc?.updatedAt;
     await apply(applyPreset(base, preset, amount, analysis ?? undefined), label);
     const updatedAt = useDevelop.getState().doc?.updatedAt;
-    if (updatedAt !== undefined) setApplied({ preset, base, amount, updatedAt });
+    // No history step means the preset changed nothing: there is no amount to adjust.
+    if (updatedAt !== undefined && updatedAt !== before) setApplied({ preset, base, amount, updatedAt });
   };
 
   const rename = async (preset: Preset) => {

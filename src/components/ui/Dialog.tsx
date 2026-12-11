@@ -5,6 +5,9 @@ import { useEffect, useRef, type ReactNode } from "react";
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 import { IconButton } from "./Button";
 
+/** Open dialogs, oldest first. */
+const openDialogs: (HTMLDivElement | null)[] = [];
+
 /** Modal dialog. Escape and the close button call `onClose`. */
 export function Dialog({
   title,
@@ -33,7 +36,10 @@ export function Dialog({
       el ? [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((f) => !f.hasAttribute("disabled") && f.offsetParent !== null) : [];
     // Respect an autoFocus field inside the dialog; otherwise focus the first control after the header.
     if (el && !el.contains(document.activeElement)) (focusable()[1] ?? focusable()[0] ?? el).focus();
+    openDialogs.push(el);
     const onKey = (e: KeyboardEvent) => {
+      // With stacked dialogs only the topmost one reacts to keys.
+      if (openDialogs[openDialogs.length - 1] !== el) return;
       if (e.key === "Escape") close.current();
       if (e.key !== "Tab" || !el) return;
       const items = focusable();
@@ -54,6 +60,7 @@ export function Dialog({
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
+      openDialogs.splice(openDialogs.lastIndexOf(el), 1);
       previous?.focus?.();
     };
   }, []);

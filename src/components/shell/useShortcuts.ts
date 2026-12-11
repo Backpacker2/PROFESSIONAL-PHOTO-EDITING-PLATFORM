@@ -66,7 +66,7 @@ export function useShortcuts(photos: Photo[], onOpen: (photo: Photo) => void, on
         // Copies the photo open in Develop; in the Library it would not be the selected photo.
         if (view.module === "develop") develop.copySettings(QUICK_COPY_GROUPS);
       } else if (mod && e.shiftKey && key === "v") {
-        void pasteSettings(view.selection);
+        pasteSettings(view.selection).catch((error) => console.error("Pasting settings failed:", error));
       } else if (mod && key === "a") {
         view.selectAll(photos.map((p) => p.id));
       } else if (mod && key === "'") {

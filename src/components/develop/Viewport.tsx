@@ -7,7 +7,7 @@ import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from
 import { defaultSettingsFor } from "@/modules/develop/settings";
 import { deepEqual } from "@/lib/deepEqual";
 import { useDevelop } from "@/state/developStore";
-import { schedulePreviewSave } from "@/state/thumbnails";
+import { previewsAreStale, schedulePreviewSave } from "@/state/thumbnails";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
 
@@ -94,6 +94,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const histogramTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Photo id whose committed edit still has to be captured for its thumbnail. */
   const pendingCapture = useRef<string | null>(null);
+  /** Bumped to render (and so capture) again when a capture is requested without a settings change. */
+  const [captureRequest, setCaptureRequest] = useState(0);
   useEffect(() => {
     const r = renderer.current;
     if (!r || !source || !settings) return;
@@ -125,7 +127,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
           deepEqual(settings, state.doc.settings)
         ) {
           const pixels = r.readPixels();
-          if (pixels) schedulePreviewSave(state.photo.id, pixels);
+          if (pixels) schedulePreviewSave(state.photo.id, pixels, state.doc.updatedAt);
           pendingCapture.current = null;
         }
       } catch (e) {
@@ -139,19 +141,31 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       }, HISTOGRAM_DELAY_MS);
     });
     return () => cancelAnimationFrame(frame);
-  }, [source, settings, preview, showBefore, setHistogram]);
+  }, [source, settings, preview, showBefore, setHistogram, captureRequest]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
-  // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit.
+  // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
+  // its stored previews may be out of date (settings pasted from another photo): then capture too.
   const seenDoc = useRef<{ photoId: string | null; version: number }>({ photoId: null, version: 0 });
   useEffect(() => {
     const previous = seenDoc.current;
     seenDoc.current = { photoId, version: docVersion };
-    if (photoId && previous.photoId === photoId && previous.version !== 0 && docVersion !== previous.version) {
-      pendingCapture.current = photoId;
-    } else if (previous.photoId !== photoId) {
-      pendingCapture.current = null;
+    if (previous.photoId !== photoId) pendingCapture.current = null;
+    if (!photoId || docVersion === 0) return;
+    if (previous.photoId === photoId && previous.version !== 0) {
+      if (docVersion !== previous.version) pendingCapture.current = photoId;
+      return;
     }
+    // The edit document of a newly opened photo just loaded.
+    const { doc, photo } = useDevelop.getState();
+    if (!doc || doc.photoId !== photoId) return;
+    void previewsAreStale(doc, photo?.kind === "raw")
+      .then((stale) => {
+        if (!stale || seenDoc.current.photoId !== photoId || seenDoc.current.version !== docVersion) return;
+        pendingCapture.current = photoId;
+        setCaptureRequest((n) => n + 1);
+      })
+      .catch(() => undefined);
   }, [docVersion, photoId]);
 
   const fitScale = outSize[0] && box[0] ? Math.min(box[0] / outSize[0], box[1] / outSize[1]) * 0.96 : 1;

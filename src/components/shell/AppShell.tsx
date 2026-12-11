@@ -75,6 +75,8 @@ export function AppShell() {
   useShortcuts(photos, onOpen, onHelp);
 
   const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
+  /** Drops inside a dialog (e.g. the preset import drop zone) belong to that dialog. */
+  const inDialog = (e: DragEvent) => e.target instanceof Element && e.target.closest('[role="dialog"]') !== null;
   // dragenter/dragleave fire for every child element; a counter tells when the drag left the app.
   const dragDepth = useRef(0);
   const onDrop = async (e: DragEvent) => {
@@ -83,7 +85,7 @@ export function AppShell() {
     e.preventDefault();
     dragDepth.current = 0;
     setDropping(false);
-    if (importing !== undefined) return; // the open dialog handles drops on its own drop zone
+    if (importing !== undefined || inDialog(e)) return; // dialogs handle drops on their own drop zones
     setImporting(await collectFromDataTransfer(e.dataTransfer));
   };
 
@@ -107,7 +109,7 @@ export function AppShell() {
       onDragEnter={(e) => {
         if (!hasFiles(e)) return;
         dragDepth.current++;
-        if (importing === undefined) setDropping(true);
+        setDropping(importing === undefined && !inDialog(e));
       }}
       onDragOver={(e) => {
         if (hasFiles(e)) e.preventDefault();

@@ -16,6 +16,11 @@ export interface StoredPreviews {
   thumbnail: Blob;
   /** Larger JPEG for fast loupe display before the full image is decoded (long side ≈ 1600 px). */
   preview: Blob;
+  /**
+   * `updatedAt` of the edit document these previews were rendered from. Absent for previews
+   * made at import, which show the unedited original.
+   */
+  renderedFrom?: number;
 }
 
 export interface StoredFile {

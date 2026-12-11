@@ -119,7 +119,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
     async open(photo) {
       if (get().photo?.id === photo.id && get().status !== "error") return;
       const token = ++openToken;
-      set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null });
+      set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null, saveError: null });
       try {
         const db = await getDb();
         const doc = (await getEdit(db, photo.id)) ?? edits.createEditDocument(photo.id, photo.kind === "raw");
@@ -150,7 +150,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
 
     close() {
       openToken++;
-      set({ photo: null, status: "idle", doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null });
+      set({ photo: null, status: "idle", doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null, saveError: null });
     },
 
     change(path, value) {

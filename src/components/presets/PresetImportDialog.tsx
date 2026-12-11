@@ -65,6 +65,7 @@ export function PresetImportDialog({ onClose }: { onClose(): void }) {
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
+            e.stopPropagation(); // not a photo import
             setDragging(false);
             void read(Array.from(e.dataTransfer.files));
           }}

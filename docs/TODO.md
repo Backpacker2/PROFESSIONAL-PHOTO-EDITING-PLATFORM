@@ -68,7 +68,7 @@ Only tick a box when the feature works and has a test.
 ## Phase 6 — Professional tools
 - [ ] Masks: brush, linear, radial, colour range, luminance range; add/subtract/intersect/invert, feather, density, opacity
 - [ ] Healing: spot heal, clone, content-aware removal, red-eye
-- [~] Batch: copy/paste settings with selectable groups (e2e), rating/flag/label/keywords on the selection — batch rename pending; pasted photos get new thumbnails only when opened
+- [~] Batch: copy/paste settings with selectable groups (e2e), rating/flag/label/keywords on the selection — batch rename pending; a photo that received pasted settings gets a new thumbnail when it is next opened in Develop (e2e)
 - [~] History, snapshots, virtual copies, reset — e2e tested; before/after built but not covered by a test; split view pending
 - [ ] HDR merge (alignment, exposure fusion, deghosting)
 - [ ] Panorama (feature matching, homography, projection, blending, auto-crop)

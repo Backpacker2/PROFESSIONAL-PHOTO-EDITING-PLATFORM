@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { getPreviews, putPreviews } from "@/modules/catalog/repository";
+import { isEdited, type EditDocument } from "@/modules/develop/editDocument";
 import { THUMBNAIL_SIZE, PREVIEW_SIZE } from "@/modules/import/decode";
 import { getDb } from "./db";
 
@@ -109,8 +110,13 @@ async function encodeJpeg(source: CanvasImageSource, width: number, height: numb
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("JPEG encoding failed."))), "image/jpeg", 0.88));
 }
 
-/** Stores new thumbnail + preview JPEGs rendered from an edited image (sRGB RGBA pixels). */
-export async function savePreviewsFromPixels(photoId: string, pixels: { data: Uint8ClampedArray; width: number; height: number }): Promise<void> {
+type Pixels = { data: Uint8ClampedArray; width: number; height: number };
+
+/**
+ * Stores new thumbnail + preview JPEGs rendered from an edited image (sRGB RGBA pixels).
+ * `renderedFrom` is the `updatedAt` of the edit document the pixels show.
+ */
+export async function savePreviewsFromPixels(photoId: string, pixels: Pixels, renderedFrom: number): Promise<void> {
   const canvas = document.createElement("canvas");
   canvas.width = pixels.width;
   canvas.height = pixels.height;
@@ -121,7 +127,7 @@ export async function savePreviewsFromPixels(photoId: string, pixels: { data: Ui
     encodeJpeg(canvas, pixels.width, pixels.height, THUMBNAIL_SIZE),
     encodeJpeg(canvas, pixels.width, pixels.height, PREVIEW_SIZE),
   ]);
-  await putPreviews(await getDb(), { photoId, thumbnail, preview });
+  await putPreviews(await getDb(), { photoId, thumbnail, preview, renderedFrom });
   forgetPreviews(photoId);
 }
 
@@ -134,7 +140,7 @@ const pendingSaves = new Map<string, ReturnType<typeof setTimeout>>();
  * Per photo, only the latest capture is encoded. The timer is independent of any component,
  * so leaving Develop or switching photos does not lose the update.
  */
-export function schedulePreviewSave(photoId: string, pixels: { data: Uint8ClampedArray; width: number; height: number }): void {
+export function schedulePreviewSave(photoId: string, pixels: Pixels, renderedFrom: number): void {
   const copy = { data: new Uint8ClampedArray(pixels.data), width: pixels.width, height: pixels.height };
   const previous = pendingSaves.get(photoId);
   if (previous) clearTimeout(previous);
@@ -142,7 +148,19 @@ export function schedulePreviewSave(photoId: string, pixels: { data: Uint8Clampe
     photoId,
     setTimeout(() => {
       pendingSaves.delete(photoId);
-      savePreviewsFromPixels(photoId, copy).catch((error) => console.error("Could not update the preview of a photo:", error));
+      savePreviewsFromPixels(photoId, copy, renderedFrom).catch((error) => console.error("Could not update the preview of a photo:", error));
     }, PREVIEW_SAVE_DELAY_MS),
   );
+}
+
+/**
+ * True when a photo's stored previews do not show its current edit, e.g. after settings were
+ * pasted onto it from another photo. Develop then captures new ones when the photo is opened.
+ */
+export async function previewsAreStale(doc: EditDocument, isRaw: boolean): Promise<boolean> {
+  if (pendingSaves.has(doc.photoId)) return false;
+  const previews = await getPreviews(await getDb(), doc.photoId);
+  if (!previews) return true;
+  if (previews.renderedFrom !== undefined) return previews.renderedFrom !== doc.updatedAt;
+  return isEdited(doc, isRaw);
 }

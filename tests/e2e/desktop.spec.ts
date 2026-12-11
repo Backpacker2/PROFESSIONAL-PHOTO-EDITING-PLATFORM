@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { CR2, FIXTURES, importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
 
@@ -232,4 +232,58 @@ test("switching photos in Develop never stores one photo's image as another's th
   await expect(page.getByTestId("develop-canvas")).toBeVisible();
   await page.waitForTimeout(2500); // longer than the thumbnail save delay
   await expect(thumbB).toHaveAttribute("src", before!);
+});
+
+test("a photo that received pasted settings in the Library gets a new thumbnail when opened", async ({ page }) => {
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  const grid = page.getByTestId("photo-grid");
+  const tiles = grid.locator("[data-photo-id]");
+  const idB = await tiles.nth(1).getAttribute("data-photo-id");
+  const tileB = grid.locator(`[data-photo-id="${idB}"]`);
+  await expect(tileB.locator("img")).toHaveAttribute("src", /blob:/);
+  const original = (await tileB.locator("img").getAttribute("src"))!;
+
+  // Edit and copy photo A in Develop.
+  await tiles.first().dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("slider", { name: /^Exposure/ }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.getByTestId("copy-settings").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Copy" }).click();
+
+  // Paste onto B in the Library, where B is never rendered with its new settings.
+  await page.getByTestId("module-library").click();
+  await tileB.click();
+  await page.keyboard.press("Control+Shift+V");
+  await expect(grid.getByLabel("Edited")).toHaveCount(2);
+  await page.waitForTimeout(2500); // longer than the thumbnail save delay
+  await expect(tileB.locator("img")).toHaveAttribute("src", original);
+
+  // Opening B renders its edit and stores a new thumbnail.
+  await tileB.dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+  await page.getByTestId("module-library").click();
+  await expect(tileB.locator("img")).not.toHaveAttribute("src", original, { timeout: 15_000 });
+});
+
+test("dropping preset files on the preset import dialog does not start a photo import", async ({ page }) => {
+  await importFiles(page, [JPEG_A]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Import presets" }).click();
+
+  const xmp = readFileSync(`${FIXTURES}/presets/lightroom-classic-warm-film.xmp`, "utf8");
+  const dataTransfer = await page.evaluateHandle((text) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], "warm-film.xmp", { type: "application/rdf+xml" }));
+    return dt;
+  }, xmp);
+  const zone = page.getByRole("dialog").getByText("Drop XMP, DNG, LRTemplate, ZIP or .pepreset files here");
+  await zone.dispatchEvent("dragenter", { dataTransfer });
+  await zone.dispatchEvent("dragover", { dataTransfer });
+  await expect(page.getByText("Drop photos or folders to import")).toHaveCount(0);
+  await zone.dispatchEvent("drop", { dataTransfer });
+
+  await expect(page.getByRole("dialog")).toContainText("Warm Film 01");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
 });
