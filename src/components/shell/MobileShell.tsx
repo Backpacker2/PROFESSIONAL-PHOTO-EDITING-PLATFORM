@@ -13,6 +13,7 @@ import { PhotoGrid } from "../library/PhotoGrid";
 import { SourcesPanel } from "../library/SourcesPanel";
 import { PresetPanel } from "../presets/PresetPanel";
 import { IconButton } from "../ui/Button";
+import { SectionScope } from "../ui/Section";
 import { exportSelection } from "./photoActions";
 import { Icon, type IconName } from "../ui/Icon";
 import type { ShellProps } from "./AppShell";
@@ -51,73 +52,75 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
       ];
 
   return (
-    <div className="flex h-full flex-col" data-testid="mobile-shell">
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-panel px-2 pt-[env(safe-area-inset-top)]">
-        {develop ? (
-          <>
-            <IconButton icon="chevronLeft" label="Previous photo" onClick={() => onStep(-1)} />
-            <span className="min-w-0 flex-1 truncate text-center text-xs text-dim">{active?.fileName}</span>
-            <IconButton icon="chevronRight" label="Next photo" onClick={() => onStep(1)} />
-            <IconButton icon="undo" label="Undo" disabled={!doc || !canUndo(doc)} onClick={() => void undo()} />
-            <IconButton icon="redo" label="Redo" disabled={!doc || !canRedo(doc)} onClick={() => void redo()} />
-            <IconButton icon="export" label="Export" onClick={exportSelection} />
-          </>
-        ) : (
-          <>
-            <span className="flex-1 truncate text-xs font-semibold tracking-[0.18em] text-dim">LIBRARY</span>
-            <span className="text-xs text-faint" data-testid="photo-count">
-              {photos.length} photo{photos.length === 1 ? "" : "s"}
-            </span>
-            <IconButton icon="export" label="Export" disabled={!activeId} onClick={exportSelection} />
-          </>
-        )}
-      </header>
+    <SectionScope value="mobile">
+      <div className="flex h-full flex-col" data-testid="mobile-shell">
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-panel px-2 pt-[env(safe-area-inset-top)]">
+          {develop ? (
+            <>
+              <IconButton icon="chevronLeft" label="Previous photo" onClick={() => onStep(-1)} />
+              <span className="min-w-0 flex-1 truncate text-center text-xs text-dim">{active?.fileName}</span>
+              <IconButton icon="chevronRight" label="Next photo" onClick={() => onStep(1)} />
+              <IconButton icon="undo" label="Undo" disabled={!doc || !canUndo(doc)} onClick={() => void undo()} />
+              <IconButton icon="redo" label="Redo" disabled={!doc || !canRedo(doc)} onClick={() => void redo()} />
+              <IconButton icon="export" label="Export" onClick={exportSelection} />
+            </>
+          ) : (
+            <>
+              <span className="flex-1 truncate text-xs font-semibold tracking-[0.18em] text-dim">LIBRARY</span>
+              <span className="text-xs text-faint" data-testid="photo-count">
+                {photos.length} photo{photos.length === 1 ? "" : "s"}
+              </span>
+              <IconButton icon="export" label="Export" disabled={!activeId} onClick={exportSelection} />
+            </>
+          )}
+        </header>
 
-      <main className="relative min-h-0 flex-1">
-        {develop ? (
-          <Viewport onSwipe={onStep} />
-        ) : photos.length === 0 ? (
-          <div className="flex h-full items-center justify-center p-6 text-center text-sm text-dim">No photos here yet. Tap Import to add photos.</div>
-        ) : (
-          <PhotoGrid photos={photos} stackSizes={stackSizes} onOpen={onOpen} />
-        )}
-        {sheet && (
-          <>
-            <button type="button" aria-label="Close panel" className="absolute inset-0 z-10 bg-black/40" onClick={() => setSheet(null)} />
-            <section
-              className="absolute inset-x-0 bottom-0 z-20 max-h-[65%] overflow-y-auto rounded-t-xl border-t border-line bg-panel shadow-2xl motion-safe:animate-[sheet-up_160ms_ease-out]"
-              aria-label={sheet}
-              data-testid="mobile-sheet"
+        <main className="relative min-h-0 flex-1">
+          {develop ? (
+            <Viewport onSwipe={onStep} />
+          ) : photos.length === 0 ? (
+            <div className="flex h-full items-center justify-center p-6 text-center text-sm text-dim">No photos here yet. Tap Import to add photos.</div>
+          ) : (
+            <PhotoGrid photos={photos} stackSizes={stackSizes} onOpen={onOpen} />
+          )}
+          {sheet && (
+            <>
+              <button type="button" aria-label="Close panel" className="absolute inset-0 z-10 bg-black/40" onClick={() => setSheet(null)} />
+              <section
+                className="absolute inset-x-0 bottom-0 z-20 max-h-[65%] overflow-y-auto rounded-t-xl border-t border-line bg-panel shadow-2xl motion-safe:animate-[sheet-up_160ms_ease-out]"
+                aria-label={sheet}
+                data-testid="mobile-sheet"
+              >
+                <div className="sticky top-0 z-10 flex justify-center bg-panel py-1.5">
+                  <span className="h-1 w-10 rounded-full bg-line-strong" />
+                </div>
+                {sheet === "sources" && <SourcesPanel />}
+                {sheet === "info" && <InfoPanel photo={active} selection={selection} />}
+                {sheet === "adjust" && <DevelopPanel />}
+                {sheet === "presets" && <PresetPanel />}
+                {sheet === "history" && <HistoryPanel />}
+              </section>
+            </>
+          )}
+        </main>
+
+        <nav className="flex h-14 shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]" aria-label="Main">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              disabled={tab.disabled}
+              onClick={tab.onClick}
+              aria-pressed={tab.active}
+              className={`flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] disabled:opacity-30 ${tab.active ? "text-accent" : "text-dim"}`}
+              data-testid={`tab-${tab.id}`}
             >
-              <div className="sticky top-0 z-10 flex justify-center bg-panel py-1.5">
-                <span className="h-1 w-10 rounded-full bg-line-strong" />
-              </div>
-              {sheet === "sources" && <SourcesPanel />}
-              {sheet === "info" && <InfoPanel photo={active} selection={selection} />}
-              {sheet === "adjust" && <DevelopPanel />}
-              {sheet === "presets" && <PresetPanel />}
-              {sheet === "history" && <HistoryPanel />}
-            </section>
-          </>
-        )}
-      </main>
-
-      <nav className="flex h-14 shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]" aria-label="Main">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            disabled={tab.disabled}
-            onClick={tab.onClick}
-            aria-pressed={tab.active}
-            className={`flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] disabled:opacity-30 ${tab.active ? "text-accent" : "text-dim"}`}
-            data-testid={`tab-${tab.id}`}
-          >
-            <Icon name={tab.icon} size={20} />
-            {tab.label}
-          </button>
-        ))}
-      </nav>
-    </div>
+              <Icon name={tab.icon} size={20} />
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+    </SectionScope>
   );
 }

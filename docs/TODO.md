@@ -59,11 +59,11 @@ Only tick a box when the feature works and has a test.
 
 ## Phase 5 — Workspaces & workflows
 - [x] 10 default workspaces (desktop) — layout model unit tested; switching e2e tested
-- [~] Custom workspaces: add/remove/move/collapse/pin panels, widths, save/duplicate/rename/delete — e2e tested (pin, hide, move, rename, reload, delete); panel order is changed with buttons, not drag-and-drop; workspaces apply to the desktop layout only (mobile uses its own sheets)
-- [x] Configurable keyboard shortcuts — keymap unit tested; reassign with conflict handling, persistence and reset e2e tested
-- [ ] Workflow builder (visual step list, drag to reorder)
-- [ ] Workflow runner with automatic/manual steps
-- [ ] Workflow library: import/export/duplicate/reset
+- [~] Custom workspaces: add/remove/move/collapse/pin panels, widths, save/duplicate/rename/delete — e2e tested (pin, hide, move, rename, reload incl. layout, delete); pinning a panel pins all its sections; panel order is changed with buttons, not drag-and-drop; workspaces apply to the desktop layout only (mobile sections keep their own state and are never pinned)
+- [x] Configurable keyboard shortcuts — keymap unit tested (incl. reset taking keys back without conflicts); reassign, persistence and reset e2e tested; the workspace select hands the keyboard back after a choice (e2e tested)
+- [~] Workflow builder: step list with per-step options, reorder with arrows (e2e tested) or drag-and-drop (HTML5, not e2e tested), "ask before running" per automatic step — desktop only (no entry point in the mobile layout yet)
+- [x] Workflow runner: manual steps (import, cull, develop) hand control to the user with Continue/Skip; automatic steps (filter, preset, rating, flag, label, keywords, album, export) run on the photo set; log and errors — model unit tested, Quick cull and a custom workflow e2e tested. A run lives while the app is open; it is not resumed after a reload
+- [x] Workflow library: four built-ins, new/edit/duplicate/delete, reset an edited built-in, import/export `.peworkflow` files — file format unit tested; export → import and persistence e2e tested
 
 ## Phase 6 — Professional tools
 - [ ] Masks: brush, linear, radial, colour range, luminance range; add/subtract/intersect/invert, feather, density, opacity

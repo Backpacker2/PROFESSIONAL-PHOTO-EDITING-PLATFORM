@@ -13,13 +13,19 @@ test("built-in workspaces change the layout; a customised one is saved, survives
   const right = page.getByTestId("right-panel");
   const sections = right.locator("[data-section]");
 
-  // Focus: no left column, no filmstrip, Basic pinned at the top.
+  // Focus: no left column, no filmstrip, Basic pinned at the top. (Clicking the select focuses
+  // it; selectOption alone would not.)
+  await select.focus();
   await select.selectOption({ label: "Focus (minimal)" });
   await expect(page.getByTestId("left-panel")).toHaveCount(0);
   await expect(page.getByTestId("filmstrip")).toHaveCount(0);
   await expect(sections.first()).toHaveAttribute("data-section", "basic");
   await expect(right.getByRole("button", { name: /^Basic/ })).toBeDisabled();
   await expect(right.locator('[data-section="toneCurve"]')).toHaveCount(0);
+  // The select gives the keyboard back: P picks the photo instead of jumping to "Portrait".
+  await expect(select).not.toBeFocused();
+  await page.keyboard.press("p");
+  await expect(select.locator("option:checked")).toHaveText("Focus (minimal)");
 
   // Essentials: every panel, both columns, filmstrip.
   await select.selectOption({ label: "Essentials" });
@@ -45,6 +51,10 @@ test("built-in workspaces change the layout; a customised one is saved, survives
   await page.reload();
   await expect(page.getByText("Opening catalog…")).toHaveCount(0, { timeout: 60_000 });
   await expect(select.locator("option:checked")).toHaveText("My grading");
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  await expect(sections.first()).toHaveAttribute("data-section", "toneCurve");
+  await expect(right.locator('[data-section="effects"]')).toHaveCount(0);
+  await expect(page.getByTestId("left-panel").locator('[data-section="detail"]')).toHaveCount(1);
 
   // Built-in workspaces are untouched; deleting the custom one returns to Essentials.
   await select.selectOption({ label: "Essentials" });

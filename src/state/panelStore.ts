@@ -34,10 +34,14 @@ export const usePanels = create<PanelState>()(
   ),
 );
 
-/** Hook returning [open, toggle, pinned] for one section. */
-export function useSection(id: string): [boolean, () => void, boolean] {
-  const pinned = usePanels((s) => s.pinned.includes(id));
-  const open = usePanels((s) => s.open[id] ?? DEFAULT_OPEN.has(id));
+/**
+ * Hook returning [open, toggle, pinned] for one section. Workspaces only shape the desktop
+ * layout: on mobile, sections keep their own expanded state and are never pinned.
+ */
+export function useSection(id: string, scope: "desktop" | "mobile" = "desktop"): [boolean, () => void, boolean] {
+  const key = scope === "mobile" ? `mobile:${id}` : id;
+  const pinned = usePanels((s) => scope === "desktop" && s.pinned.includes(id));
+  const open = usePanels((s) => s.open[key] ?? DEFAULT_OPEN.has(id));
   const toggle = usePanels((s) => s.toggle);
-  return [pinned || open, () => toggle(id), pinned];
+  return [pinned || open, () => toggle(key), pinned];
 }

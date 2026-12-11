@@ -29,6 +29,19 @@ export const PANELS = {
 } as const satisfies Record<string, { title: string; module: AppModule }>;
 
 export type PanelId = keyof typeof PANELS;
+
+/** The collapsible sections inside a panel, where they differ from the panel id itself. */
+const PANEL_SECTIONS: Partial<Record<PanelId, readonly string[]>> = {
+  sources: ["sources", "folders", "albums"],
+  info: ["info", "metadata"],
+  history: ["snapshots", "history"],
+  copyPaste: [],
+};
+
+/** Section ids of the given panels (pinning or expanding a panel covers all its sections). */
+export function sectionsOf(panels: readonly PanelId[]): string[] {
+  return panels.flatMap((p) => PANEL_SECTIONS[p] ?? [p]);
+}
 export type Column = "left" | "right";
 export const PANEL_IDS = Object.keys(PANELS) as PanelId[];
 

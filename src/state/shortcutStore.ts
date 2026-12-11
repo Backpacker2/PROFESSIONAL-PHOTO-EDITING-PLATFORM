@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { assignCombo, removeCombo, resolveKeymap, sanitizeOverrides, type Keymap, type KeymapOverrides, type ShortcutId } from "@/modules/shortcuts/keymap";
+import { assignCombo, removeCombo, resetCommandCombos, resolveKeymap, sanitizeOverrides, type Keymap, type KeymapOverrides, type ShortcutId } from "@/modules/shortcuts/keymap";
 
 /** The user's keyboard shortcut changes (stored in the browser). */
 interface ShortcutState {
@@ -30,8 +30,7 @@ export const useShortcutMap = create<ShortcutState>()(
         set({ overrides, keymap: resolveKeymap(overrides) });
       },
       resetCommand(id) {
-        const overrides = { ...get().overrides };
-        delete overrides[id];
+        const overrides = resetCommandCombos(get().overrides, id);
         set({ overrides, keymap: resolveKeymap(overrides) });
       },
       resetAll: () => set({ overrides: {}, keymap: resolveKeymap() }),

@@ -8,6 +8,7 @@ import {
   DEFAULT_WORKSPACE_ID,
   normalizeWorkspace,
   PANEL_IDS,
+  sectionsOf,
   type Workspace,
 } from "@/modules/workspace/workspaces";
 import { usePanels } from "./panelStore";
@@ -38,7 +39,7 @@ export const useWorkspaces = create<WorkspaceState>()(
         const w = allWorkspaces(get().custom).find((x) => x.id === id);
         if (!w) return;
         useView.setState({ leftOpen: w.leftOpen, rightOpen: w.rightOpen, filmstripOpen: w.filmstripOpen, leftWidth: w.leftWidth, rightWidth: w.rightWidth });
-        usePanels.getState().applyLayout(PANEL_IDS, w.expanded, w.pinned);
+        usePanels.getState().applyLayout(sectionsOf(PANEL_IDS), sectionsOf(w.expanded), sectionsOf(w.pinned));
         set({ activeId: id });
       },
 

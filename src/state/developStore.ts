@@ -274,3 +274,34 @@ export async function pasteSettings(photoIds: string[]): Promise<number> {
   }
   return changed;
 }
+
+/**
+ * Applies a develop preset to photos without opening them (batch, workflows). Presets with
+ * Auto Tone need the image statistics, so those photos are decoded for the analysis first.
+ * Returns the number of photos changed.
+ */
+export async function applyPresetToPhotos(photoIds: string[], preset: Preset, amount = 1): Promise<number> {
+  const db = await getDb();
+  const photos = useCatalog.getState().photos;
+  let changed = 0;
+  for (const id of photoIds) {
+    const photo = photos.find((p) => p.id === id);
+    if (!photo) continue;
+    const doc = (await getEdit(db, id)) ?? edits.createEditDocument(id, photo.kind === "raw");
+    let analysis: AutoAnalysis | undefined;
+    if (preset.adaptive?.autoTone) {
+      const original = await getOriginal(db, photo);
+      if (!original) throw new Error(`The original file of ${photo.fileName} is missing.`);
+      analysis = analyzeImage((await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image);
+    }
+    const settings = applyPreset(doc.settings, preset, amount, analysis);
+    if (deepEqual(settings, doc.settings)) continue;
+    const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
+    const next = edits.commitEdit(doc, settings, label);
+    await save(next, photo);
+    changed++;
+    // Keep the open photo in sync when it is one of the targets.
+    if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });
+  }
+  return changed;
+}

@@ -4,8 +4,9 @@ import { canRedo, canUndo } from "@/modules/develop/editDocument";
 import { useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
 import { useState } from "react";
-import { BUILT_IN_WORKSPACES } from "@/modules/workspace/workspaces";
-import { useWorkspaces } from "@/state/workspaceStore";
+import { BUILT_IN_WORKSPACES, visiblePanels } from "@/modules/workspace/workspaces";
+import { useActiveWorkspace, useWorkspaces } from "@/state/workspaceStore";
+import { useWorkflows } from "@/state/workflowStore";
 import { WorkspaceDialog } from "../workspace/WorkspaceDialog";
 import { Button, IconButton } from "../ui/Button";
 import { exportSelection } from "./photoActions";
@@ -13,6 +14,10 @@ import { exportSelection } from "./photoActions";
 /** Application bar: module switch, import, undo/redo and panel toggles. */
 export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void }) {
   const activeModule = useView((s) => s.module);
+  const workspace = useActiveWorkspace();
+  // A column without panels for this module is not shown, so its toggle has nothing to do.
+  const leftEmpty = visiblePanels(workspace, "left", activeModule).length === 0;
+  const rightEmpty = visiblePanels(workspace, "right", activeModule).length === 0;
   const setModule = useView((s) => s.setModule);
   const activeId = useView((s) => s.activeId);
   const leftOpen = useView((s) => s.leftOpen);
@@ -51,6 +56,9 @@ export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void 
       <Button icon="export" onClick={exportSelection} disabled={!activeId} data-testid="open-export" title="Export (Ctrl+Shift+E)">
         Export
       </Button>
+      <Button icon="wand" onClick={() => useWorkflows.getState().openDialog()} data-testid="open-workflows">
+        Workflows
+      </Button>
       <div className="ml-auto flex items-center gap-0.5">
         {activeModule === "develop" && (
           <>
@@ -63,8 +71,12 @@ export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void 
           className="input mr-1 h-7 w-40 py-0"
           aria-label="Workspace"
           value={workspaceId}
-          // Choosing the active workspace again restores its layout.
-          onChange={(e) => applyWorkspace(e.target.value)}
+          onChange={(e) => {
+            applyWorkspace(e.target.value);
+            // Hand the keyboard back to the app: a focused select would swallow the shortcuts
+            // (and arrow keys / letters would switch the workspace again).
+            e.currentTarget.blur();
+          }}
           data-testid="workspace-select"
         >
           <optgroup label="Workspaces">
@@ -86,9 +98,9 @@ export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void 
         </select>
         <IconButton icon="settings" label="Customize workspace" onClick={() => setCustomizing(true)} />
         <IconButton icon="info" label="Keyboard shortcuts (?)" onClick={onHelp} />
-        <IconButton icon="panelLeft" label="Left panel" active={leftOpen} onClick={() => togglePanel("left")} />
+        <IconButton icon="panelLeft" label="Left panel" active={leftOpen && !leftEmpty} disabled={leftEmpty} onClick={() => togglePanel("left")} />
         <IconButton icon="filmstrip" label="Filmstrip" active={filmstripOpen} onClick={() => togglePanel("filmstrip")} />
-        <IconButton icon="panelRight" label="Right panel" active={rightOpen} onClick={() => togglePanel("right")} />
+        <IconButton icon="panelRight" label="Right panel" active={rightOpen && !rightEmpty} disabled={rightEmpty} onClick={() => togglePanel("right")} />
       </div>
       {customizing && <WorkspaceDialog onClose={() => setCustomizing(false)} />}
     </header>

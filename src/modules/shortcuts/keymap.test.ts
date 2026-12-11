@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignCombo, comboFromEvent, commandFor, formatCombo, removeCombo, resolveKeymap, sanitizeOverrides, SHORTCUT_IDS } from "./keymap";
+import { assignCombo, comboFromEvent, commandFor, formatCombo, removeCombo, resetCommandCombos, resolveKeymap, sanitizeOverrides, SHORTCUT_IDS } from "./keymap";
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) => ({
   key: k,
@@ -47,6 +47,15 @@ describe("keymap", () => {
     expect(keymap["photo.export"]).toEqual(["Mod+Shift+E", "P"]);
     expect(keymap["flag.pick"]).toEqual([]);
     expect(commandFor(keymap, "P")).toBe("photo.export");
+  });
+
+  it("resetting a command takes its defaults back from the command that got them", () => {
+    const { overrides } = assignCombo({}, "develop.open", "G");
+    const reset = resolveKeymap(resetCommandCombos(overrides, "library.grid"));
+    expect(reset["library.grid"]).toEqual(["G"]);
+    expect(reset["develop.open"]).toEqual(["D"]);
+    const all = SHORTCUT_IDS.flatMap((id) => reset[id]);
+    expect(new Set(all).size).toBe(all.length);
   });
 
   it("removes combinations and keeps the other defaults", () => {

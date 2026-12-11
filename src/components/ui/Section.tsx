@@ -1,8 +1,11 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { useSection } from "@/state/panelStore";
 import { Icon } from "./Icon";
+
+/** Which layout the sections belong to; the mobile shell provides "mobile". */
+export const SectionScope = createContext<"desktop" | "mobile">("desktop");
 
 /**
  * Collapsible panel section with a header row (Lightroom-style). Its expanded state is kept
@@ -21,7 +24,7 @@ export function Section({
   children: ReactNode;
   testId?: string;
 }) {
-  const [open, toggle, pinned] = useSection(id);
+  const [open, toggle, pinned] = useSection(id, useContext(SectionScope));
   return (
     <section className="border-b border-line" data-testid={testId} data-section={id}>
       <div className="flex h-8 items-center gap-1 pl-2 pr-1">

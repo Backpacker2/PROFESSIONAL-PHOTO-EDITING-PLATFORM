@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILT_IN_WORKSPACES,
+  sectionsOf,
   hiddenPanels,
   normalizeWorkspace,
   PANEL_IDS,
@@ -78,5 +79,11 @@ describe("editing", () => {
   it("covers every panel id", () => {
     expect(PANEL_IDS).toContain("calibration");
     expect(togglePin(w, "calibration")).toBe(w); // hidden panels cannot be pinned
+  });
+});
+
+describe("sectionsOf", () => {
+  it("covers every section inside a panel", () => {
+    expect(sectionsOf(["sources", "basic", "copyPaste", "history"])).toEqual(["sources", "folders", "albums", "basic", "snapshots", "history"]);
   });
 });

@@ -117,6 +117,21 @@ export function removeCombo(overrides: KeymapOverrides, id: ShortcutId, combo: s
   return { ...overrides, [id]: resolveKeymap(overrides)[id].filter((c) => c !== combo) };
 }
 
+/**
+ * Restores a command's default combinations. Like assigning, a default that another command now
+ * uses is taken away from that command, so one key never triggers two commands.
+ */
+export function resetCommandCombos(overrides: KeymapOverrides, id: ShortcutId): KeymapOverrides {
+  const next: KeymapOverrides = { ...overrides };
+  delete next[id];
+  const keymap = resolveKeymap(overrides);
+  for (const combo of SHORTCUT_ACTIONS[id].defaults) {
+    const owner = commandFor(keymap, combo);
+    if (owner && owner !== id) next[owner] = resolveKeymap(next)[owner].filter((c) => c !== combo);
+  }
+  return next;
+}
+
 /** Keeps only known commands with string combinations (for stored data). */
 export function sanitizeOverrides(input: unknown): KeymapOverrides {
   if (!input || typeof input !== "object") return {};

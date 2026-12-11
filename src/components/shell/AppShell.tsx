@@ -14,6 +14,10 @@ import { MobileShell } from "./MobileShell";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { ExportDialog } from "../export/ExportDialog";
 import { ExportQueue } from "../export/ExportQueue";
+import { WorkflowDialog } from "../workflow/WorkflowDialog";
+import { WorkflowRunner } from "../workflow/WorkflowRunner";
+import { useUi } from "@/state/uiStore";
+import { useWorkflows } from "@/state/workflowStore";
 import { useExport } from "@/state/exportStore";
 import { useShortcuts } from "./useShortcuts";
 
@@ -50,6 +54,9 @@ export function AppShell() {
   useEffect(() => {
     void useCatalog.getState().load();
   }, []);
+  // Workflow import steps ask for the import dialog through the UI store.
+  useEffect(() => useUi.subscribe((s, prev) => s.importRequests !== prev.importRequests && setImporting(null)), []);
+  const workflowDialogOpen = useWorkflows((s) => s.dialogOpen);
 
   // Develop always shows the active photo; leave Develop when it disappears (e.g. trashed).
   const activePhoto = allPhotos.find((p) => p.id === activeId && !p.deletedAt);
@@ -141,6 +148,8 @@ export function AppShell() {
       {importing !== undefined && <ImportDialog initial={importing ?? undefined} onClose={() => setImporting(undefined)} />}
       {exportIds && <ExportDialog photoIds={exportIds} onClose={closeExport} />}
       <ExportQueue />
+      {workflowDialogOpen && <WorkflowDialog visiblePhotoIds={photos.map((p) => p.id)} onClose={() => useWorkflows.getState().closeDialog()} />}
+      <WorkflowRunner />
     </div>
   );
 }
