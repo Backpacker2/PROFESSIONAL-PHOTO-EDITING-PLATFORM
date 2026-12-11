@@ -558,6 +558,12 @@ export const SETTINGS_GROUPS = [
   { id: "masks", label: "Masks", paths: ["masks"] },
 ] as const;
 
+/**
+ * Groups tied to one photo's composition (crop, geometry, mask shapes): left out of presets and
+ * quick copy unless the user ticks them.
+ */
+export const PHOTO_SPECIFIC_GROUPS: readonly string[] = ["crop", "geometry", "masks"];
+
 export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
 
 /** Copies the chosen groups from `source` onto `target`, leaving everything else untouched. */

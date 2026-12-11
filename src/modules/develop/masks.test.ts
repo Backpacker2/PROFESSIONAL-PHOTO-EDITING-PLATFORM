@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decode, luma } from "./color";
 import { migrateEditDocument, createEditDocument } from "./editDocument";
-import { defaultLocalAdjustments, newComponent, newMask, sanitizeMasks, type BrushComponent, type Mask, type MaskComponent } from "./masks";
+import { brushCost, defaultLocalAdjustments, MAX_BRUSH_COST, MAX_BRUSH_SIZE, newComponent, newMask, sanitizeMasks, type BrushComponent, type Mask, type MaskComponent } from "./masks";
 import { rasterizeBrush, rasterizeBrushUncached } from "./pipeline/brushRaster";
 import { renderCpu } from "./pipeline/cpuRenderer";
 import { createImage, type FloatImage } from "./pipeline/image";
@@ -92,7 +92,8 @@ describe("brush rasterisation", () => {
       const stroke = full.strokes[s];
       for (let n = 2; n <= stroke.points.length; n += 2) {
         const partial = { ...stroke, points: stroke.points.slice(0, n) };
-        last = rasterizeBrush({ ...full, strokes: [...full.strokes.slice(0, s), partial] }, ASPECT).plane;
+        // The develop store clones the settings on every change: strokes arrive as new objects.
+        last = rasterizeBrush(structuredClone({ ...full, strokes: [...full.strokes.slice(0, s), partial] }), ASPECT).plane;
       }
     }
     expect(Array.from(last.data)).toEqual(Array.from(reference.data));
@@ -115,6 +116,25 @@ describe("brush rasterisation", () => {
     expect(at(make(Array(20).fill(stroke)))).toBeCloseTo(0.6, 4); // never above the density
     const full = { ...stroke, flow: 1, density: 1 };
     expect(at(make([full, stroke]))).toBeCloseTo(1); // a low-density stroke does not reduce full weight
+  });
+
+  it("reuses the cached plane for equal strokes that are new objects (settings are cloned on every change)", () => {
+    const strokes = Array.from({ length: 30 }, (_, i) => ({
+      size: 0.04,
+      feather: 0.5,
+      flow: 1,
+      density: 1,
+      erase: false,
+      points: Array.from({ length: 60 }, (_, k) => (k % 2 === 0 ? 0.1 + (k / 120) * 0.8 : 0.1 + (i / 30) * 0.8)),
+    }));
+    const c: BrushComponent = { id: "clone-test", type: "brush", mode: "add", invert: false, strokes };
+    const first = rasterizeBrush(c, ASPECT);
+    const start = performance.now();
+    for (let n = 0; n < 20; n++) {
+      const again = rasterizeBrush(structuredClone(c), ASPECT);
+      expect(again.version).toBe(first.version);
+    }
+    expect(performance.now() - start).toBeLessThan(200); // a rebuild would take seconds
   });
 
   it("rebuilds when an earlier stroke changes (e.g. after undo)", () => {
@@ -193,6 +213,21 @@ describe("mask data", () => {
     expect(m.components[0]).toMatchObject({ mode: "add", rx: 0.001 });
     expect((m.components[1] as BrushComponent).strokes).toHaveLength(1);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it("keeps a hostile brush list within the work budget and makes ids unique", () => {
+    // Huge brushes zig-zagging over the whole image: far more work than the budget allows.
+    const points = Array.from({ length: 2000 }, (_, i) => (i % 4 < 2 ? 0 : 1));
+    const stroke = { size: 1, feather: 0, flow: 1, points };
+    const masks = sanitizeMasks([
+      { id: "m", components: [{ id: "c", type: "brush", strokes: Array(50).fill(stroke) }, { id: "c", type: "radial" }] },
+      { id: "m", components: [{ id: "c", type: "brush", strokes: [{ size: 0.01, points: [0.5, 0.5] }] }] },
+    ]);
+    expect(brushCost(masks)).toBeLessThanOrEqual(MAX_BRUSH_COST);
+    const brush = masks[0].components[0] as BrushComponent;
+    expect(brush.strokes.every((s) => s.size === MAX_BRUSH_SIZE)).toBe(true);
+    const ids = [...masks.map((m) => m.id), ...masks.flatMap((m) => m.components.map((c) => c.id))];
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("is part of settings files, the copy groups and old edit documents", () => {

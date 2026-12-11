@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { Photo } from "@/modules/catalog/types";
-import { SETTINGS_GROUPS } from "@/modules/develop/settings";
+import { PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS } from "@/modules/develop/settings";
 import { pasteSettings, useDevelop } from "@/state/developStore";
 import { comboFromEvent, commandFor, type ShortcutId } from "@/modules/shortcuts/keymap";
 import { useShortcutMap } from "@/state/shortcutStore";
@@ -10,7 +10,7 @@ import { useView } from "@/state/viewStore";
 import { exportSelection, setFlag, setLabel, setRating, trashOrRestore, virtualCopy } from "./photoActions";
 
 /** Groups copied by Ctrl+Shift+C: everything except the photo-specific crop and geometry. */
-const QUICK_COPY_GROUPS = SETTINGS_GROUPS.map((g) => g.id).filter((id) => id !== "crop" && id !== "geometry");
+const QUICK_COPY_GROUPS = SETTINGS_GROUPS.map((g) => g.id).filter((id) => !PHOTO_SPECIFIC_GROUPS.includes(id));
 
 const NON_TEXT_INPUTS = new Set(["range", "checkbox", "radio", "button", "color", "file"]);
 

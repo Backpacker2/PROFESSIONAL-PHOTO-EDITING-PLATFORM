@@ -199,7 +199,9 @@ export class GlRenderer {
       },
     );
 
-    const local = p.masks.length > 0 ? this.masksPass(colored, p) : colored;
+    let local = colored;
+    if (p.masks.length > 0) local = this.masksPass(colored, p);
+    else this.freeBrushesExcept(new Set());
 
     const sharp = p.sharpenAmount > 0 ? this.blurredLuma(local, p.sharpenSigma) : null;
     const final = this.acquire(W, H);
@@ -345,14 +347,18 @@ export class GlRenderer {
       if (current !== colored) this.release(current);
       current = out;
     }
-    // Brush planes that are no longer drawn are freed.
+    this.freeBrushesExcept(usedBrushes);
+    return current;
+  }
+
+  /** Frees brush planes that the last render no longer drew. */
+  private freeBrushesExcept(used: ReadonlySet<string>): void {
     for (const [version, tex] of this.brushes) {
-      if (!usedBrushes.has(version)) {
+      if (!used.has(version)) {
         this.gl.deleteTexture(tex);
         this.brushes.delete(version);
       }
     }
-    return current;
   }
 
   /** GPU copy of a brush coverage plane, uploaded once per plane version. */

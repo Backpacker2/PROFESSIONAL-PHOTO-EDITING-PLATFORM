@@ -25,10 +25,13 @@ interface MaskEditState {
   brush: BrushTool;
   /** Waiting for a click on the photo to sample the colour of a colour-range component. */
   picking: boolean;
+  /** The last brush stroke hit the photo's brush limit (see MAX_BRUSH_COST). */
+  brushLimit: boolean;
   select(maskId: string | null, componentId?: string | null): void;
   setOverlay(on: boolean): void;
   setBrush(patch: Partial<BrushTool>): void;
   setPicking(on: boolean): void;
+  setBrushLimit(on: boolean): void;
 }
 
 export const useMaskEdit = create<MaskEditState>((set) => ({
@@ -37,10 +40,12 @@ export const useMaskEdit = create<MaskEditState>((set) => ({
   overlay: true,
   brush: { size: 0.04, feather: 0.5, flow: 1, density: 1, erase: false },
   picking: false,
-  select: (maskId, componentId = null) => set({ maskId, componentId, picking: false }),
+  brushLimit: false,
+  select: (maskId, componentId = null) => set({ maskId, componentId, picking: false, brushLimit: false }),
   setOverlay: (overlay) => set({ overlay }),
   setBrush: (patch) => set((s) => ({ brush: { ...s.brush, ...patch } })),
   setPicking: (picking) => set({ picking }),
+  setBrushLimit: (brushLimit) => set({ brushLimit }),
 }));
 
 // A different photo starts without a selected mask.

@@ -118,7 +118,8 @@ function MaskEditor({ mask }: { mask: Mask }) {
         className="input w-full"
         aria-label="Mask name"
         defaultValue={mask.name}
-        key={mask.id}
+        // A new key resets the field when the name changes elsewhere (undo, history).
+        key={`${mask.id}:${mask.name}`}
         onBlur={(e) => {
           const name = e.target.value.trim();
           if (name && name !== mask.name) void commitMasks(updateMask(mask.id, (m) => ({ ...m, name })), "Rename mask");
@@ -202,6 +203,7 @@ function ComponentEditor({ mask, component: c, first }: { mask: Mask; component:
   const brush = useMaskEdit((s) => s.brush);
   const setBrush = useMaskEdit((s) => s.setBrush);
   const picking = useMaskEdit((s) => s.picking);
+  const brushLimit = useMaskEdit((s) => s.brushLimit);
   const setPicking = useMaskEdit((s) => s.setPicking);
   const set = (patch: Partial<MaskComponent>, label: string) =>
     void commitMasks(updateComponent(mask.id, c.id, (x) => ({ ...x, ...patch }) as MaskComponent), label);
@@ -276,6 +278,11 @@ function ComponentEditor({ mask, component: c, first }: { mask: Mask; component:
           <Slider label="Flow" value={Math.round(brush.flow * 100)} min={1} max={100} onChange={(v) => setBrush({ flow: v / 100 })} onCommit={(v) => setBrush({ flow: v / 100 })} />
           <Slider label="Density" value={Math.round(brush.density * 100)} min={1} max={100} onChange={(v) => setBrush({ density: v / 100 })} onCommit={(v) => setBrush({ density: v / 100 })} />
           <p className="text-faint">{c.strokes.length} stroke{c.strokes.length === 1 ? "" : "s"}</p>
+          {brushLimit && (
+            <p className="text-danger" role="alert">
+              This photo has reached the brush limit. Undo strokes or delete a brush part to paint more.
+            </p>
+          )}
         </>
       )}
     </div>

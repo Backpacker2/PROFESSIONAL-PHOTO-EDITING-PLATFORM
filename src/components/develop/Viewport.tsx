@@ -96,6 +96,21 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
     setPan([0, 0]);
   }
 
+  /**
+   * The frame on screen. While a mask overlay is shown, `clean` builds the same frame without
+   * the overlay: the histogram, thumbnails and the colour picker must see the photo itself.
+   */
+  const shownFrame = useRef<{ params: RenderParams; clean: (() => RenderParams) | null } | null>(null);
+  /** Pixels of the frame on screen without the mask overlay (re-renders twice when one is shown). */
+  const readCleanPixels = useCallback((r: PreviewRenderer) => {
+    const f = shownFrame.current;
+    if (!f?.clean) return r.readPixels();
+    r.render(f.clean());
+    const pixels = r.readPixels();
+    r.render(f.params);
+    return pixels;
+  }, []);
+
   // Render whenever settings or before/after change, at most once per animation frame.
   const histogramTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Photo id whose committed edit still has to be captured for its thumbnail. */
@@ -123,6 +138,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         const editing = shown === settings;
         const params = buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx);
         r.render(params);
+        shownFrame.current = { params, clean: params.masks.some((m) => m.overlay) ? () => buildRenderParams(shown, ctx) : null };
         setOutSize([params.outWidth, params.outHeight]);
         setFrame(editing ? { params, srcSize: [r.sourceSize[0], r.sourceSize[1]] } : null);
         const state = useDevelop.getState();
@@ -132,10 +148,9 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
           state.source?.image === uploaded.current &&
           state.doc &&
           shown === settings &&
-          !overlayMaskId &&
           deepEqual(settings, state.doc.settings)
         ) {
-          const pixels = r.readPixels();
+          const pixels = readCleanPixels(r);
           if (pixels) schedulePreviewSave(state.photo.id, pixels, state.doc.updatedAt);
           pendingCapture.current = null;
         }
@@ -145,12 +160,12 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       }
       if (histogramTimer.current) clearTimeout(histogramTimer.current);
       histogramTimer.current = setTimeout(() => {
-        const pixels = r.readPixels();
+        const pixels = readCleanPixels(r);
         if (pixels) setHistogram(computeHistogram(pixels.data, Math.max(1, Math.floor((pixels.width * pixels.height) / 250_000))));
       }, HISTOGRAM_DELAY_MS);
     });
     return () => cancelAnimationFrame(frame);
-  }, [source, settings, preview, showBefore, setHistogram, captureRequest, overlayMaskId]);
+  }, [source, settings, preview, showBefore, setHistogram, captureRequest, overlayMaskId, readCleanPixels]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
   // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
@@ -288,7 +303,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             srcSize={frame.srcSize}
             rect={{ left, top, width, height }}
             samplePixel={(ox, oy) => {
-              const pixels = renderer.current?.readPixels();
+              const pixels = renderer.current ? readCleanPixels(renderer.current) : null;
               if (!pixels || ox < 0 || oy < 0 || ox >= pixels.width || oy >= pixels.height) return null;
               const i = (oy * pixels.width + ox) * 4;
               return [pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]];

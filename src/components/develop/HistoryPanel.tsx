@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { SETTINGS_GROUPS, type SettingsGroupId } from "@/modules/develop/settings";
+import { PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS, type SettingsGroupId } from "@/modules/develop/settings";
 import { pasteSettings, useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
 import { Button, IconButton } from "../ui/Button";
@@ -82,7 +82,7 @@ export function CopyPasteSettings() {
   const reset = useDevelop((s) => s.reset);
   const selection = useView((s) => s.selection);
   const [choosing, setChoosing] = useState(false);
-  const [groups, setGroups] = useState<SettingsGroupId[]>(SETTINGS_GROUPS.map((g) => g.id).filter((id) => id !== "crop" && id !== "geometry"));
+  const [groups, setGroups] = useState<SettingsGroupId[]>(SETTINGS_GROUPS.map((g) => g.id).filter((id) => !PHOTO_SPECIFIC_GROUPS.includes(id)));
   const [message, setMessage] = useState("");
   // Everything selected except the photo the settings were copied from.
   const targets = clipboard ? selection.filter((id) => id !== clipboard.sourceId) : [];

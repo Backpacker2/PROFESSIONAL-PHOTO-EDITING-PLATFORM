@@ -107,3 +107,32 @@ test("radial and brush masks adjust only their area, can be moved, painted, undo
   await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("masking-section").getByRole("list", { name: "Masks" }).getByRole("listitem")).toHaveCount(2);
 });
+
+test("the colour picker samples the photo, not the red mask overlay", async ({ page }) => {
+  await importFiles(page, [JPEG_A]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+  const section = page.getByTestId("masking-section");
+  await section.getByRole("button", { name: /^Masking/ }).click();
+  const history = page.getByTestId("history-list");
+  const swatch = section.getByRole("img", { name: "Sampled colour" });
+
+  // A new colour range mask starts in picking mode; the overlay is on.
+  await section.getByLabel("New mask type").selectOption({ label: "Colour range" });
+  await section.getByTestId("add-mask").click();
+  await expect(section.getByTestId("pick-colour")).toHaveText("Click the photo…");
+  const [px, py] = await screenAt(page, 0.5, 0.5);
+  await page.mouse.click(px, py);
+  await expect(history.locator('[aria-current="step"]')).toContainText("pick colour");
+  const first = await swatch.evaluate((el) => (el as HTMLElement).style.background);
+  await waitForRender(page);
+
+  // The picked colour is now fully selected, so the overlay is strongest there. Picking the same
+  // point again must give the same colour.
+  await section.getByTestId("pick-colour").click();
+  await page.mouse.click(px, py);
+  await expect(section.getByTestId("pick-colour")).toHaveText("Pick colour");
+  await waitForRender(page);
+  const second = await swatch.evaluate((el) => (el as HTMLElement).style.background);
+  expect(second).toBe(first);
+});

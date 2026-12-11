@@ -112,6 +112,15 @@ export const MAX_MASKS = 16;
 export const MAX_COMPONENTS = 16;
 export const MAX_STROKES = 2000;
 export const MAX_STROKE_POINTS = 20000;
+/** Largest brush radius (fraction of the long side). */
+export const MAX_BRUSH_SIZE = 0.3;
+/**
+ * Budget for the rasterisation work of all brush strokes of one photo (see strokeCost). Keeps a
+ * crafted or runaway edit from freezing the app; normal painting stays far below it.
+ */
+export const MAX_BRUSH_COST = 600;
+/** Total brush points of one photo. */
+export const MAX_TOTAL_POINTS = 500_000;
 
 export const COMPONENT_LABELS: Record<ComponentType, string> = {
   linear: "Linear gradient",
@@ -170,6 +179,30 @@ export function isMaskActive(mask: Mask): boolean {
   );
 }
 
+/**
+ * Rough rasterisation work of a stroke: the summed bounding boxes of its segments, in units of the
+ * image area (1 = drawing over the whole image once).
+ */
+export function strokeCost(s: BrushStroke): number {
+  const pad = 2 * s.size;
+  const n = s.points.length / 2;
+  if (n === 1) return pad * pad;
+  let cost = 0;
+  for (let k = 0; k + 1 < n; k++) {
+    const dx = Math.abs(s.points[(k + 1) * 2] - s.points[k * 2]);
+    const dy = Math.abs(s.points[(k + 1) * 2 + 1] - s.points[k * 2 + 1]);
+    cost += (dx + pad) * (dy + pad);
+  }
+  return cost;
+}
+
+/** Total brush work of a mask list (compare with MAX_BRUSH_COST). */
+export function brushCost(masks: readonly Mask[]): number {
+  let cost = 0;
+  for (const m of masks) for (const c of m.components) if (c.type === "brush") for (const s of c.strokes) cost += strokeCost(s);
+  return cost;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Validation of untrusted data (stored documents, preset and settings files).
 
@@ -179,33 +212,53 @@ const str = (v: unknown, fallback: string, maxLength = 200): string => (typeof v
 const bool = (v: unknown, fallback: boolean): boolean => (typeof v === "boolean" ? v : fallback);
 const MODES: readonly ComponentMode[] = ["add", "subtract", "intersect"];
 
-function sanitizeStroke(input: unknown): BrushStroke | null {
+/** `id`, or `id-2`, `id-3`… when it is already taken. */
+function uniqueId(id: string, taken: Set<string>): string {
+  let out = id;
+  for (let n = 2; taken.has(out); n++) out = `${id}-${n}`;
+  taken.add(out);
+  return out;
+}
+
+/** What is left of the brush limits while a mask list is validated. */
+interface Budget {
+  cost: number;
+  points: number;
+}
+
+function sanitizeStroke(input: unknown, budget: Budget): BrushStroke | null {
   if (!input || typeof input !== "object") return null;
   const s = input as Record<string, unknown>;
   if (!Array.isArray(s.points)) return null;
   const points: number[] = [];
-  for (let i = 0; i + 1 < s.points.length && points.length < MAX_STROKE_POINTS * 2; i += 2) {
+  const limit = Math.min(MAX_STROKE_POINTS, budget.points) * 2;
+  for (let i = 0; i + 1 < s.points.length && points.length < limit; i += 2) {
     const x = s.points[i];
     const y = s.points[i + 1];
     if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     points.push(Math.min(2, Math.max(-1, x)), Math.min(2, Math.max(-1, y)));
   }
   if (points.length === 0) return null;
-  return {
-    size: num(s.size, 0.001, 1, 0.05),
+  const stroke: BrushStroke = {
+    size: num(s.size, 0.001, MAX_BRUSH_SIZE, 0.05),
     feather: num(s.feather, 0, 1, 0.5),
     flow: num(s.flow, 0, 1, 1),
     density: num(s.density, 0, 1, 1),
     erase: bool(s.erase, false),
     points,
   };
+  const cost = strokeCost(stroke);
+  if (cost > budget.cost) return null;
+  budget.cost -= cost;
+  budget.points -= points.length / 2;
+  return stroke;
 }
 
-function sanitizeComponent(input: unknown, fallbackId: string): MaskComponent | null {
+function sanitizeComponent(input: unknown, fallbackId: string, ids: Set<string>, budget: Budget): MaskComponent | null {
   if (!input || typeof input !== "object") return null;
   const c = input as Record<string, unknown>;
   const base = {
-    id: str(c.id, fallbackId, 64) || fallbackId,
+    id: uniqueId(str(c.id, fallbackId, 64) || fallbackId, ids),
     mode: MODES.includes(c.mode as ComponentMode) ? (c.mode as ComponentMode) : "add",
     invert: bool(c.invert, false),
   };
@@ -224,7 +277,12 @@ function sanitizeComponent(input: unknown, fallbackId: string): MaskComponent | 
         feather: num(c.feather, 0, 100, 50),
       };
     case "brush": {
-      const strokes = Array.isArray(c.strokes) ? c.strokes.slice(0, MAX_STROKES).map(sanitizeStroke).filter((s): s is BrushStroke => s !== null) : [];
+      const strokes: BrushStroke[] = [];
+      for (const raw of Array.isArray(c.strokes) ? c.strokes.slice(0, MAX_STROKES) : []) {
+        if (budget.points <= 0) break;
+        const stroke = sanitizeStroke(raw, budget);
+        if (stroke) strokes.push(stroke);
+      }
       return { ...base, type: "brush", strokes };
     }
     case "color": {
@@ -244,12 +302,15 @@ function sanitizeComponent(input: unknown, fallbackId: string): MaskComponent | 
 export function sanitizeMasks(input: unknown): Mask[] {
   if (!Array.isArray(input)) return [];
   const out: Mask[] = [];
+  /** Mask and component ids must be unique (renderer caches are keyed by component id). */
+  const ids = new Set<string>();
+  const budget: Budget = { cost: MAX_BRUSH_COST, points: MAX_TOTAL_POINTS };
   for (const [index, raw] of input.slice(0, MAX_MASKS).entries()) {
     if (!raw || typeof raw !== "object") continue;
     const m = raw as Record<string, unknown>;
-    const id = str(m.id, `mask-${index + 1}`, 64) || `mask-${index + 1}`;
+    const id = uniqueId(str(m.id, `mask-${index + 1}`, 64) || `mask-${index + 1}`, ids);
     const components = (Array.isArray(m.components) ? m.components.slice(0, MAX_COMPONENTS) : [])
-      .map((c, i) => sanitizeComponent(c, `${id}-c${i + 1}`))
+      .map((c, i) => sanitizeComponent(c, `${id}-c${i + 1}`, ids, budget))
       .filter((c): c is MaskComponent => c !== null);
     const adjustIn = m.adjust && typeof m.adjust === "object" ? (m.adjust as Record<string, unknown>) : {};
     const adjust = defaultLocalAdjustments();

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { conversionMatrix, decode, encode } from "@/modules/develop/color";
-import type { BrushStroke, LinearComponent, Mask, MaskComponent, RadialComponent } from "@/modules/develop/masks";
+import { brushCost, MAX_BRUSH_COST, strokeCost, type BrushStroke, type LinearComponent, type Mask, type MaskComponent, type RadialComponent } from "@/modules/develop/masks";
 import { imageToOutput, outputToImage } from "@/modules/develop/pipeline/geometry";
 import type { RenderParams } from "@/modules/develop/pipeline/params";
 import { useDevelop } from "@/state/developStore";
@@ -39,7 +39,8 @@ export function MaskOverlay({
   const svg = useRef<SVGSVGElement>(null);
   const [cursor, setCursor] = useState<[number, number] | null>(null);
   const drag = useRef<((u: number, v: number) => Mask[]) | null>(null);
-  const painting = useRef<{ stroke: BrushStroke; lastOut: [number, number] } | null>(null);
+  /** The stroke being painted, and the brush work of the photo's other strokes. */
+  const painting = useRef<{ stroke: BrushStroke; lastOut: [number, number]; otherCost: number } | null>(null);
   /** The brush component's strokes before the one being painted. */
   const strokeBase = useRef<BrushStroke[]>([]);
 
@@ -54,6 +55,8 @@ export function MaskOverlay({
     return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
   };
   const [ax, ay] = params.maskAspect;
+  /** Brush radius in output pixels. */
+  const brushRadiusOut = (brush.size * Math.max(srcSize[0], srcSize[1]) * W) / params.cropSize[0];
 
   const startDrag = (e: React.PointerEvent, move: (u: number, v: number) => Mask[]) => {
     e.stopPropagation();
@@ -68,10 +71,16 @@ export function MaskOverlay({
       changeMasks(drag.current(...toImage(...out)));
     }
     const p = painting.current;
-    if (p && Math.hypot(out[0] - p.lastOut[0], out[1] - p.lastOut[1]) >= 2 * k) {
+    // Points closer than a fifth of the radius add nothing visible but cost rasterisation time.
+    if (p && Math.hypot(out[0] - p.lastOut[0], out[1] - p.lastOut[1]) >= Math.max(2 * k, 0.2 * brushRadiusOut)) {
       e.stopPropagation();
+      const next = { ...p.stroke, points: [...p.stroke.points, ...toImage(...out)] };
+      if (p.otherCost + strokeCost(next) > MAX_BRUSH_COST) {
+        useMaskEdit.getState().setBrushLimit(true);
+        return;
+      }
       p.lastOut = out;
-      p.stroke = { ...p.stroke, points: [...p.stroke.points, ...toImage(...out)] };
+      p.stroke = next;
       changeMasks(withStroke(p.stroke));
     }
   };
@@ -98,7 +107,11 @@ export function MaskOverlay({
     const out = pointerOut(e);
     strokeBase.current = component.strokes;
     const stroke: BrushStroke = { size: brush.size, feather: brush.feather, flow: brush.flow, density: brush.density, erase: brush.erase || e.altKey, points: toImage(...out) };
-    painting.current = { stroke, lastOut: out };
+    const otherCost = brushCost(useDevelop.getState().settings?.masks ?? []);
+    const limited = otherCost + strokeCost(stroke) > MAX_BRUSH_COST;
+    useMaskEdit.getState().setBrushLimit(limited);
+    if (limited) return;
+    painting.current = { stroke, lastOut: out, otherCost };
     changeMasks(withStroke(stroke));
   };
 
@@ -153,7 +166,7 @@ export function MaskOverlay({
         <circle
           cx={cursor[0]}
           cy={cursor[1]}
-          r={(brush.size * Math.max(srcSize[0], srcSize[1]) * W) / params.cropSize[0]}
+          r={brushRadiusOut}
           className="fill-none stroke-white"
           strokeWidth={1.5 * k}
           strokeDasharray={brush.erase ? `${4 * k} ${3 * k}` : undefined}

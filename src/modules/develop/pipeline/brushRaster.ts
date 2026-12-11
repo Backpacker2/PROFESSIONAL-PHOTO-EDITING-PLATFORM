@@ -10,21 +10,43 @@ import type { Plane } from "./image";
  * not build up. A finished stroke is composited onto the plane with its flow (paint: towards the
  * stroke's density, erase: towards 0).
  *
- * While the user paints, only the newest stroke grows. The cache keeps the plane without that
- * stroke and the stroke's own coverage, so each update only draws the new segments.
+ * The cache keeps, per component, the plane of the finished strokes (`base`) and the coverage of
+ * the newest stroke. Strokes are compared by value: the develop store clones the settings on every
+ * change, so stroke objects are rarely the same references. While the user paints only the new
+ * segments are drawn, and all work is limited to the strokes' bounding boxes.
  */
 
 /** Plane size along the source's long side. */
 export const BRUSH_RESOLUTION = 1024;
+/** Memory the cache may keep alive (each entry holds three planes). */
+const CACHE_BYTES = 64 * 1024 * 1024;
+
+/** Pixel rectangle; x1 and y1 are exclusive. */
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+interface CurrentStroke {
+  /** Copy of the stroke as far as it has been drawn. */
+  stroke: BrushStroke;
+  points: number;
+  /** Pixels its coverage touches in `alpha`. */
+  box: Box | null;
+}
 
 interface CacheEntry {
   width: number;
   height: number;
-  /** Strokes composited into `base`, by reference. */
+  /** Finished strokes composited into `base` (copies, compared by value). */
   done: BrushStroke[];
   base: Float32Array;
-  /** Coverage of the stroke after `done` (the one being painted), and how many points it has. */
-  current: { stroke: BrushStroke; points: number; alpha: Float32Array } | null;
+  /** The stroke after `done` (the one being painted). */
+  current: CurrentStroke | null;
+  /** Coverage of the current stroke; zero outside `current.box`. */
+  alpha: Float32Array;
   plane: Plane;
   version: number;
 }
@@ -32,27 +54,41 @@ interface CacheEntry {
 const cache = new Map<string, CacheEntry>();
 /** Global counter: a rebuilt plane must never reuse a version an older plane had. */
 let versionCounter = 0;
-const CACHE_LIMIT = 32;
 
 function sameSettings(a: BrushStroke, b: BrushStroke): boolean {
   return a.size === b.size && a.feather === b.feather && a.flow === b.flow && a.density === b.density && a.erase === b.erase;
 }
 
+function sameStroke(a: BrushStroke, b: BrushStroke): boolean {
+  if (a === b) return true;
+  if (!sameSettings(a, b) || a.points.length !== b.points.length) return false;
+  for (let i = 0; i < a.points.length; i++) if (a.points[i] !== b.points[i]) return false;
+  return true;
+}
+
 /** True when `stroke` continues the cached stroke (same settings, its points start with the cached ones). */
-function continues(stroke: BrushStroke, cached: { stroke: BrushStroke; points: number }): boolean {
-  if (stroke === cached.stroke) return true;
+function continues(stroke: BrushStroke, cached: CurrentStroke): boolean {
   if (!sameSettings(stroke, cached.stroke) || stroke.points.length < cached.points) return false;
   for (let i = 0; i < cached.points; i++) if (stroke.points[i] !== cached.stroke.points[i]) return false;
   return true;
 }
 
-/** Max-accumulates the capsules of points[from-2 ..] into alpha. */
-function drawSegments(alpha: Float32Array, width: number, height: number, stroke: BrushStroke, fromPoint: number): void {
+const copyStroke = (s: BrushStroke): BrushStroke => ({ ...s, points: s.points.slice() });
+
+function unionBox(a: Box | null, b: Box | null): Box | null {
+  if (!a) return b;
+  if (!b) return a;
+  return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+}
+
+/** Max-accumulates the capsules of points[fromPoint-2 ..] into alpha; returns the pixels touched. */
+function drawSegments(alpha: Float32Array, width: number, height: number, stroke: BrushStroke, fromPoint: number): Box | null {
   const long = Math.max(width, height);
   const r = Math.max(0.5, stroke.size * long);
   const inner = r * (1 - stroke.feather);
   const pts = stroke.points;
   const n = pts.length / 2;
+  let touched: Box | null = null;
   // Re-drawing the joint segment is harmless: coverage is a maximum.
   for (let k = Math.max(0, fromPoint / 2 - 1); k < n; k++) {
     const ax = pts[k * 2] * width;
@@ -63,6 +99,8 @@ function drawSegments(alpha: Float32Array, width: number, height: number, stroke
     const x1 = Math.min(width - 1, Math.ceil(Math.max(ax, bx) + r));
     const y0 = Math.max(0, Math.floor(Math.min(ay, by) - r));
     const y1 = Math.min(height - 1, Math.ceil(Math.max(ay, by) + r));
+    if (x0 > x1 || y0 > y1) continue;
+    touched = unionBox(touched, { x0, y0, x1: x1 + 1, y1: y1 + 1 });
     const dx = bx - ax;
     const dy = by - ay;
     const len2 = dx * dx + dy * dy;
@@ -79,15 +117,27 @@ function drawSegments(alpha: Float32Array, width: number, height: number, stroke
       }
     }
   }
+  return touched;
 }
 
-function composite(out: Float32Array, base: Float32Array, alpha: Float32Array, stroke: BrushStroke): void {
+/** out = base with the stroke's coverage composited, within `box` (out may be base). */
+function composite(out: Float32Array, base: Float32Array, alpha: Float32Array, stroke: BrushStroke, box: Box, width: number): void {
   const { flow, density } = stroke;
-  for (let i = 0; i < out.length; i++) {
-    const a = alpha[i] * flow;
-    // Painting moves the weight towards the density (never lowering it); erasing towards 0.
-    out[i] = stroke.erase ? base[i] * (1 - a) : base[i] + Math.max(0, density - base[i]) * a;
+  for (let y = box.y0; y < box.y1; y++) {
+    for (let i = y * width + box.x0, end = y * width + box.x1; i < end; i++) {
+      const a = alpha[i] * flow;
+      // Painting moves the weight towards the density (never lowering it); erasing towards 0.
+      out[i] = stroke.erase ? base[i] * (1 - a) : base[i] + Math.max(0, density - base[i]) * a;
+    }
   }
+}
+
+function clearBox(data: Float32Array, box: Box, width: number): void {
+  for (let y = box.y0; y < box.y1; y++) data.fill(0, y * width + box.x0, y * width + box.x1);
+}
+
+function copyBox(to: Float32Array, from: Float32Array, box: Box, width: number): void {
+  for (let y = box.y0; y < box.y1; y++) to.set(from.subarray(y * width + box.x0, y * width + box.x1), y * width + box.x0);
 }
 
 function freshEntry(width: number, height: number): CacheEntry {
@@ -97,6 +147,7 @@ function freshEntry(width: number, height: number): CacheEntry {
     done: [],
     base: new Float32Array(width * height),
     current: null,
+    alpha: new Float32Array(width * height),
     plane: { width, height, data: new Float32Array(width * height) },
     version: 0,
   };
@@ -105,10 +156,23 @@ function freshEntry(width: number, height: number): CacheEntry {
 /** True when the cached strokes are still the first strokes of the component. */
 function stillValid(entry: CacheEntry, strokes: readonly BrushStroke[]): boolean {
   if (entry.done.length > strokes.length) return false;
-  if (!entry.done.every((s, i) => s === strokes[i])) return false;
+  for (let i = 0; i < entry.done.length; i++) if (!sameStroke(entry.done[i], strokes[i])) return false;
   if (!entry.current) return true;
   const next = strokes[entry.done.length];
   return next !== undefined && continues(next, entry.current);
+}
+
+const entryBytes = (e: CacheEntry) => e.base.byteLength * 3;
+
+/** Drops the least recently used entries beyond the memory budget (always keeps the newest). */
+function trimCache(): void {
+  let total = 0;
+  for (const e of cache.values()) total += entryBytes(e);
+  for (const [id, e] of cache) {
+    if (total <= CACHE_BYTES || cache.size <= 1) break;
+    cache.delete(id);
+    total -= entryBytes(e);
+  }
 }
 
 /**
@@ -124,35 +188,49 @@ export function rasterizeBrush(c: BrushComponent, aspect: [number, number]): { p
   }
   cache.delete(c.id);
   cache.set(c.id, entry); // most recently used last
-  while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  trimCache();
 
   const strokes = c.strokes;
-  let changed = false;
+  /** Area where `plane` must be refreshed from `base`. */
+  let dirty: Box | null = null;
+  /** The current stroke got new coverage. */
+  let drew = false;
   for (let i = entry.done.length; i < strokes.length; i++) {
     const stroke = strokes[i];
     let current = entry.current;
-    if (!current || !continues(stroke, current)) current = { stroke, points: 0, alpha: new Float32Array(width * height) };
-    if (current.points < stroke.points.length || current.stroke !== stroke) {
-      drawSegments(current.alpha, width, height, stroke, current.points);
-      changed = true;
+    if (!current || !continues(stroke, current)) {
+      current = { stroke, points: 0, box: null };
     }
-    current.stroke = stroke;
+    if (current.points < stroke.points.length) {
+      current.box = unionBox(current.box, drawSegments(entry.alpha, width, height, stroke, current.points));
+      drew = true;
+    }
+    current.stroke = copyStroke(stroke);
     current.points = stroke.points.length;
     if (i < strokes.length - 1) {
-      // A finished stroke: fold it into the base.
-      composite(entry.base, entry.base, current.alpha, stroke);
-      entry.done.push(stroke);
+      // A finished stroke: fold it into the base and clear its coverage.
+      if (current.box) {
+        composite(entry.base, entry.base, entry.alpha, current.stroke, current.box, width);
+        clearBox(entry.alpha, current.box, width);
+        dirty = unionBox(dirty, current.box);
+      }
+      entry.done.push(current.stroke);
       entry.current = null;
-      changed = true;
     } else {
       entry.current = current;
     }
   }
-  if (changed || entry.version === 0) {
-    if (entry.current) composite(entry.plane.data, entry.base, entry.current.alpha, entry.current.stroke);
-    else entry.plane.data.set(entry.base);
-    entry.version = ++versionCounter;
+
+  const currentBox = entry.current?.box ?? null;
+  if (entry.version === 0) {
+    entry.plane.data.set(entry.base);
+  } else if (dirty) {
+    copyBox(entry.plane.data, entry.base, dirty, width);
+  } else if (!drew) {
+    return { plane: entry.plane, version: `${c.id}:${entry.version}` }; // nothing changed
   }
+  if (currentBox) composite(entry.plane.data, entry.base, entry.alpha, entry.current!.stroke, currentBox, width);
+  entry.version = ++versionCounter;
   return { plane: entry.plane, version: `${c.id}:${entry.version}` };
 }
 
@@ -161,10 +239,11 @@ export function rasterizeBrushUncached(c: BrushComponent, aspect: [number, numbe
   const width = Math.max(1, Math.round(BRUSH_RESOLUTION * aspect[0]));
   const height = Math.max(1, Math.round(BRUSH_RESOLUTION * aspect[1]));
   const data = new Float32Array(width * height);
+  const full: Box = { x0: 0, y0: 0, x1: width, y1: height };
   for (const stroke of c.strokes) {
     const alpha = new Float32Array(width * height);
     drawSegments(alpha, width, height, stroke, 0);
-    composite(data, data, alpha, stroke);
+    composite(data, data, alpha, stroke, full, width);
   }
   return { width, height, data };
 }

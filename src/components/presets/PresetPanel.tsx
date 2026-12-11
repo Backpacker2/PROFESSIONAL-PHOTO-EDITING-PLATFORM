@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { createId } from "@/lib/id";
 import { getPresetFile } from "@/modules/catalog/repository";
-import { cloneSettings, getPath, leafPaths, SETTINGS_GROUPS, type DeepPartial, type DevelopSettings, type SettingsGroupId } from "@/modules/develop/settings";
+import { cloneSettings, getPath, leafPaths, PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS, type DeepPartial, type DevelopSettings, type SettingsGroupId } from "@/modules/develop/settings";
 import { applyPreset } from "@/modules/presets/apply";
 import { serializePepPreset } from "@/modules/presets/pepFormat";
 import { PRESET_CATEGORIES, type Preset } from "@/modules/presets/types";
@@ -245,7 +245,7 @@ function CreatePresetDialog({ settings, onClose }: { settings: DevelopSettings; 
   const [name, setName] = useState("");
   const [category, setCategory] = useState<Preset["category"]>("User");
   // Geometry and crop are photo-specific, so they are off by default (as in Lightroom).
-  const [groups, setGroups] = useState<SettingsGroupId[]>(SETTINGS_GROUPS.map((g) => g.id).filter((id) => id !== "crop" && id !== "geometry"));
+  const [groups, setGroups] = useState<SettingsGroupId[]>(SETTINGS_GROUPS.map((g) => g.id).filter((id) => !PHOTO_SPECIFIC_GROUPS.includes(id)));
 
   const create = async () => {
     const partial: DeepPartial<DevelopSettings> = {};
