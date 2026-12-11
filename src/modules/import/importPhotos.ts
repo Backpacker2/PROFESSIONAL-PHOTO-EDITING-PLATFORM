@@ -1,5 +1,6 @@
 import { createId } from "@/lib/id";
 import { applyNamingTemplate, expandTokens, sanitizeFileName } from "@/lib/naming";
+import { wallClockNow } from "@/lib/time";
 import type { CatalogDb } from "@/modules/catalog/db";
 import { addPhoto, findByHash, getEdit, putEdit } from "@/modules/catalog/repository";
 import type { Photo, PhotoMetadata } from "@/modules/catalog/types";
@@ -80,9 +81,9 @@ export interface ImportFile {
 }
 
 /** Expands date tokens in a folder template segment by segment, e.g. "{date:YYYY}/{date:MM}" → "2024/06". */
-export function expandFolder(template: string, captureDate: number): string {
+export function expandFolder(template: string, captureDate: number, camera?: string): string {
   // Tokens are expanded first, so a date pattern such as {date:YYYY/MM} can create subfolders.
-  return expandTokens(template, { fileName: "", sequence: 0, captureDate })
+  return expandTokens(template, { fileName: "", sequence: 0, captureDate, camera })
     .split("/")
     .map((segment) => segment.trim())
     .filter(Boolean)
@@ -128,11 +129,13 @@ export async function importPhotos(
 
       const metadata = await readMetadata(bytes, type.kind, type.rawFormat);
       const info = await prepareImport(file.blob, type.kind);
-      const merged: PhotoMetadata = { ...info.metadata, ...metadata, ...options.metadata };
-      if (options.metadata?.keywords || metadata.keywords) {
+      // Only values the user actually filled in override what the file says.
+      const overrides = Object.fromEntries(Object.entries(options.metadata ?? {}).filter(([, v]) => v !== undefined && v !== ""));
+      const merged: PhotoMetadata = { ...info.metadata, ...metadata, ...overrides };
+      if (options.metadata?.keywords?.length || metadata.keywords) {
         merged.keywords = [...new Set([...(metadata.keywords ?? []), ...(options.metadata?.keywords ?? [])])];
       }
-      const captureDate = merged.captureDate ?? Date.now();
+      const captureDate = merged.captureDate ?? wallClockNow();
       const fileName = options.renameTemplate
         ? applyNamingTemplate(options.renameTemplate, {
             fileName: displayName,
@@ -151,7 +154,7 @@ export async function importPhotos(
         fileSize: file.blob.size,
         hash,
         importedAt: Date.now(),
-        folder: expandFolder(options.folder, captureDate),
+        folder: expandFolder(options.folder, captureDate, merged.model),
         metadata: merged,
         width: info.width,
         height: info.height,

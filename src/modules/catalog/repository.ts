@@ -114,10 +114,18 @@ export async function deletePhotosPermanently(db: CatalogDb, ids: string[]): Pro
 
 /** Creates a virtual copy: a new catalog entry that shares the original but has its own edit. */
 export async function createVirtualCopy(db: CatalogDb, photoId: string): Promise<Photo> {
-  const source = await getPhoto(db, photoId);
-  if (!source) throw new Error("Photo not found.");
+  // One transaction for reads and writes: a concurrent permanent delete either sees the copy
+  // (and keeps the shared original) or runs first (and this call fails cleanly).
+  const tx = db.transaction(["photos", "edits", "previews"], "readwrite");
+  const photos = tx.objectStore("photos");
+  const source = await photos.get(photoId);
+  if (!source) {
+    tx.abort();
+    await tx.done.catch(() => undefined);
+    throw new Error("Photo not found.");
+  }
   const masterId = originalIdOf(source);
-  const siblings = (await listPhotos(db)).filter((p) => p.virtualCopyOf === masterId);
+  const siblings = (await photos.getAll()).filter((p) => p.virtualCopyOf === masterId);
   const copy: Photo = {
     ...source,
     id: createId(),
@@ -128,10 +136,9 @@ export async function createVirtualCopy(db: CatalogDb, photoId: string): Promise
     stackTop: undefined,
     deletedAt: undefined,
   };
-  const edit = await getEdit(db, photoId);
-  const previews = await getPreviews(db, photoId);
-  const tx = db.transaction(["photos", "edits", "previews"], "readwrite");
-  await tx.objectStore("photos").put(copy);
+  const edit = await tx.objectStore("edits").get(photoId);
+  const previews = await tx.objectStore("previews").get(photoId);
+  await photos.put(copy);
   const doc = edit ? { ...structuredClone(edit), photoId: copy.id } : createEditDocument(copy.id, copy.kind === "raw");
   await tx.objectStore("edits").put(doc);
   if (previews) await tx.objectStore("previews").put({ ...previews, photoId: copy.id });
@@ -208,11 +215,15 @@ export async function listPresets(db: CatalogDb): Promise<Preset[]> {
 
 export async function savePreset(db: CatalogDb, preset: Preset, originalFile?: { fileName: string; bytes: Uint8Array }): Promise<void> {
   const tx = db.transaction(["presets", "presetFiles"], "readwrite");
+  const previous = await tx.objectStore("presets").get(preset.id);
+  const previousFileId = previous?.source?.originalFileId;
   let stored = preset;
+  if (!originalFile && previousFileId && preset.source && !preset.source.originalFileId) {
+    // Saving an edited copy of the preset must not lose the link to its original file.
+    stored = { ...preset, source: { ...preset.source, originalFileId: previousFileId } };
+  }
   if (originalFile) {
     // Replacing the original file: remove the previous one so it is not orphaned.
-    const previous = await tx.objectStore("presets").get(preset.id);
-    const previousFileId = previous?.source?.originalFileId;
     if (previousFileId) await tx.objectStore("presetFiles").delete(previousFileId);
     const fileId = createId();
     const blob = new Blob([originalFile.bytes as BlobPart]);

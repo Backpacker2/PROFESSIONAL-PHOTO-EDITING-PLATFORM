@@ -1,3 +1,4 @@
+import { parseWallClock } from "@/lib/time";
 import { entryAscii, entryNumbers, readTiff, type TiffFile } from "@/lib/tiff";
 
 /**
@@ -87,12 +88,8 @@ function num(tiff: TiffFile | undefined, tag: number): number | undefined {
   return undefined;
 }
 
-/** EXIF "YYYY:MM:DD HH:MM:SS" → the camera's wall-clock time encoded as UTC epoch milliseconds. */
-export function parseExifDate(value?: string): number | undefined {
-  const m = value ? /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(value) : null;
-  if (!m) return undefined;
-  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-}
+/** EXIF "YYYY:MM:DD HH:MM:SS" → wall-clock time encoded as UTC (see src/lib/time.ts). */
+export const parseExifDate = parseWallClock;
 
 export interface Cr3Metadata {
   make?: string;

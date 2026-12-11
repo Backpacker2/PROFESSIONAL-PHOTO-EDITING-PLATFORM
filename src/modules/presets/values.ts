@@ -1,4 +1,4 @@
-import type { CurvePoint } from "@/modules/develop/settings";
+import { MAX_CURVE_POINTS, type CurvePoint } from "@/modules/develop/settings";
 import type { LrValue } from "./types";
 
 /** Reads a Lightroom number ("+0.50", "-12", 5500). Returns undefined when not numeric. */
@@ -44,7 +44,7 @@ export function toCurve(value: LrValue | undefined): CurvePoint[] | undefined {
       points.push({ x: parts[0], y: parts[1] });
     }
   }
-  if (points.length < 2) return undefined;
+  if (points.length < 2 || points.length > MAX_CURVE_POINTS) return undefined;
   points.sort((a, b) => a.x - b.x);
   return points.map((p) => ({ x: clampByte(p.x), y: clampByte(p.y) }));
 }

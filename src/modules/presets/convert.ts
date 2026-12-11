@@ -298,7 +298,7 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
       set(path, curve);
       report(key, "full", [path]);
     } else {
-      report(key, "unsupported", [], "Curve could not be read.");
+      report(key, "unsupported", [], "Curve could not be read (malformed, or more than 1024 points); kept with the preset.");
     }
   }
   // Process Version 2010 single curve: used only when no PV2012 curve exists.

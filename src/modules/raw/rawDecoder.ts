@@ -1,3 +1,4 @@
+import { localFieldsAsUtc } from "@/lib/time";
 import type { PhotoMetadata } from "@/modules/catalog/types";
 import { linear16ToWorking } from "@/modules/develop/pipeline/convert";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
@@ -43,7 +44,8 @@ async function createLibRaw(): Promise<LibRawInstance> {
 function metadataFromLibRaw(m: Record<string, unknown> | undefined): PhotoMetadata {
   if (!m) return {};
   const lens = (m.lens as { Lens?: string } | undefined)?.Lens?.trim();
-  const timestamp = m.timestamp instanceof Date ? m.timestamp.getTime() : undefined;
+  // LibRaw builds the timestamp from the EXIF fields in local time; keep the wall-clock fields.
+  const timestamp = m.timestamp instanceof Date ? localFieldsAsUtc(m.timestamp) : undefined;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
   return Object.fromEntries(
     Object.entries({

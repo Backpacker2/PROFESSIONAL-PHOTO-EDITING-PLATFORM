@@ -378,6 +378,10 @@ export const RANGES: Record<string, Range> = {
   "geometry.offsetX": { min: -100, max: 100, step: 0.1 },
   "geometry.offsetY": { min: -100, max: 100, step: 0.1 },
   "crop.angle": { min: -45, max: 45, step: 0.1 },
+  "crop.left": { min: 0, max: 1, step: 0.001 },
+  "crop.top": { min: 0, max: 1, step: 0.001 },
+  "crop.right": { min: 0, max: 1, step: 0.001 },
+  "crop.bottom": { min: 0, max: 1, step: 0.001 },
 };
 
 const HSL_RANGE: Range = { min: -100, max: 100, step: 1 };
@@ -458,8 +462,11 @@ export type DeepPartial<T> = T extends (infer U)[]
     ? { [K in keyof T]?: DeepPartial<T[K]> }
     : T;
 
-/** Maximum control points accepted in an imported point curve. */
-const MAX_CURVE_POINTS = 64;
+/**
+ * Maximum control points of a point curve. The preset importer uses the same limit, so a curve
+ * that was imported always survives a save/reload round trip.
+ */
+export const MAX_CURVE_POINTS = 1024;
 
 /**
  * Validates an untrusted settings patch (from a preset file) against the settings schema:

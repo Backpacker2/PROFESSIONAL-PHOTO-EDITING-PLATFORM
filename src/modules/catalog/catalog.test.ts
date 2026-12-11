@@ -127,6 +127,15 @@ describe("catalog edge cases", () => {
     expect(dup.deletedAt).toBeUndefined();
   });
 
+  it("never loses the shared original when a copy and a delete race", async () => {
+    const p = photo();
+    await addPhoto(db, p, blob(), previews());
+    const copying = createVirtualCopy(db, p.id);
+    const deleting = deletePhotosPermanently(db, [p.id]);
+    const [copy] = await Promise.all([copying, deleting]);
+    expect(await getOriginal(db, copy)).toBeDefined();
+  });
+
   it("replaces a preset's original file without leaving the old one behind", async () => {
     const preset = {
       id: "p1",
@@ -145,6 +154,9 @@ describe("catalog edge cases", () => {
     const first = (await db.get("presets", "p1"))!;
     await savePreset(db, first, { fileName: "p.xmp", bytes: new Uint8Array([2]) });
     expect(await db.count("presetFiles")).toBe(1);
+    // Saving without a file, from a copy that lost the link, keeps the stored file.
+    await savePreset(db, { ...first, name: "Renamed", source: { format: "xmp", fileName: "p.xmp" } });
+    expect((await db.get("presets", "p1"))?.source?.originalFileId).toBeDefined();
   });
 });
 

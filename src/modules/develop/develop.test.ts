@@ -288,3 +288,18 @@ describe("image buffers", () => {
     expect(createImage(2, 2).data.every((v) => v === 0)).toBe(true);
   });
 });
+
+describe("crop aspect", () => {
+  it("fits the largest centred crop with the requested ratio", async () => {
+    const { cropToAspect } = await import("./crop");
+    const full = { left: 0, top: 0, right: 1, bottom: 1, angle: 0, aspect: "free" as const };
+    const square = cropToAspect(full, "1:1", 6000, 4000);
+    expect(((square.right - square.left) * 6000) / ((square.bottom - square.top) * 4000)).toBeCloseTo(1, 6);
+    expect(square.top).toBe(0);
+    expect(square.bottom).toBe(1);
+    expect((square.left + square.right) / 2).toBeCloseTo(0.5, 9);
+    const portrait = cropToAspect(full, "4:5", 6000, 4000);
+    expect(((portrait.right - portrait.left) * 6000) / ((portrait.bottom - portrait.top) * 4000)).toBeCloseTo(0.8, 6);
+    expect(cropToAspect(full, "original", 6000, 4000)).toMatchObject({ left: 0, right: 1, top: 0, bottom: 1 });
+  });
+});

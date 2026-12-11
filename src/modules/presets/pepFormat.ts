@@ -1,7 +1,14 @@
 import { createId } from "@/lib/id";
 import { sanitizeSettingsPatch } from "@/modules/develop/settings";
-import { convertLightroomSettings, nativeReport } from "./convert";
-import { PRESET_CATEGORIES, type AdaptiveFlags, type LrSettings, type Preset } from "./types";
+import { convertLightroomSettings, nativeReport, summarise } from "./convert";
+import {
+  PRESET_CATEGORIES,
+  type AdaptiveFlags,
+  type CompatibilityReport,
+  type LrSettings,
+  type Preset,
+  type SettingReport,
+} from "./types";
 
 /**
  * This application's own preset file format (`.pepreset`): versioned JSON.
@@ -57,11 +64,27 @@ export function parsePepPreset(text: string): Preset {
     source,
     // A preset converted from Lightroom gets its report recomputed from the kept source data,
     // so a file cannot claim better compatibility than it has.
-    compatibility: source?.lightroomSettings ? convertLightroomSettings(source.lightroomSettings).report : nativeReport(),
+    compatibility: compatibilityFor(source),
     favorite: false,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+function compatibilityFor(source: Preset["source"]): CompatibilityReport {
+  if (source?.lightroomSettings) return convertLightroomSettings(source.lightroomSettings).report;
+  if (!source || source.format === "pep") return nativeReport();
+  // Claims to come from Lightroom but the original settings are missing: nothing can be verified.
+  const entries: SettingReport[] = [
+    {
+      key: "(source)",
+      value: source.format,
+      level: "unsupported",
+      mappedTo: [],
+      note: "The original Lightroom settings are missing from this file, so compatibility cannot be checked.",
+    },
+  ];
+  return { ...summarise(entries), overall: "partial" };
 }
 
 function isCategory(value: unknown): value is Preset["category"] {

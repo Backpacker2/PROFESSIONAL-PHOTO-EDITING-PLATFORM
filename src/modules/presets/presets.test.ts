@@ -6,7 +6,7 @@ import { defaultSettings } from "@/modules/develop/settings";
 import { applyPreset } from "./apply";
 import { convertLightroomSettings, kelvinToIncremental } from "./convert";
 import { parseDngPreset } from "./dng";
-import { detectFormat, importPresetFiles } from "./import";
+import { detectFormat, importPresetFiles, presetFromLightroom } from "./import";
 import { parseLrTemplate, parseLuaTable } from "./lrtemplate";
 import { parsePepPreset, serializePepPreset } from "./pepFormat";
 import { parseXmpPreset } from "./xmp";
@@ -382,6 +382,19 @@ describe("Robustness", () => {
     tampered.preset.compatibility = { overall: "full", entries: [], counts: {} };
     const [again] = importPresetFiles([{ name: "warm.pepreset", bytes: strToU8(JSON.stringify(tampered)) }]);
     expect(again.preset?.compatibility?.overall).toBe("partial");
+  });
+
+  it("keeps long Lightroom curves through a .pepreset round trip", () => {
+    const curve = Array.from({ length: 100 }, (_, i) => `${Math.round((i * 255) / 99)}, ${Math.round((i * 255) / 99)}`);
+    const preset = presetFromLightroom({ name: "long", supportsAmount: true, settings: { ToneCurvePV2012: curve } }, "xmp", "long.xmp");
+    expect(preset.settings.toneCurve?.master).toHaveLength(100);
+    const again = parsePepPreset(serializePepPreset(preset));
+    expect(again.settings.toneCurve?.master).toHaveLength(100);
+  });
+
+  it("does not claim full support for Lightroom presets whose source data is missing", () => {
+    const text = JSON.stringify({ format: "pep-preset", version: 1, preset: { name: "x", settings: {}, source: { format: "xmp", fileName: "x.xmp" } } });
+    expect(parsePepPreset(text).compatibility?.overall).toBe("partial");
   });
 
   it("maps the Look amount of Adobe profiles to the profile amount", () => {
