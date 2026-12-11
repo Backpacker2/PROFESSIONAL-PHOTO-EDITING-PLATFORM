@@ -30,10 +30,11 @@ export interface RetouchSpot {
 export const MAX_SPOTS = 500;
 /**
  * Budget for the summed area of all spots (π·radius², in units of the long side squared; a 3:2
- * photo is 0.67). Rendering costs about one pass over the covered pixels, so this keeps a crafted
+ * photo is 0.67, so this is 1.5 times the photo: room for 500 typical dust spots or five of the
+ * largest size). Rendering costs about one pass over the covered pixels, so this keeps a crafted
  * or runaway edit from stalling previews and exports.
  */
-export const MAX_RETOUCH_AREA = 4;
+export const MAX_RETOUCH_AREA = 1;
 
 /** Summed area of the spots (compare with MAX_RETOUCH_AREA). */
 export function retouchArea(spots: readonly RetouchSpot[]): number {

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { computeHistogram } from "@/modules/develop/histogram";
 import { buildRenderParams, type RenderParams } from "@/modules/develop/pipeline/params";
 import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from "@/modules/develop/previewRenderer";
-import { defaultSettingsFor } from "@/modules/develop/settings";
+import { beforeSettings } from "@/modules/develop/settings";
 import { deepEqual } from "@/lib/deepEqual";
 import { useDevelop } from "@/state/developStore";
 import { previewsAreStale, schedulePreviewSave } from "@/state/thumbnails";
@@ -13,6 +13,7 @@ import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
 import { MaskOverlay } from "./MaskOverlay";
 import { RetouchOverlay } from "./RetouchOverlay";
+import { SplitDivider } from "./SplitDivider";
 import { useRetouchEdit } from "@/state/retouchEditStore";
 
 /** Delay after the last edit before the histogram is recomputed. */
@@ -23,7 +24,9 @@ const MAX_ZOOM = 8;
 
 /**
  * Develop viewport: renders the open photo with the current settings (WebGL, or CPU fallback),
- * supports zoom (wheel, pinch, double-click), pan (drag) and before/after.
+ * supports zoom (wheel, pinch, double-click), pan (drag), before/after and a before/after split
+ * view (the before render is copied into a 2D canvas laid over the GPU canvas and clipped at
+ * the divider; it is only rendered again when the before state itself changes).
  * Zoom is expressed relative to the rendered preview image.
  */
 const noSubscribe = () => () => {};
@@ -35,6 +38,9 @@ const noSubscribe = () => () => {};
 export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } = {}) {
   const container = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const beforeCanvasRef = useRef<HTMLCanvasElement>(null);
+  /** What the before canvas holds, so it is only rendered again when that changes. */
+  const beforeKey = useRef<{ image: unknown; settings: string } | null>(null);
   const renderer = useRef<PreviewRenderer | null>(null);
   /** The image currently uploaded to the renderer. */
   const uploaded = useRef<unknown>(null);
@@ -61,6 +67,12 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const spotTool = useRetouchEdit((s) => s.active);
   const showBefore = useView((s) => s.showBefore);
   const setShowBefore = useView((s) => s.setShowBefore);
+  const splitView = useView((s) => s.splitView);
+  const setSplitView = useView((s) => s.setSplitView);
+  const splitPosition = useView((s) => s.splitPosition);
+  const setSplitPosition = useView((s) => s.setSplitPosition);
+  /** The split view is set aside while a preset preview is shown. */
+  const splitShown = splitView && !preview;
 
   // Create the renderer for the canvas React owns.
   useEffect(() => {
@@ -78,6 +90,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       r.dispose();
       renderer.current = null;
       uploaded.current = null;
+      beforeKey.current = null;
     };
   }, []);
 
@@ -137,7 +150,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       const ctx = useDevelop.getState().renderContext(r.sourceSize[0], r.sourceSize[1]);
       if (!ctx) return;
       try {
-        const shown = showBefore ? defaultSettingsFor(source.isRaw) : (preview?.settings ?? settings);
+        if (splitShown) renderBefore(r, ctx);
+        const shown = showBefore ? beforeSettings(settings, source.isRaw) : (preview?.settings ?? settings);
         const editing = shown === settings;
         const params = buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx);
         r.render(params);
@@ -168,7 +182,24 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       }, HISTOGRAM_DELAY_MS);
     });
     return () => cancelAnimationFrame(frame);
-  }, [source, settings, preview, showBefore, setHistogram, captureRequest, overlayMaskId, readCleanPixels]);
+
+    /** Renders the before state into the before canvas, unless it already holds it. */
+    function renderBefore(r: PreviewRenderer, ctx: Parameters<typeof buildRenderParams>[1]) {
+      const canvas = beforeCanvasRef.current;
+      if (!canvas || !source || !settings) return;
+      const before = beforeSettings(settings, source.isRaw);
+      const key = { image: source.image, settings: JSON.stringify(before) };
+      if (beforeKey.current?.image === key.image && beforeKey.current.settings === key.settings) return;
+      r.render(buildRenderParams(before, ctx));
+      const pixels = r.readPixels();
+      const context = canvas.getContext("2d");
+      if (!pixels || !context) return;
+      canvas.width = pixels.width;
+      canvas.height = pixels.height;
+      context.putImageData(new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height), 0, 0);
+      beforeKey.current = key;
+    }
+  }, [source, settings, preview, showBefore, splitShown, setHistogram, captureRequest, overlayMaskId, readCleanPixels]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
   // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
@@ -300,6 +331,18 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             imageRendering: scale >= 2 ? "pixelated" : "auto",
           }}
         />
+        <canvas
+          ref={beforeCanvasRef}
+          data-testid="before-canvas"
+          className={`pointer-events-none absolute left-0 top-0 origin-top-left ${splitShown && status === "ready" && !message ? "" : "hidden"}`}
+          style={{
+            width,
+            height,
+            transform: `translate(${left}px, ${top}px)`,
+            imageRendering: scale >= 2 ? "pixelated" : "auto",
+            clipPath: `inset(0 ${(1 - splitPosition) * 100}% 0 0)`,
+          }}
+        />
         {status === "ready" && !message && frame && spotTool && (
           <RetouchOverlay params={frame.params} srcSize={frame.srcSize} rect={{ left, top, width, height }} />
         )}
@@ -315,6 +358,9 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
               return [pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]];
             }}
           />
+        )}
+        {splitShown && status === "ready" && !message && (
+          <SplitDivider rect={{ left, top, width, height }} position={splitPosition} onChange={setSplitPosition} />
         )}
         {status === "loading" && <Centered>Decoding photo…</Centered>}
         {message && (
@@ -339,6 +385,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       </div>
       <div className="flex h-9 shrink-0 items-center gap-1 border-t border-line bg-panel px-2 text-xs text-dim">
         <IconButton icon="beforeAfter" label="Before / after (\\)" active={showBefore} onClick={() => setShowBefore(!showBefore)} />
+        <IconButton icon="splitView" label="Split before / after (Y)" active={splitView} onClick={() => setSplitView(!splitView)} />
         <span className="mx-1 h-4 w-px bg-line" />
         <IconButton icon="fit" label="Fit to window" active={zoom === "fit"} onClick={() => (setZoom("fit"), setPan([0, 0]))} />
         <IconButton icon="zoomOut" label="Zoom out" onClick={() => zoomAt(1 / 1.25, box[0] / 2, box[1] / 2)} />

@@ -141,6 +141,9 @@ function runCommand(command: ShortcutId, { photos, onOpen, onHelp }: CommandCont
     case "develop.beforeAfter":
       if (inDevelop) view.setShowBefore(!view.showBefore);
       return;
+    case "develop.splitView":
+      if (inDevelop) view.setSplitView(!view.splitView);
+      return;
     case "settings.copy":
       // Copies the photo open in Develop; in the Library it would not be the selected photo.
       if (inDevelop) develop.copySettings(QUICK_COPY_GROUPS);

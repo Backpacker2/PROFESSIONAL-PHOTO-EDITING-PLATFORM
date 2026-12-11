@@ -259,5 +259,14 @@ describe("batch rename", () => {
     expect(planRename([a, photo({ fileName: "x.CR3" })], "trip").map((p) => p.to)).toEqual(["trip.cr3", "trip-2.cr3"]);
     expect(planRename([b], "a/b:c")[0]).toEqual({ id: b.id, from: "beach.jpg", to: "a_b_c.jpg" });
     expect(planRename([b], "{folder}-{name}")[0].to).toBe("Beach-beach.jpg");
+    expect(planRename([a, b], "{name}.{ext}").map((p) => p.to)).toEqual(["IMG_0001.cr3", "beach.jpg"]);
+  });
+
+  it("limits sequence padding and name length, so a typo cannot freeze or crash the preview", async () => {
+    const { planRename } = await import("./rename");
+    const photos = Array.from({ length: 200 }, (_, i) => photo({ fileName: `p${i}.jpg` }));
+    const plan = planRename(photos, "{seq:9999999999}", 1);
+    expect(plan[0].to).toBe("0000000001.jpg");
+    expect(planRename([photos[0]], "x".repeat(5000))[0].to).toBe(`${"x".repeat(200)}.jpg`);
   });
 });

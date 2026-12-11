@@ -23,6 +23,7 @@ const PATHS = {
   undo: "M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3",
   redo: "m15 14 5-5-5-5m5 5H9a5 5 0 0 0 0 10h3",
   beforeAfter: "M12 3v18M4 5h16v14H4z M7 9l2 2-2 2",
+  splitView: "M3 5h18v14H3zM12 3v18M9 10l-2 2 2 2M15 10l2 2-2 2",
   zoomIn: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5M11 8v6M8 11h6",
   zoomOut: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5M8 11h6",
   fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",

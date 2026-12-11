@@ -18,12 +18,12 @@ export interface RenamePlan {
 
 /**
  * New file names for `photos` (in this order) under a naming template. The original extension
- * is kept; names are made unique within the batch (case-insensitively) with -2, -3…
+ * is kept (a template that already ends in it, e.g. "{name}.{ext}", does not get it twice); names are made unique within the batch (case-insensitively) with -2, -3…
  * Only the catalog name changes: original files are never touched.
  */
 export function planRename(photos: readonly Photo[], template: string, start = 1): RenamePlan[] {
   const names = photos.map((photo, i) => {
-    const base = applyNamingTemplate(template, {
+    const named = applyNamingTemplate(template, {
       fileName: photo.fileName,
       sequence: start + i,
       captureDate: photo.metadata.captureDate,
@@ -33,7 +33,9 @@ export function planRename(photos: readonly Photo[], template: string, start = 1
     });
     const dot = photo.fileName.lastIndexOf(".");
     const ext = dot > 0 ? photo.fileName.slice(dot + 1).toLowerCase() : "";
-    return ext ? `${base}.${ext}` : base;
+    if (!ext) return named;
+    const base = named.toLowerCase().endsWith(`.${ext}`) ? named.slice(0, -ext.length - 1) : named;
+    return `${base}.${ext}`;
   });
   return uniqueNames(names).map((to, i) => ({ id: photos[i].id, from: photos[i].fileName, to }));
 }

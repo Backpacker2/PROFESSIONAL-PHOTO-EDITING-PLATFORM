@@ -116,8 +116,14 @@ export interface Patch extends Rect {
   data: Float32Array;
 }
 
-/** Grid spacing (in radii) of the heal correction; it is smooth, so it is interpolated in between. */
-const CORRECTION_STEP = 1 / 8;
+/**
+ * Grid spacing (in radii) of the heal correction; it is smooth, so it is interpolated in between
+ * (33 × 33 nodes per spot, however large: about 0.1 M kernel terms instead of 96 per pixel).
+ */
+const CORRECTION_STEP = 1 / 16;
+
+/** Work counters, so tests can check how much was computed without timing it. */
+export const retouchStats = { correctionNodes: 0 };
 
 /**
  * The heal correction (harmonic interpolation of the border difference) on a coarse grid over
@@ -127,6 +133,7 @@ function correctionGrid(border: ReturnType<typeof borderDifference>, r: number):
   const step = Math.max(1, r * CORRECTION_STEP);
   const n = Math.ceil((2 * r) / step) + 1;
   const values = new Float64Array(n * n * 3);
+  retouchStats.correctionNodes += n * n;
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const dx = -r + i * step;
@@ -249,9 +256,30 @@ const spotKey = (s: RetouchSpot) =>
   `${s.kind}|${s.x}|${s.y}|${s.radius}|${s.feather}|${s.opacity}|${s.sx}|${s.sy}|${s.darken}`;
 
 /**
- * Tracks which spots a renderer's copy of the image already shows and produces the patch that
- * brings it up to date: the area of the spots that changed, restored from the original and
- * redrawn with every spot that touches it. No full copy of the image is kept.
+ * Merges overlapping rectangles until none overlap, so each pixel is redrawn once while spots
+ * far apart stay separate patches (no union rectangle spanning the whole photo).
+ */
+function mergeOverlapping(rects: Rect[]): Rect[] {
+  const out = rects.slice();
+  for (let merged = true; merged; ) {
+    merged = false;
+    for (let i = 0; i < out.length && !merged; i++) {
+      for (let j = i + 1; j < out.length; j++) {
+        if (!intersect(out[i], out[j])) continue;
+        out[i] = union(out[i], out[j]);
+        out.splice(j, 1);
+        merged = true;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Tracks which spots a renderer's copy of the image already shows and produces the patches that
+ * bring it up to date: the areas of the spots that changed, restored from the original and
+ * redrawn with every spot that touches them. No full copy of the image is made.
  */
 export class RetouchPatcher {
   private applied: string[] = [];
@@ -259,13 +287,13 @@ export class RetouchPatcher {
 
   constructor(readonly original: FloatImage) {}
 
-  /** The patch to write over the image so it shows `spots`, or null when nothing changed. */
-  update(spots: readonly RetouchSpot[]): Patch | null {
+  /** The patches to write over the image so it shows `spots` (none when nothing changed). */
+  update(spots: readonly RetouchSpot[]): Patch[] {
     const keys = spots.map(spotKey);
     const old = this.applied;
     let start = 0;
     while (start < keys.length && start < old.length && keys[start] === old[start]) start++;
-    if (start === keys.length && start === old.length) return null;
+    if (start === keys.length && start === old.length) return [];
     let endNew = keys.length;
     let endOld = old.length;
     while (endNew > start && endOld > start && keys[endNew - 1] === old[endOld - 1]) {
@@ -273,15 +301,16 @@ export class RetouchPatcher {
       endOld--;
     }
     const { width, height } = this.original;
-    let dirty: Rect | null = null;
-    for (let i = start; i < endOld; i++) dirty = union(dirty, spotRect(this.appliedSpots[i], width, height));
-    for (let i = start; i < endNew; i++) dirty = union(dirty, spotRect(spots[i], width, height));
+    const dirty: Rect[] = [];
+    for (let i = start; i < endOld; i++) dirty.push(spotRect(this.appliedSpots[i], width, height));
+    for (let i = start; i < endNew; i++) dirty.push(spotRect(spots[i], width, height));
     this.applied = keys;
     this.appliedSpots = spots.map((s) => ({ ...s }));
-    if (!dirty || dirty.x0 >= dirty.x1 || dirty.y0 >= dirty.y1) return null;
-    const patch = copyPatch(this.original, dirty);
-    for (const spot of spots) renderSpot(this.original, patch, spot, dirty);
-    return patch;
+    return mergeOverlapping(dirty.filter((r) => r.x0 < r.x1 && r.y0 < r.y1)).map((rect) => {
+      const patch = copyPatch(this.original, rect);
+      for (const spot of spots) renderSpot(this.original, patch, spot, rect);
+      return patch;
+    });
   }
 }
 

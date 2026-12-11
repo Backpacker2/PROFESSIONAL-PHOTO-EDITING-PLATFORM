@@ -117,14 +117,13 @@ export class GlRenderer {
   /** Applies the retouch spots on the CPU and uploads the area that changed. */
   private syncRetouch(spots: RenderParams["retouch"]): void {
     if (!this.retouch || !this.source) return;
-    const patch = this.retouch.update(spots);
-    if (!patch) return;
+    const patches = this.retouch.update(spots);
+    if (patches.length === 0) return;
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.source);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, patch.x0, patch.y0, patch.x1 - patch.x0, patch.y1 - patch.y0, gl.RGBA, gl.FLOAT, patch.data);
+    for (const p of patches) gl.texSubImage2D(gl.TEXTURE_2D, 0, p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0, gl.RGBA, gl.FLOAT, p.data);
   }
-
 
   get hasSource(): boolean {
     return this.source !== null;

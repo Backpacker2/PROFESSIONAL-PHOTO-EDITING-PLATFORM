@@ -39,6 +39,10 @@ interface ViewState {
   rightWidth: number;
   /** Develop: show the unedited photo. */
   showBefore: boolean;
+  /** Develop: show the unedited photo left of a divider and the edit right of it. */
+  splitView: boolean;
+  /** Position of the split view divider, 0..1 across the photo. */
+  splitPosition: number;
 
   setModule(module: AppModule): void;
   setLibraryView(view: LibraryView): void;
@@ -55,6 +59,8 @@ interface ViewState {
   togglePanel(panel: "left" | "right" | "filmstrip"): void;
   setPanelWidth(panel: "left" | "right", width: number): void;
   setShowBefore(value: boolean): void;
+  setSplitView(value: boolean): void;
+  setSplitPosition(value: number): void;
 }
 
 export const PANEL_MIN_WIDTH = 220;
@@ -79,8 +85,10 @@ export const useView = create<ViewState>()(
       leftWidth: 260,
       rightWidth: 320,
       showBefore: false,
+      splitView: false,
+      splitPosition: 0.5,
 
-      setModule: (module) => set({ module, showBefore: false }),
+      setModule: (module) => set({ module, showBefore: false, splitView: false }),
       setLibraryView: (libraryView) => set({ libraryView }),
       setSource: (source) => set({ source, selection: [] }),
       setFilter: (patch) => set((s) => ({ filter: { ...s.filter, ...patch } })),
@@ -120,7 +128,10 @@ export const useView = create<ViewState>()(
         const w = Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, Math.round(width)));
         set(panel === "left" ? { leftWidth: w } : { rightWidth: w });
       },
-      setShowBefore: (showBefore) => set({ showBefore }),
+      // The full before view and the split view exclude each other.
+      setShowBefore: (showBefore) => set(showBefore ? { showBefore, splitView: false } : { showBefore }),
+      setSplitView: (splitView) => set(splitView ? { splitView, showBefore: false } : { splitView }),
+      setSplitPosition: (value) => set({ splitPosition: Math.min(0.98, Math.max(0.02, value)) }),
     }),
     {
       name: "pep-view",

@@ -23,7 +23,10 @@ interface RetouchEditState {
   active: boolean;
   tool: SpotTool;
   selectedId: string | null;
-  /** The last spot did not fit in the photo's spot budget (MAX_RETOUCH_AREA). */
+  /**
+   * The last spot did not fit in the photo's spot budget (MAX_RETOUCH_AREA). Cleared as soon as
+   * a spot of the tool's size fits again (spots deleted or made smaller, a smaller tool).
+   */
   limit: boolean;
   setActive(on: boolean): void;
   setTool(patch: Partial<SpotTool>): void;
@@ -40,7 +43,11 @@ export const useRetouchEdit = create<RetouchEditState>((set) => ({
     if (active) useMaskEdit.getState().select(null);
     set({ active, selectedId: null, limit: false });
   },
-  setTool: (patch) => set((s) => ({ tool: { ...s.tool, ...patch } })),
+  setTool: (patch) =>
+    set((s) => {
+      const tool = { ...s.tool, ...patch };
+      return { tool, limit: s.limit && !toolSpotFits(tool.radius) };
+    }),
   select: (selectedId) => set({ selectedId }),
 }));
 
@@ -53,7 +60,14 @@ useDevelop.subscribe((s, prev) => {
   if (s.photo?.id !== prev.photo?.id) select(null);
   // The selected spot was removed (undo, history): nothing is selected any more.
   else if (selectedId && s.settings !== prev.settings && !s.settings?.retouch.some((spot) => spot.id === selectedId)) select(null);
+  const { limit, tool } = useRetouchEdit.getState();
+  if (limit && s.settings?.retouch !== prev.settings?.retouch && toolSpotFits(tool.radius)) useRetouchEdit.setState({ limit: false });
 });
+
+/** A new spot of this radius fits in the open photo's spot budget. */
+function toolSpotFits(radius: number): boolean {
+  return retouchArea(spotsNow()) + Math.PI * radius * radius <= MAX_RETOUCH_AREA;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Edits of the spot list. Each records one history step in Develop.

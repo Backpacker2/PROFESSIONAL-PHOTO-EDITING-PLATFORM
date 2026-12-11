@@ -4,7 +4,7 @@ import { renderCpu } from "./pipeline/cpuRenderer";
 import type { FloatImage } from "./pipeline/image";
 import { buildRenderParams } from "./pipeline/params";
 import { defaultSettings, PHOTO_SPECIFIC_GROUPS, sanitizeSettingsPatch, SETTINGS_GROUPS } from "./settings";
-import { applyRetouch, findSpotSource, RetouchPatcher, type Patch } from "./pipeline/retouchOps";
+import { applyRetouch, findSpotSource, RetouchPatcher, retouchStats, type Patch } from "./pipeline/retouchOps";
 import { MAX_RETOUCH_AREA, newSpot, retouchArea, sanitizeRetouch, type RetouchSpot } from "./retouch";
 
 const W = 200;
@@ -82,13 +82,12 @@ describe("retouch spots", () => {
     const b = { ...spotAt("clone"), id: "b", x: 70 / W, y: 65 / H };
     const c = { ...newSpot("redEye", "c", 150 / W, 30 / H, 8 / W) };
     const steps: RetouchSpot[][] = [[a], [a, b], [a, b, c], [a, { ...b, x: 140 / W }, c], [b, a, c], [a, c], [c], []];
-    expect(patcher.update([])).toBeNull();
+    expect(patcher.update([])).toEqual([]);
     for (const spots of steps) {
-      const patch = patcher.update(spots);
-      if (patch) write(patch);
+      for (const patch of patcher.update(spots)) write(patch);
       expect(Array.from(shown)).toEqual(Array.from(applyRetouch(blemished, spots).data));
     }
-    expect(patcher.update([])).toBeNull();
+    expect(patcher.update([])).toEqual([]);
   });
 
   it("only redraws the area of the spot that changed", () => {
@@ -96,17 +95,29 @@ describe("retouch spots", () => {
     const a = spotAt("heal");
     const far = { ...newSpot("clone", "far", 170 / W, 90 / H, 5 / W, 150 / W, 90 / H) };
     patcher.update([a]);
-    const patch = patcher.update([a, far])!;
+    const [patch, ...rest] = patcher.update([a, far]);
+    expect(rest).toEqual([]);
     expect(patch.x0).toBeGreaterThanOrEqual(160);
     expect(patch.y0).toBeGreaterThanOrEqual(80);
     expect(patch.data.length).toBe((patch.x1 - patch.x0) * (patch.y1 - patch.y0) * 4);
   });
 
-  it("heals a large spot quickly (the smooth correction is interpolated from a coarse grid)", () => {
+  it("spots far apart become separate small patches; overlapping ones are merged", () => {
+    const patcher = new RetouchPatcher(blemished);
+    const spot = (id: string, x: number, y: number) => newSpot("clone", id, x / W, y / H, 4 / W, (x + 12) / W, y / H);
+    const patches = patcher.update([spot("a", 10, 10), spot("b", 180, 100), spot("c", 14, 12)]);
+    expect(patches).toHaveLength(2);
+    const area = patches.reduce((sum, p) => sum + (p.x1 - p.x0) * (p.y1 - p.y0), 0);
+    expect(area).toBeLessThan(200); // a union rectangle would span 180 × 100 pixels
+  });
+
+  it("heals a large spot from a coarse correction grid, not a kernel sum per pixel", () => {
     const big: FloatImage = { width: 2400, height: 1600, data: new Float32Array(2400 * 1600 * 4).fill(0.3) };
-    const start = performance.now();
-    applyRetouch(big, [newSpot("heal", "h", 0.3, 0.5, 0.25, 0.7, 0.5)]);
-    expect(performance.now() - start).toBeLessThan(1500); // the per-pixel kernel took several seconds
+    const before = retouchStats.correctionNodes;
+    const out = applyRetouch(big, [newSpot("heal", "h", 0.3, 0.5, 0.25, 0.7, 0.5)]);
+    // 33 × 33 grid nodes for a spot of radius 600 px (over a million pixels).
+    expect(retouchStats.correctionNodes - before).toBe(33 * 33);
+    expect(out.data[(800 * 2400 + 720) * 4]).toBeCloseTo(0.3, 5); // flat image: healing changes nothing
   });
 
   it("finds a plain source area next to the spot, avoiding busy areas", () => {

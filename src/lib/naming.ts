@@ -20,6 +20,11 @@ export interface NamingContext {
   title?: string;
 }
 
+/** Widest {seq:N} padding: wider makes no sense and huge widths would freeze or crash. */
+export const MAX_SEQUENCE_WIDTH = 10;
+/** Longest generated file name (common file systems allow 255 bytes, extension included). */
+export const MAX_NAME_LENGTH = 200;
+
 function pad(n: number, width: number): string {
   return String(n).padStart(width, "0");
 }
@@ -35,10 +40,14 @@ function formatDate(time: number, pattern: string): string {
     .replace(/ss/g, pad(d.getUTCSeconds(), 2));
 }
 
-/** Characters that are invalid in file names on Windows, macOS or Linux. */
+/** Replaces characters that are invalid in file names on Windows, macOS or Linux; limits the length. */
 export function sanitizeFileName(name: string): string {
-   
-  const cleaned = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/\s+/g, " ").trim();
+  const cleaned = name
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_NAME_LENGTH)
+    .trim();
   return cleaned.replace(/^\.+/, "") || "untitled";
 }
 
@@ -54,7 +63,7 @@ export function expandTokens(template: string, ctx: NamingContext): string {
       case "ext":
         return ext;
       case "seq":
-        return pad(ctx.sequence, arg ? Number(arg) || 1 : 1);
+        return pad(ctx.sequence, Math.min(MAX_SEQUENCE_WIDTH, arg ? Number(arg) || 1 : 1));
       case "date":
         return ctx.captureDate ? formatDate(ctx.captureDate, arg ?? "YYYYMMDD") : "nodate";
       case "camera":

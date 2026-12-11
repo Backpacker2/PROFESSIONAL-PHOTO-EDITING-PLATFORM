@@ -311,6 +311,17 @@ export function defaultSettingsFor(isRaw: boolean): DevelopSettings {
   return settings;
 }
 
+/**
+ * The "before" state shown by before/after views: the unedited look, but with the photo's own
+ * crop and geometry, so both sides frame the same part of the photo (as in Lightroom).
+ */
+export function beforeSettings(settings: DevelopSettings, isRaw: boolean): DevelopSettings {
+  const before = defaultSettingsFor(isRaw);
+  before.crop = { ...settings.crop };
+  before.geometry = { ...settings.geometry };
+  return before;
+}
+
 /** Deep clone using structured cloning (settings are plain JSON data). */
 export function cloneSettings(settings: DevelopSettings): DevelopSettings {
   return structuredClone(settings);
