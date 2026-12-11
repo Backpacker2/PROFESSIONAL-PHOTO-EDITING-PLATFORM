@@ -74,7 +74,7 @@ export const BUILT_IN_EXPORT_PRESETS: ExportPreset[] = [
     metadata: "copyright",
     fileName: "{name}-web",
   }),
-  preset("builtin:social", "Social 1080 × 1350 (sRGB)", {
+  preset("builtin:social", "Social, short edge 1080 px (sRGB)", {
     quality: 85,
     resize: { mode: "shortEdge", value: 1080, dontEnlarge: true },
     sharpening: "standard",
@@ -101,7 +101,7 @@ export function normalizeExportSettings(input: Partial<ExportSettings> | undefin
   const clamp = (v: unknown, min: number, max: number, fallback: number) =>
     typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
   return {
-    format: s.format in EXPORT_FORMATS ? s.format : d.format,
+    format: Object.hasOwn(EXPORT_FORMATS, s.format) ? s.format : d.format,
     quality: Math.round(clamp(s.quality, 1, 100, d.quality)),
     bitDepth: s.bitDepth === 16 ? 16 : 8,
     colorSpace: ["srgb", "displayP3", "adobeRgb"].includes(s.colorSpace) ? s.colorSpace : d.colorSpace,

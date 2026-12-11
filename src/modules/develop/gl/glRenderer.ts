@@ -239,6 +239,10 @@ export class GlRenderer {
     const data = new Float32Array(width * height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.result.framebuffer);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, data);
+    // WebGL reports out-of-memory and context loss through flags, not exceptions; a failed
+    // render would otherwise read back as a black image.
+    const error = gl.getError();
+    if (gl.isContextLost() || error !== gl.NO_ERROR) throw new Error(`WebGL rendering failed (error 0x${error.toString(16)}).`);
     return { width, height, data };
   }
 

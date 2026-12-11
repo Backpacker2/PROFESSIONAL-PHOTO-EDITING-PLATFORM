@@ -73,6 +73,10 @@ export function ExportDialog({ photoIds, onClose }: { photoIds: string[]; onClos
   const format = EXPORT_FORMATS[settings.format];
   const rendered = settings.format !== "original";
   const example = photos[0] ? exportFileName(photos[0], settings, 1) : "";
+  const minResize = settings.resize.mode === "megapixels" ? 0.1 : 1;
+  const resizeInvalid = rendered && settings.resize.mode !== "none" && !(settings.resize.value >= minResize);
+  // Lossless batches are held in memory until the ZIP is saved; a folder avoids that.
+  const largeZip = !toFolder && photos.length > 10 && (settings.format === "tiff" || settings.format === "png");
 
   const choosePreset = (id: string) => {
     const preset = presets.find((p) => p.id === id);
@@ -103,9 +107,13 @@ export function ExportDialog({ photoIds, onClose }: { photoIds: string[]; onClos
       wide
       footer={
         <>
-          {error && <span className="mr-auto self-center text-xs text-danger">{error}</span>}
+          {(error || resizeInvalid) && (
+            <span className="mr-auto self-center text-xs text-danger" role="alert">
+              {error ?? `Enter a size of at least ${minResize} ${RESIZE_MODES[settings.resize.mode].unit}.`}
+            </span>
+          )}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon="export" disabled={photos.length === 0} onClick={() => void onExport()} data-testid="start-export">
+          <Button variant="primary" icon="export" disabled={photos.length === 0 || resizeInvalid} onClick={() => void onExport()} data-testid="start-export">
             Export
           </Button>
         </>
@@ -238,7 +246,7 @@ export function ExportDialog({ photoIds, onClose }: { photoIds: string[]; onClos
                         className="input"
                         type="number"
                         aria-label="Resize value"
-                        min={settings.resize.mode === "megapixels" ? 0.1 : 1}
+                        min={minResize}
                         step={settings.resize.mode === "megapixels" ? 0.1 : 1}
                         value={settings.resize.value}
                         onChange={(e) => patch({ resize: { ...settings.resize, value: Number(e.target.value) } })}
@@ -366,6 +374,12 @@ export function ExportDialog({ photoIds, onClose }: { photoIds: string[]; onClos
                 onChange={(v) => setToFolder(v === "folder")}
               />
             </div>
+            {largeZip && (
+              <p className="text-warn">
+                {photos.length} {EXPORT_FORMATS[settings.format].label} files are collected in memory for the ZIP. For large batches, choose a folder
+                {canExportToFolder() ? "" : " (needs a Chromium-based desktop browser)"}.
+              </p>
+            )}
           </fieldset>
         </div>
       </div>

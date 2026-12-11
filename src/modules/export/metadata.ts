@@ -105,7 +105,8 @@ export function exifIfd(input: ExportMetadataInput, mode: MetadataMode): IfdSpec
 }
 
 function escapeXml(s: string): string {
-  return s.replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[c]!);
+  // Control characters (other than tab and newline) are not allowed in XML 1.0.
+  return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[c]!);
 }
 
 /** XMP packet with descriptive metadata, or null when there is nothing to write. */

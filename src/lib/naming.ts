@@ -75,15 +75,19 @@ export function applyNamingTemplate(template: string, ctx: NamingContext): strin
   return sanitizeFileName(expandTokens(template, ctx));
 }
 
-/** Makes names unique within a batch by appending -2, -3… */
+/**
+ * Makes names unique within a batch (case-insensitively) by appending -2, -3… A generated
+ * name is checked too, so it never collides with a name that is already in the batch.
+ */
 export function uniqueNames(names: string[]): string[] {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   return names.map((name) => {
-    const key = name.toLowerCase();
-    const count = seen.get(key) ?? 0;
-    seen.set(key, count + 1);
-    if (count === 0) return name;
     const dot = name.lastIndexOf(".");
-    return dot > 0 ? `${name.slice(0, dot)}-${count + 1}${name.slice(dot)}` : `${name}-${count + 1}`;
+    let candidate = name;
+    for (let n = 2; used.has(candidate.toLowerCase()); n++) {
+      candidate = dot > 0 ? `${name.slice(0, dot)}-${n}${name.slice(dot)}` : `${name}-${n}`;
+    }
+    used.add(candidate.toLowerCase());
+    return candidate;
   });
 }

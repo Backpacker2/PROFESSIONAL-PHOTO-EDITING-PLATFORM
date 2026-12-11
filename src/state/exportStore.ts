@@ -1,6 +1,6 @@
 "use client";
 
-import { zipSync } from "fflate";
+import { Zip, ZipPassThrough } from "fflate";
 import { create } from "zustand";
 import { createId } from "@/lib/id";
 import { uniqueNames } from "@/lib/naming";
@@ -107,7 +107,18 @@ export const useExport = create<ExportState>((set, get) => {
     const byId = new Map(useCatalog.getState().photos.map((p) => [p.id, p]));
     const photos = job.photoIds.map((id) => byId.get(id)).filter((p): p is Photo => p !== undefined);
     const names = uniqueNames(photos.map((p, i) => exportFileName(p, job.settings, i + 1)));
-    const files: Record<string, Uint8Array> = {};
+    // Several downloaded files go into one ZIP, built as the photos are exported so each file
+    // is held once (as ZIP output) instead of collected first. Images are already compressed:
+    // entries are stored without deflating again.
+    const zipped = destination.kind === "download" && photos.length > 1;
+    const zipParts: Uint8Array[] = [];
+    let zipError: Error | null = null;
+    const zip = zipped
+      ? new Zip((error, chunk) => {
+          if (error) zipError = error;
+          else zipParts.push(chunk);
+        })
+      : null;
     let written = 0;
 
     for (const [i, photo] of photos.entries()) {
@@ -118,8 +129,12 @@ export const useExport = create<ExportState>((set, get) => {
         const develop = (await getEdit(db, photo.id))?.settings ?? defaultSettingsFor(photo.kind === "raw");
         const file = await exportPhoto(photo, original, develop, job.settings, i + 1, { signal: controller.signal });
         if (destination.kind === "folder") await writeToFolder(destination.handle, names[i], file.blob);
-        else if (photos.length === 1) downloadBlob(file.blob, names[i]);
-        else files[names[i]] = new Uint8Array(await file.blob.arrayBuffer());
+        else if (!zip) downloadBlob(file.blob, names[i]);
+        else {
+          const entry = new ZipPassThrough(names[i]);
+          zip.add(entry);
+          entry.push(new Uint8Array(await file.blob.arrayBuffer()), true);
+        }
         written++;
       } catch (error) {
         if (controller.signal.aborted) break;
@@ -133,15 +148,14 @@ export const useExport = create<ExportState>((set, get) => {
       update(jobId, { status: "cancelled" });
       return;
     }
-    if (destination.kind === "download" && photos.length > 1 && written > 0) {
-      try {
-        // Images are already compressed: store them without deflating again.
-        const zip = zipSync(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, [bytes, { level: 0 }]])));
-        downloadBlob(new Blob([zip as Uint8Array<ArrayBuffer>], { type: "application/zip" }), `export-${new Date().toISOString().slice(0, 10)}.zip`);
-      } catch (error) {
-        update(jobId, { status: "failed", error: (error as Error).message || String(error) });
+    if (zip && written > 0) {
+      zip.end();
+      const failure = zipError as Error | null;
+      if (failure) {
+        update(jobId, { status: "failed", error: failure.message || String(failure) });
         return;
       }
+      downloadBlob(new Blob(zipParts as Uint8Array<ArrayBuffer>[], { type: "application/zip" }), `export-${new Date().toISOString().slice(0, 10)}.zip`);
     }
     update(jobId, (j) => ({ status: written === 0 && j.failures.length > 0 ? "failed" : "done" }));
   }

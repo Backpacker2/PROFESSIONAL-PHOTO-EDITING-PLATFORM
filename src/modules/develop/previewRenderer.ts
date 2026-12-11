@@ -26,6 +26,8 @@ export interface PreviewRenderer {
 
 /** Long-side limit for the CPU fallback, so a render stays well under a second. */
 export const CPU_PREVIEW_SIZE = 1024;
+/** Long side of the small copy of the develop image used for statistics (Dehaze atmosphere). */
+export const STATS_PROXY_SIZE = 512;
 
 let glSupport: boolean | null = null;
 
@@ -57,7 +59,7 @@ class GlPreview implements PreviewRenderer {
 
   setSource(image: FloatImage): void {
     const fitted = downscaleImage(image, this.maxSize);
-    this.gl.setSource(fitted, downscaleImage(image, 512));
+    this.gl.setSource(fitted, downscaleImage(image, STATS_PROXY_SIZE));
     this.sourceSize = [fitted.width, fitted.height];
   }
 
@@ -92,7 +94,7 @@ class CpuPreview implements PreviewRenderer {
 
   setSource(image: FloatImage): void {
     this.source = downscaleImage(image, CPU_PREVIEW_SIZE);
-    this.proxy = downscaleImage(image, 512);
+    this.proxy = downscaleImage(image, STATS_PROXY_SIZE);
     this.sourceSize = [this.source.width, this.source.height];
   }
 

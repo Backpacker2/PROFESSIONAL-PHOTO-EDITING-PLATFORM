@@ -141,6 +141,10 @@ test("batch exports resized JPEGs into a ZIP with presets, naming and metadata o
 
   const zip = await exportWith(page, async () => {
     await page.getByRole("button", { name: "Web 2048 px (sRGB)" }).click();
+    // An empty size cannot be exported (it would give a 1 px image).
+    await page.getByLabel("Resize value").fill("");
+    await expect(page.getByTestId("start-export")).toBeDisabled();
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("at least 1 px");
     await page.getByLabel("Resize value").fill("500");
     await page.getByLabel("File name").fill("{seq:2}-{camera}");
   });

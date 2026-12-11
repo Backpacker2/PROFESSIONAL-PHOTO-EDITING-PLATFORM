@@ -18,6 +18,8 @@ describe("naming templates", () => {
 
   it("de-duplicates names case-insensitively", () => {
     expect(uniqueNames(["a.jpg", "A.jpg", "b.jpg", "a.jpg"])).toEqual(["a.jpg", "A-2.jpg", "b.jpg", "a-3.jpg"]);
+    // A generated name may not take a name that comes later in the batch.
+    expect(uniqueNames(["IMG.jpg", "IMG.jpg", "IMG-2.jpg"])).toEqual(["IMG.jpg", "IMG-2.jpg", "IMG-2-2.jpg"]);
   });
 
   it("expands folder templates per segment", () => {

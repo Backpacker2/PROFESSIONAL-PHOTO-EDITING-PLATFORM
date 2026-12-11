@@ -67,8 +67,8 @@ describe("EXIF / XMP round trip (JPEG)", () => {
     expect(m.ExposureTime).toBeCloseTo(1 / 250);
     expect(m.FocalLength).toBe(50);
     expect(m.Artist).toBe("Jane Doe");
-    // EXIF ASCII is 7-bit; the full text (with ©) is kept in XMP dc:rights.
-    expect(m.Copyright).toBe("? 2024 Jane Doe");
+    // Written as UTF-8, as ExifTool and Lightroom do, so "©" survives.
+    expect(m.Copyright).toBe("© 2024 Jane Doe");
     expect(m.DateTimeOriginal.getFullYear()).toBe(2024);
     expect(m.DateTimeOriginal.getHours()).toBe(14);
     expect(m.latitude).toBeCloseTo(52.0907, 4);

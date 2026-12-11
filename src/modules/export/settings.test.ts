@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Photo } from "@/modules/catalog/types";
 import { exportFileName } from "./exportPhoto";
-import { sourceSizeForScale } from "./render";
+import { needsImageStatistics, sourceSizeForScale } from "./render";
+import { defaultSettings } from "@/modules/develop/settings";
 import { BUILT_IN_EXPORT_PRESETS, DEFAULT_EXPORT_SETTINGS, effectiveBitDepth, normalizeExportSettings } from "./settings";
 import { watermarkLayout } from "./watermark";
 
@@ -72,5 +73,15 @@ describe("sourceSizeForScale", () => {
     expect(sourceSizeForScale(6000, 1)).toBe(Infinity);
     expect(sourceSizeForScale(6000, 0.6)).toBe(Infinity);
     expect(sourceSizeForScale(6000, 0.25)).toBe(3000);
+  });
+});
+
+describe("needsImageStatistics", () => {
+  it("is true only for settings that measure the image", () => {
+    const s = defaultSettings();
+    expect(needsImageStatistics(s)).toBe(false);
+    expect(needsImageStatistics({ ...s, effects: { ...s.effects, dehaze: 20 } })).toBe(true);
+    expect(needsImageStatistics({ ...s, whiteBalance: { ...s.whiteBalance, mode: "auto" } })).toBe(true);
+    expect(needsImageStatistics({ ...s, optics: { ...s.optics, chromaticAberration: 50 } })).toBe(true);
   });
 });

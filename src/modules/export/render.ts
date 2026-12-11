@@ -7,6 +7,7 @@ import { buildRenderParams, type RenderContext } from "@/modules/develop/pipelin
 import type { DevelopSettings } from "@/modules/develop/settings";
 import type { Photo } from "@/modules/catalog/types";
 import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
+import { STATS_PROXY_SIZE } from "@/modules/develop/previewRenderer";
 import { encodedWorkingToLinear } from "./output";
 import { resample, targetSize, type ResizeOptions } from "./resize";
 
@@ -40,7 +41,15 @@ function renderOnGpu(source: FloatImage, proxy: FloatImage, params: ReturnType<t
     return renderer.readEncodedWorking();
   } finally {
     renderer.dispose();
+    // Release the context now: browsers drop the oldest context (possibly the Develop
+    // viewport's) once too many are alive, and garbage collection may come late.
+    renderer.gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
+}
+
+/** True when the settings use measurements of the image (Auto WB, auto CA, Dehaze). */
+export function needsImageStatistics(s: DevelopSettings): boolean {
+  return s.whiteBalance.mode === "auto" || s.optics.chromaticAberration > 0 || s.effects.dehaze !== 0;
 }
 
 export async function renderForExport(
@@ -66,16 +75,24 @@ export async function renderForExport(
   const fullHeight = sizeKnown ? photo.height : decoded.fullHeight;
   const full = buildRenderParams(settings, { isRaw, srcWidth: fullWidth, srcHeight: fullHeight, fullWidth, fullHeight });
   const [width, height] = targetSize(full.outWidth, full.outHeight, resize);
-  const proxy = downscaleImage(source, DEVELOP_PREVIEW_SIZE);
-  const analysis = analyzeImage(proxy);
+  // Image statistics are measured exactly as in Develop (same decode, same proxy), so Auto
+  // white balance, auto CA and Dehaze match the screen. That costs a second, smaller decode.
+  let proxy = downscaleImage(source, STATS_PROXY_SIZE);
+  let analysis: ReturnType<typeof analyzeImage> | undefined;
+  if (needsImageStatistics(settings)) {
+    const developImage = (await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image;
+    options.signal?.throwIfAborted();
+    analysis = analyzeImage(developImage);
+    proxy = downscaleImage(developImage, STATS_PROXY_SIZE);
+  }
   const ctx: RenderContext = {
     isRaw,
     srcWidth: source.width,
     srcHeight: source.height,
     fullWidth,
     fullHeight,
-    autoWhiteBalance: analysis.whiteBalance,
-    autoCa: analysis.lateralCa,
+    autoWhiteBalance: analysis?.whiteBalance,
+    autoCa: analysis?.lateralCa,
   };
   const params = buildRenderParams(settings, ctx);
   options.signal?.throwIfAborted();

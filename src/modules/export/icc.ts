@@ -28,7 +28,8 @@ export function encodeOutput(space: OutputSpace, linear: number): number {
 }
 
 const D50: Vec3 = [0.9642, 1, 0.8249];
-const D65_XYZ: Vec3 = [0.95047, 1, 1.08883];
+/** D65 as the working-space matrices define it (from xy 0.3127, 0.3290), so white maps exactly to D50. */
+const D65_XYZ: Vec3 = applyMat3(XYZ_FROM.srgb, [1, 1, 1]);
 
 const BRADFORD: Mat3 = [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296];
 

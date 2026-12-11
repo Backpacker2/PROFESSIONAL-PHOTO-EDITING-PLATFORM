@@ -32,10 +32,11 @@ export interface TiffPayload {
 function encodeValue(t: TiffTag): { count: number; bytes: Uint8Array } {
   switch (t.type) {
     case TIFF_ASCII: {
-      // EXIF ASCII is 7-bit; other characters are replaced rather than mis-encoded.
-      const s = t.value.replace(/[^\x20-\x7e]/g, "?");
-      const bytes = new Uint8Array(s.length + 1);
-      for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+      // EXIF ASCII is nominally 7-bit, but readers (ExifTool, Lightroom) accept UTF-8, which
+      // keeps "©" and accented names intact. Control characters are dropped.
+      const text = new TextEncoder().encode(t.value.replace(/[\u0000-\u001f\u007f]/g, ""));
+      const bytes = new Uint8Array(text.length + 1);
+      bytes.set(text);
       return { count: bytes.length, bytes };
     }
     case TIFF_BYTE:

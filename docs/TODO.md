@@ -83,7 +83,7 @@ Only tick a box when the feature works and has a test.
 - [ ] Creative Studio: light leaks, flares, bloom, halation, film burn, soft focus, blur, overlays, duotone
 
 ## Phase 8 — Export, cloud, billing
-- [~] Export JPEG/PNG/WebP/TIFF (8/16-bit) and original files — PNG (pixel-exact vs. expected sRGB/P3 values), JPEG (ZIP batch) and 16-bit TIFF e2e tested; all four containers unit tested; WebP export and "original files" not covered by e2e
+- [~] Export JPEG/PNG/WebP/TIFF (8/16-bit) and original files — PNG (within rounding of the exact expected sRGB/P3 values), JPEG (ZIP batch) and 16-bit TIFF e2e tested; all four containers unit tested; WebP export and "original files" not covered by e2e
 - [x] ICC profiles: sRGB, Display P3, Adobe RGB (1998)-compatible — generated v2 profiles, unit tested and read back with exifr in e2e
 - [~] Resize (Lanczos in linear light), quality, output sharpening, metadata modes, text watermark, file name templates — unit tested; resize, metadata modes, naming and watermark placement e2e tested; quality and sharpening are only unit tested
 - [~] Batch export queue (cancel, per-photo errors, ZIP or folder via File System Access) + built-in and user export presets — queue, ZIP and built-in presets e2e tested; saving user presets, cancel and the folder destination are not covered by e2e
