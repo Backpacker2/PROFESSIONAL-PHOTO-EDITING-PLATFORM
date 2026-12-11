@@ -93,7 +93,7 @@
    crs:GrainSize="25"
    crs:GrainFrequency="50"
    crs:ConvertToGrayscale="False"
-   crs:CameraProfile="Adobe Color"
+   crs:CameraProfile="Adobe Standard"
    crs:ShadowTint="0"
    crs:RedHue="+5"
    crs:RedSaturation="+10"

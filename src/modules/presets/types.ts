@@ -24,7 +24,8 @@ export type PresetFormat = "xmp" | "dng" | "lrtemplate" | "pep";
 
 /**
  * How well one Lightroom setting maps onto this application.
- * - full: applied exactly.
+ * - full: mapped to the equivalent control in this app. The rendering uses this app's own
+ *   image maths, so the look is close to Lightroom's but not pixel-identical.
  * - partial: applied, but the result can differ (explained in `note`).
  * - unsupported: kept in the preset, not applied.
  * - requiresProfile: needs a camera-matching colour profile.

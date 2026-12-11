@@ -1,0 +1,76 @@
+import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import type { EditDocument } from "@/modules/develop/editDocument";
+import type { Preset } from "@/modules/presets/types";
+import type { Album, Photo } from "./types";
+
+/**
+ * Local catalog stored in IndexedDB. This is the offline source of truth; cloud sync
+ * (modules/sync) mirrors it to the user's account when signed in.
+ *
+ * Originals are stored unchanged as Blobs and are never rewritten.
+ */
+
+export interface StoredPreviews {
+  photoId: string;
+  /** Small JPEG for grids/filmstrip (long side ≈ 360 px). */
+  thumbnail: Blob;
+  /** Larger JPEG for fast loupe display before the full image is decoded (long side ≈ 1600 px). */
+  preview: Blob;
+}
+
+export interface StoredFile {
+  id: string;
+  fileName: string;
+  blob: Blob;
+}
+
+/** Generic key/value records (workspaces, workflows, shortcuts, user preferences). */
+export interface KeyValue {
+  key: string;
+  value: unknown;
+  updatedAt: number;
+}
+
+interface CatalogSchema extends DBSchema {
+  photos: { key: string; value: Photo; indexes: { hash: string; importedAt: number; folder: string } };
+  originals: { key: string; value: StoredFile };
+  previews: { key: string; value: StoredPreviews };
+  edits: { key: string; value: EditDocument };
+  albums: { key: string; value: Album };
+  presets: { key: string; value: Preset };
+  presetFiles: { key: string; value: StoredFile };
+  kv: { key: string; value: KeyValue };
+}
+
+export const DB_NAME = "photo-editing-platform";
+export const DB_VERSION = 1;
+
+export type CatalogDb = IDBPDatabase<CatalogSchema>;
+
+let dbPromise: Promise<CatalogDb> | null = null;
+
+export function openCatalog(name = DB_NAME): Promise<CatalogDb> {
+  if (name === DB_NAME && dbPromise) return dbPromise;
+  const promise = openDB<CatalogSchema>(name, DB_VERSION, {
+    upgrade(db) {
+      const photos = db.createObjectStore("photos", { keyPath: "id" });
+      photos.createIndex("hash", "hash");
+      photos.createIndex("importedAt", "importedAt");
+      photos.createIndex("folder", "folder");
+      db.createObjectStore("originals", { keyPath: "id" });
+      db.createObjectStore("previews", { keyPath: "photoId" });
+      db.createObjectStore("edits", { keyPath: "photoId" });
+      db.createObjectStore("albums", { keyPath: "id" });
+      db.createObjectStore("presets", { keyPath: "id" });
+      db.createObjectStore("presetFiles", { keyPath: "id" });
+      db.createObjectStore("kv", { keyPath: "key" });
+    },
+  });
+  if (name === DB_NAME) dbPromise = promise;
+  return promise;
+}
+
+/** Resets the cached connection (tests). */
+export function resetCatalogConnection(): void {
+  dbPromise = null;
+}

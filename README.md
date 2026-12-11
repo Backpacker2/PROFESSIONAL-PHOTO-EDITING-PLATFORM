@@ -31,10 +31,16 @@ npm run test:e2e     # end-to-end tests against a production build
 
 | Path | Contents |
 | ---- | -------- |
-| `src/app` | Next.js pages and API routes |
-| `src/components` | Shared UI components (dark design system) |
-| `src/modules/develop` | Edit settings, colour science, CPU reference pipeline, WebGL renderer |
-| `src/modules/presets` | Lightroom XMP / DNG / LRTemplate / ZIP import, conversion, compatibility report |
-| `src/modules/*` | Other engines (catalog, import, RAW, workflows, masking, AI, export, sync, billing) |
-| `supabase/migrations` | Database schema with Row Level Security |
-| `tests/` | Fixtures, browser engine tests and end-to-end tests |
+| `src/app` | Next.js app entry (layout, page, PWA manifest) |
+| `src/lib` | Small shared helpers (ids, TIFF reader, file naming templates) |
+| `src/modules/develop` | Edit settings, colour science, auto adjustments, CPU reference pipeline, WebGL renderer, edit history |
+| `src/modules/presets` | Lightroom XMP / DNG / LRTemplate / ZIP import, conversion, compatibility report, own `.pepreset` format |
+| `src/modules/catalog` | Photo library stored in IndexedDB: photos, originals, previews, edits, albums, presets, search |
+| `src/modules/import` | File type detection, metadata (EXIF, CR3), duplicate detection, previews, import orchestration |
+| `src/modules/raw` | LibRaw (WebAssembly) RAW decoding |
+| `tests/fixtures` | Preset fixtures; RAW samples are downloaded by `npm run fixtures` |
+| `tests/browser` | WebGL-vs-CPU engine tests in headless Chromium |
+
+Modules that are still to come (UI components, workflows, masking, AI, export, sync,
+billing, Supabase migrations, end-to-end tests) are listed with their status in
+[docs/TODO.md](docs/TODO.md).

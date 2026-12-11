@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate";
 import { createId } from "@/lib/id";
 import { isTiff } from "@/lib/tiff";
-import { convertLightroomSettings, summarise } from "./convert";
+import { convertLightroomSettings, nativeReport } from "./convert";
 import { parseDngPreset } from "./dng";
 import { parseLrTemplate } from "./lrtemplate";
 import { parsePepPreset } from "./pepFormat";
@@ -108,14 +108,20 @@ export function presetFromLightroom(data: LightroomPresetData, format: PresetFor
   };
 }
 
-function importOne(path: string, bytes: Uint8Array, depth: number, out: PresetImportItem[]): void {
+/** Shared budget for one importPresetFiles call, so nested ZIPs cannot multiply the limits. */
+interface ImportBudget {
+  entries: number;
+  bytes: number;
+}
+
+function importOne(path: string, bytes: Uint8Array, depth: number, out: PresetImportItem[], budget: ImportBudget): void {
   if (bytes.length > IMPORT_LIMITS.maxFileBytes) {
     out.push({ path, status: "failed", error: "File is larger than the 100 MB import limit." });
     return;
   }
   const format = detectFormat(path, bytes);
   if (format === "zip") {
-    importZip(path, bytes, depth, out);
+    importZip(path, bytes, depth, out, budget);
     return;
   }
   if (!format) {
@@ -125,21 +131,22 @@ function importOne(path: string, bytes: Uint8Array, depth: number, out: PresetIm
   try {
     const parsed = parseByFormat(format, path, bytes);
     const preset = "id" in parsed ? parsed : presetFromLightroom(parsed, format, path);
-    if (preset.compatibility === undefined) preset.compatibility = summarise([]);
+    if (preset.compatibility === undefined) preset.compatibility = nativeReport();
     out.push({ path, status: "imported", format, preset, originalBytes: bytes });
   } catch (error) {
     out.push({ path, status: "failed", format, error: (error as Error).message });
   }
 }
 
-function importZip(path: string, bytes: Uint8Array, depth: number, out: PresetImportItem[]): void {
+function importZip(path: string, bytes: Uint8Array, depth: number, out: PresetImportItem[], budget: ImportBudget): void {
   if (depth >= IMPORT_LIMITS.maxZipDepth) {
     out.push({ path, status: "skipped", error: "Nested ZIP archives deeper than two levels are not opened." });
     return;
   }
   let entries: Record<string, Uint8Array>;
-  let total = 0;
-  let count = 0;
+  // Count against the whole import, then commit only if this archive opens successfully.
+  let total = budget.bytes;
+  let count = budget.entries;
   try {
     entries = unzipSync(bytes, {
       filter: (file) => {
@@ -157,12 +164,14 @@ function importZip(path: string, bytes: Uint8Array, depth: number, out: PresetIm
     out.push({ path, status: "failed", error: `Could not open ZIP: ${(error as Error).message}` });
     return;
   }
+  budget.entries = count;
+  budget.bytes = total;
   const names = Object.keys(entries).sort();
   if (names.length === 0) {
     out.push({ path, status: "skipped", error: "The ZIP archive contains no preset files." });
     return;
   }
-  for (const name of names) importOne(`${path}/${name}`, entries[name], depth + 1, out);
+  for (const name of names) importOne(`${path}/${name}`, entries[name], depth + 1, out, budget);
 }
 
 /** macOS resource forks, hidden files and similar archive clutter. */
@@ -173,6 +182,7 @@ function isJunk(name: string): boolean {
 /** Imports any mix of preset files and ZIP archives. Never throws; failures are reported per file. */
 export function importPresetFiles(files: PresetFileInput[]): PresetImportItem[] {
   const out: PresetImportItem[] = [];
-  for (const file of files) importOne(file.name, file.bytes, 0, out);
+  const budget: ImportBudget = { entries: 0, bytes: 0 };
+  for (const file of files) importOne(file.name, file.bytes, 0, out, budget);
   return out;
 }

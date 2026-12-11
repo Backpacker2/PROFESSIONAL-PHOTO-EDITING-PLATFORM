@@ -43,17 +43,30 @@ const VARIANTS = {
   },
 };
 
-test("WebGL renderer matches the CPU reference for every adjustment group", async ({ page }) => {
+/** Variants whose filters downsample at larger sizes (blur pyramid, dark channel). */
+const LARGE_VARIANTS = ["localContrast", "dehaze", "negativeDehaze", "noiseReduction", "sharpening", "geometry"] as const;
+
+async function runCheck(page: import("@playwright/test").Page, variants: object, width: number, height: number) {
   const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));
   await page.setContent("<!doctype html><html><body></body></html>");
   await page.addScriptTag({ content: script });
-  const results = await page.evaluate((variants) => {
-    return (window as unknown as { engineCheck: (v: unknown) => unknown }).engineCheck(variants);
-  }, VARIANTS);
+  const results = await page.evaluate(
+    ([v, w, h]) => (window as unknown as { engineCheck: (v: unknown, w: number, h: number) => unknown }).engineCheck(v, w, h),
+    [variants, width, height] as const,
+  );
   if (typeof results === "string") throw new Error(results);
   console.table(results);
   for (const r of results as Array<{ name: string; maxDiff: number; meanDiff: number }>) {
     expect.soft(r.maxDiff, `${r.name} max difference`).toBeLessThanOrEqual(4);
     expect.soft(r.meanDiff, `${r.name} mean difference`).toBeLessThanOrEqual(0.6);
   }
+}
+
+test("WebGL renderer matches the CPU reference for every adjustment group", async ({ page }) => {
+  await runCheck(page, VARIANTS, 96, 64);
+});
+
+test("WebGL renderer matches the CPU reference on a larger image (downsampled filter paths)", async ({ page }) => {
+  const subset = Object.fromEntries(LARGE_VARIANTS.map((name) => [name, VARIANTS[name]]));
+  await runCheck(page, subset, 480, 320);
 });

@@ -1,0 +1,108 @@
+import type { PhotoMetadata } from "@/modules/catalog/types";
+import { linear16ToWorking } from "@/modules/develop/pipeline/convert";
+import type { FloatImage } from "@/modules/develop/pipeline/image";
+
+/**
+ * RAW development front-end: LibRaw (WebAssembly, in its own Web Worker) performs
+ * black-level subtraction, white balance (camera as-shot), demosaicing and conversion to
+ * linear Rec.2020 — this app's working space. Tone, colour and detail are then handled by
+ * the develop pipeline, so the RAW data stays scene-linear (no auto-brightening, no gamma).
+ */
+
+export interface RawDecodeOptions {
+  /** Decode at half resolution (2×2 binning instead of demosaicing): much faster previews. */
+  halfSize?: boolean;
+  /** Highlight reconstruction mode: 0 clip, 1 unclip, 2 blend (default), 3-9 rebuild. */
+  highlightMode?: number;
+}
+
+export interface DecodedRaw {
+  image: FloatImage;
+  metadata: PhotoMetadata;
+  /** Embedded camera preview (usually JPEG), when the file has one. */
+  thumbnail?: { data: Uint8Array; format: string };
+}
+
+// LibRaw output colour space index for Rec.2020 (0 raw, 1 sRGB, 2 Adobe, 3 Wide, 4 ProPhoto,
+// 5 XYZ, 6 ACES, 7 DCI-P3, 8 Rec.2020).
+const OUTPUT_REC2020 = 8;
+
+type LibRawInstance = {
+  open(bytes: BufferSource, settings?: Record<string, unknown>): Promise<void>;
+  metadata(full?: boolean): Promise<Record<string, unknown> | undefined>;
+  imageData(): Promise<{ width: number; height: number; colors: number; bits: number; data: Uint8Array | Uint16Array } | undefined>;
+  thumbnailData(): Promise<{ data: Uint8Array; format: string } | undefined>;
+  dispose(): void;
+};
+
+async function createLibRaw(): Promise<LibRawInstance> {
+  const { default: LibRaw } = await import("libraw-wasm");
+  return new LibRaw() as unknown as LibRawInstance;
+}
+
+function metadataFromLibRaw(m: Record<string, unknown> | undefined): PhotoMetadata {
+  if (!m) return {};
+  const lens = (m.lens as { Lens?: string } | undefined)?.Lens?.trim();
+  const timestamp = m.timestamp instanceof Date ? m.timestamp.getTime() : undefined;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+  return Object.fromEntries(
+    Object.entries({
+      make: typeof m.camera_make === "string" ? m.camera_make.trim() : undefined,
+      model: typeof m.camera_model === "string" ? m.camera_model.trim() : undefined,
+      lens: lens || undefined,
+      iso: num(m.iso_speed),
+      aperture: num(m.aperture),
+      shutter: num(m.shutter),
+      focalLength: num(m.focal_len),
+      captureDate: timestamp && timestamp > 0 ? timestamp : undefined,
+      artist: typeof m.artist === "string" && m.artist.trim() ? m.artist.trim() : undefined,
+    }).filter(([, v]) => v !== undefined),
+  ) as PhotoMetadata;
+}
+
+/** Reads only metadata and the embedded preview (fast; used during import). */
+export async function readRawPreview(bytes: Uint8Array): Promise<{ metadata: PhotoMetadata; width: number; height: number; flip: number; thumbnail?: { data: Uint8Array; format: string } }> {
+  const raw = await createLibRaw();
+  try {
+    await raw.open(bytes.slice(), { halfSize: true });
+    const meta = await raw.metadata(true);
+    let thumbnail: { data: Uint8Array; format: string } | undefined;
+    try {
+      thumbnail = await raw.thumbnailData();
+    } catch {
+      thumbnail = undefined;
+    }
+    const flip = typeof meta?.flip === "number" ? meta.flip : 0;
+    // LibRaw reports sensor-oriented size; flips 5 and 6 rotate by 90°.
+    const w = Number(meta?.width ?? 0);
+    const h = Number(meta?.height ?? 0);
+    const rotated = flip === 5 || flip === 6;
+    return { metadata: metadataFromLibRaw(meta), width: rotated ? h : w, height: rotated ? w : h, flip, thumbnail };
+  } finally {
+    raw.dispose();
+  }
+}
+
+/** Fully develops RAW data into a linear working-space image. */
+export async function decodeRaw(bytes: Uint8Array, options: RawDecodeOptions = {}): Promise<DecodedRaw> {
+  const raw = await createLibRaw();
+  try {
+    await raw.open(bytes.slice(), {
+      halfSize: options.halfSize ?? false,
+      useCameraWb: true,
+      outputColor: OUTPUT_REC2020,
+      outputBps: 16,
+      gamm: [1, 1],
+      noAutoBright: true,
+      highlight: options.highlightMode ?? 2,
+      userQual: 3,
+    });
+    const meta = await raw.metadata(true);
+    const data = await raw.imageData();
+    if (!data || !(data.data instanceof Uint16Array)) throw new Error("LibRaw returned no 16-bit image data.");
+    const image = linear16ToWorking(data.data, data.width, data.height, "rec2020", data.colors);
+    return { image, metadata: metadataFromLibRaw(meta) };
+  } finally {
+    raw.dispose();
+  }
+}

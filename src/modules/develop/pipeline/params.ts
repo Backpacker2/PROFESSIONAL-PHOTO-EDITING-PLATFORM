@@ -68,6 +68,8 @@ export interface RenderParams {
   nrLumaSigma: number;
   nrColor: number;
   nrColorSigma: number;
+  /** Spatial reach of the chroma filter relative to the radius (colour smoothness). */
+  nrColorSpread: number;
   nrRadius: number;
 
   // Dehaze
@@ -258,6 +260,7 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     nrLumaSigma: 0.01 + (nr.luminance / 100) * 0.1 * (1.2 - nr.luminanceDetail / 100) * (1 - nr.luminanceContrast / 250),
     nrColor: nr.color / 100,
     nrColorSigma: 0.02 + (nr.color / 100) * 0.25 * (1.2 - nr.colorDetail / 100),
+    nrColorSpread: 0.3 + (nr.colorSmoothness / 100) * 0.6,
     nrRadius: Math.max(1, Math.min(4, Math.round((1 + (Math.max(nr.luminance, nr.color) / 100) * 3) * Math.max(scale, 0.5)))),
 
     dehaze: fx.dehaze / 100,

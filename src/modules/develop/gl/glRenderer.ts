@@ -122,7 +122,7 @@ export class GlRenderer {
       u_outSize: [W, H],
       u_cropCenter: p.cropCenter,
       u_cropSize: p.cropSize,
-      u_cropAngle: p.cropAngle,
+      u_cropRotation: [Math.cos(p.cropAngle), Math.sin(p.cropAngle)],
       u_invH: p.inverseHomography,
       u_distK: p.distortionK,
       u_caR: p.caScaleRed,
@@ -138,6 +138,7 @@ export class GlRenderer {
         u_radius: p.nrRadius,
         u_lumaSigma: p.nrLumaSigma,
         u_colorSigma: p.nrColorSigma,
+        u_colorSpread: p.nrColorSpread,
         u_lumaMix: Math.min(1, p.nrLuma * 1.5),
         u_colorMix: Math.min(1, p.nrColor * 1.5),
       });

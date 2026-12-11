@@ -16,7 +16,7 @@ export interface CurvePoint {
 }
 
 export interface HslAdjustment {
-  /** -100..100 → shifts hue by up to ±30° (bands have different reach, see colorMixer.ts). */
+  /** -100..100 → shifts hue by up to ±30° (each band reaches its neighbours, see BAND_HUE_REACH in pipeline/params.ts). */
   hue: number;
   /** -100..100 */
   saturation: number;

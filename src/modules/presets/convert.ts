@@ -241,6 +241,10 @@ const ADOBE_PROFILES: Record<string, string> = {
   "adobe standard b&w": "monochrome",
 };
 
+function adobeProfile(lowerCaseName: string): string | undefined {
+  return Object.hasOwn(ADOBE_PROFILES, lowerCaseName) ? ADOBE_PROFILES[lowerCaseName] : undefined;
+}
+
 /** Camera-matching profiles: closest built-in fallback. */
 function cameraProfileFallback(name: string): string {
   const n = name.toLowerCase();
@@ -261,12 +265,12 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
   const handled = new Set<string>();
 
   const report: Report = (key, level, mappedTo, note) => {
-    if (handled.has(key) || !(key in lr)) return;
+    if (handled.has(key) || !Object.hasOwn(lr, key)) return;
     handled.add(key);
     entries.push({ key, value: describeValue(lr[key]), level, mappedTo, note });
   };
   const set = (path: string, value: unknown) => setDeep(settings, path, value);
-  const has = (key: string) => key in lr;
+  const has = (key: string) => Object.hasOwn(lr, key);
 
   // 1. Direct numeric mappings.
   for (const [key, mapping] of Object.entries(DIRECT)) {
@@ -317,13 +321,24 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
     } else if (mode === "auto") {
       set("whiteBalance.mode", "auto");
       adaptive.autoWhiteBalance = true;
-      report("WhiteBalance", "partial", ["whiteBalance.mode"], "Auto white balance is computed by this app's own algorithm.");
+      report(
+        "WhiteBalance",
+        "partial",
+        ["whiteBalance.mode"],
+        "Auto white balance is measured per photo by this app's own algorithm, so the result can differ from Lightroom's.",
+      );
     } else {
       set("whiteBalance.mode", "custom");
       report("WhiteBalance", "full", ["whiteBalance.mode"], `Lightroom mode "${String(lr.WhiteBalance)}".`);
     }
   }
-  if (has("Temperature") && !has("IncrementalTemperature")) {
+  const autoWhiteBalance = adaptive.autoWhiteBalance === true;
+  if (autoWhiteBalance) {
+    // Lightroom also writes the temperature it measured; Auto recomputes it for each photo.
+    if (has("Temperature")) report("Temperature", "metadata", [], "Value measured by Lightroom's Auto; this app measures each photo itself.");
+    if (has("Tint")) report("Tint", "metadata", [], "Value measured by Lightroom's Auto; this app measures each photo itself.");
+  }
+  if (has("Temperature") && !has("IncrementalTemperature") && !autoWhiteBalance) {
     const kelvin = toNumber(lr.Temperature);
     if (kelvin && kelvin > 0) {
       set("whiteBalance.temperature", kelvinToIncremental(kelvin));
@@ -336,7 +351,7 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
       );
     }
   }
-  if (has("Tint") && !has("IncrementalTint")) {
+  if (has("Tint") && !has("IncrementalTint") && !autoWhiteBalance) {
     const tint = toNumber(lr.Tint);
     if (tint !== undefined) {
       set("whiteBalance.tint", clampRange(tint / 1.5, -100, 100));
@@ -361,8 +376,8 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
     if (key === "embedded") {
       set("profile", "standard");
       report("CameraProfile", "full", ["profile"], "Embedded profile: the file's own colour rendering.");
-    } else if (ADOBE_PROFILES[key]) {
-      set("profile", ADOBE_PROFILES[key]);
+    } else if (adobeProfile(key)) {
+      set("profile", adobeProfile(key));
       report(
         "CameraProfile",
         "partial",
@@ -382,14 +397,27 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
     }
   }
   if (has("Look")) {
+    // Lightroom stores the Adobe Color/Vivid/Portrait… profiles as CameraProfile="Adobe Standard"
+    // plus a Look of that name, so the Look decides which built-in profile is closest.
     const look = lr.Look;
     const lookName = isRecord(look) && typeof look.Name === "string" ? look.Name : "unnamed";
-    report(
-      "Look",
-      "requiresProfileFile",
-      [],
-      `Uses the creative profile "${lookName}", whose lookup table is not included. Its data is kept with the preset.`,
-    );
+    const builtIn = adobeProfile(lookName.trim().toLowerCase());
+    if (builtIn) {
+      set("profile", builtIn);
+      report(
+        "Look",
+        "partial",
+        ["profile"],
+        `"${lookName}" is rendered with this app's equivalent built-in profile; Adobe's lookup table is not included.`,
+      );
+    } else {
+      report(
+        "Look",
+        "requiresProfileFile",
+        [],
+        `Uses the creative profile "${lookName}", whose lookup table is not included. Its data is kept with the preset.`,
+      );
+    }
   }
 
   // 6. Crop (only meaningful when HasCrop is true).
@@ -430,7 +458,7 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
       "AutoLateralCA",
       auto ? "partial" : "full",
       ["optics.chromaticAberration"],
-      auto ? "Chromatic aberration is estimated by this app's own algorithm." : undefined,
+      auto ? "Chromatic aberration is measured per photo by this app's own algorithm." : undefined,
     );
   }
   if (has("PerspectiveUpright")) {
@@ -462,7 +490,12 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
     if (!has(key)) continue;
     if (toBool(lr[key]) === true) {
       adaptive.autoTone = true;
-      report(key, "partial", ["adaptive.autoTone"], "Auto tone is computed by this app's own algorithm.");
+      report(
+        key,
+        "partial",
+        ["adaptive.autoTone"],
+        "Auto tone is measured per photo by this app's own algorithm, so the result can differ from Lightroom's.",
+      );
     } else {
       report(key, "full", []);
     }
@@ -484,7 +517,7 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
   for (const key of Object.keys(lr)) {
     if (handled.has(key)) continue;
     if (METADATA_KEYS.has(key)) report(key, "metadata", []);
-    else if (KNOWN_UNSUPPORTED[key]) report(key, KNOWN_UNSUPPORTED[key].level, [], KNOWN_UNSUPPORTED[key].note);
+    else if (Object.hasOwn(KNOWN_UNSUPPORTED, key)) report(key, KNOWN_UNSUPPORTED[key].level, [], KNOWN_UNSUPPORTED[key].note);
     else report(key, "unsupported", [], "Unknown setting; kept with the preset but not applied.");
   }
 
@@ -547,6 +580,11 @@ const EMPTY_COUNTS: Record<SupportLevel, number> = {
   requiresLightroomFeature: 0,
   metadata: 0,
 };
+
+/** Report for presets in this app's own format: everything maps natively. */
+export function nativeReport(): CompatibilityReport {
+  return { overall: "full", entries: [], counts: { ...EMPTY_COUNTS } };
+}
 
 export function summarise(entries: SettingReport[]): CompatibilityReport {
   const counts = { ...EMPTY_COUNTS };

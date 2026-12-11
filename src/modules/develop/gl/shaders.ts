@@ -78,7 +78,8 @@ uniform sampler2D u_src;
 uniform vec2 u_outSize;
 uniform vec2 u_cropCenter;
 uniform vec2 u_cropSize;
-uniform float u_cropAngle;
+// (cos, sin) of the straighten angle, computed on the CPU: GPU sin/cos can be imprecise.
+uniform vec2 u_cropRotation;
 uniform float u_invH[9];
 uniform float u_distK;
 uniform float u_caR;
@@ -107,8 +108,8 @@ void main() {
   float R = 0.5 * length(srcSize);
   vec2 c = srcSize * 0.5;
   vec2 l = (o + 0.5 - u_outSize * 0.5) * (u_cropSize / u_outSize);
-  float cs = cos(u_cropAngle);
-  float sn = sin(u_cropAngle);
+  float cs = u_cropRotation.x;
+  float sn = u_cropRotation.y;
   vec2 t = (u_cropCenter + vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y) - c) / R;
   float hw = u_invH[6] * t.x + u_invH[7] * t.y + u_invH[8];
   vec2 u = vec2(u_invH[0] * t.x + u_invH[1] * t.y + u_invH[2], u_invH[3] * t.x + u_invH[4] * t.y + u_invH[5]) / hw;
@@ -133,6 +134,7 @@ uniform float u_lumaSigma;
 uniform float u_colorSigma;
 uniform float u_lumaMix;
 uniform float u_colorMix;
+uniform float u_colorSpread;
 void main() {
   ivec2 size = textureSize(u_img, 0);
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -140,6 +142,7 @@ void main() {
   float yc = luma(c);
   float r = float(u_radius);
   float spatial = 2.0 * (r * 0.6 + 0.5) * (r * 0.6 + 0.5);
+  float colorSpatial = 2.0 * (r * u_colorSpread + 0.5) * (r * u_colorSpread + 0.5);
   float sy = 0.0, wy = 0.0, wc = 0.0;
   vec3 sc = vec3(0.0);
   for (int dy = -4; dy <= 4; dy++) {
@@ -148,10 +151,11 @@ void main() {
       if (dx < -u_radius || dx > u_radius) continue;
       vec3 n = texelFetch(u_img, clampPx(p + ivec2(dx, dy), size), 0).rgb;
       float yn = luma(n);
-      float ws = exp(-float(dx * dx + dy * dy) / spatial);
+      float d2 = float(dx * dx + dy * dy);
+      float ws = exp(-d2 / spatial);
       float diff = yn - yc;
       float wl = ws * exp(-(diff * diff) / (2.0 * u_lumaSigma * u_lumaSigma));
-      float wcol = ws * exp(-(diff * diff) / (2.0 * u_colorSigma * u_colorSigma));
+      float wcol = exp(-d2 / colorSpatial) * exp(-(diff * diff) / (2.0 * u_colorSigma * u_colorSigma));
       sy += yn * wl; wy += wl;
       sc += (n - yn) * wcol; wc += wcol;
     }

@@ -106,14 +106,14 @@ function readValue(raw: unknown, parentNs: NsMap): LrValue {
       return preferred === undefined ? "" : (readValue(preferred, containerNs) as LrValue);
     }
     if (local === "Description") {
-      const record: LrSettings = {};
+      const record: LrSettings = Object.create(null);
       readCrsMembers(container, containerNs, record);
       return record;
     }
   }
 
   // Resource with crs: attributes/children (rdf:parseType="Resource" or li with attributes).
-  const record: LrSettings = {};
+  const record: LrSettings = Object.create(null);
   readCrsMembers(node, ns, record);
   if (Object.keys(record).length > 0) return record;
   return textOf(node);
@@ -164,7 +164,7 @@ export function readXmpSettings(xml: string): LrSettings {
   }
   const descriptions: Array<{ node: XmlNode; ns: NsMap }> = [];
   findDescriptions(doc, {}, descriptions);
-  const settings: LrSettings = {};
+  const settings: LrSettings = Object.create(null);
   for (const { node, ns } of descriptions) readCrsMembers(node, ns, settings);
   return settings;
 }

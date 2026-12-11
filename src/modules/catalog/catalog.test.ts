@@ -1,0 +1,195 @@
+import "fake-indexeddb/auto";
+import { beforeEach, describe, expect, it } from "vitest";
+import { createId } from "@/lib/id";
+import { addSnapshot, canRedo, commitEdit, createEditDocument, goToHistory, MAX_HISTORY, redo, restoreSnapshot, undo } from "@/modules/develop/editDocument";
+import { openCatalog, type CatalogDb } from "./db";
+import { collapseStacks, formatShutter, matchesFilter, matchesSmartCollection, sortPhotos } from "./query";
+import {
+  addPhoto,
+  addToAlbum,
+  createVirtualCopy,
+  deleteAlbum,
+  deletePhotosPermanently,
+  duplicatePhoto,
+  findByHash,
+  getEdit,
+  getOriginal,
+  listPhotos,
+  restorePhotos,
+  saveAlbum,
+  stackPhotos,
+  trashPhotos,
+} from "./repository";
+import type { Photo } from "./types";
+
+function photo(partial: Partial<Photo> = {}): Photo {
+  return {
+    id: createId(),
+    fileName: "IMG_0001.CR3",
+    kind: "raw",
+    rawFormat: "cr3",
+    mimeType: "image/x-canon-cr3",
+    fileSize: 1000,
+    hash: "abc",
+    importedAt: 1000,
+    folder: "2024/Holiday",
+    metadata: { make: "Canon", model: "Canon EOS R5", lens: "RF24-70mm F2.8 L IS USM", iso: 400, aperture: 2.8, shutter: 1 / 250, focalLength: 50, captureDate: 5000 },
+    width: 8192,
+    height: 5464,
+    rating: 0,
+    flag: null,
+    colorLabel: null,
+    favorite: false,
+    albumIds: [],
+    ...partial,
+  };
+}
+
+const blob = () => new Blob([new Uint8Array([1, 2, 3])]);
+const previews = () => ({ thumbnail: blob(), preview: blob() });
+
+let db: CatalogDb;
+beforeEach(async () => {
+  db = await openCatalog(`test-${createId()}`);
+});
+
+describe("catalog repository", () => {
+  it("stores photos with originals, previews and a default edit", async () => {
+    const p = photo();
+    await addPhoto(db, p, blob(), previews());
+    expect(await listPhotos(db)).toHaveLength(1);
+    expect(await getOriginal(db, p)).toBeDefined();
+    const edit = await getEdit(db, p.id);
+    expect(edit?.settings.detail.sharpening.amount).toBe(40); // RAW defaults
+    expect(await findByHash(db, "abc")).toHaveLength(1);
+  });
+
+  it("trashes, restores and permanently deletes", async () => {
+    const p = photo();
+    await addPhoto(db, p, blob(), previews());
+    await trashPhotos(db, [p.id]);
+    expect((await listPhotos(db))[0].deletedAt).toBeDefined();
+    await restorePhotos(db, [p.id]);
+    expect((await listPhotos(db))[0].deletedAt).toBeUndefined();
+    await deletePhotosPermanently(db, [p.id]);
+    expect(await listPhotos(db)).toHaveLength(0);
+  });
+
+  it("keeps the shared original while a virtual copy still uses it", async () => {
+    const p = photo();
+    await addPhoto(db, p, blob(), previews());
+    const copy = await createVirtualCopy(db, p.id);
+    expect(copy.virtualCopyOf).toBe(p.id);
+    expect(copy.copyName).toBe("Copy 1");
+    await deletePhotosPermanently(db, [p.id]);
+    expect(await getOriginal(db, copy)).toBeDefined();
+    await deletePhotosPermanently(db, [copy.id]);
+    expect(await db.get("originals", p.id)).toBeUndefined();
+  });
+
+  it("duplicates a photo as an independent entry", async () => {
+    const p = photo();
+    await addPhoto(db, p, blob(), previews());
+    const dup = await duplicatePhoto(db, p.id);
+    expect(dup.fileName).toBe("IMG_0001-copy.CR3");
+    expect(await getOriginal(db, dup)).toBeDefined();
+  });
+
+  it("removes album membership when an album is deleted", async () => {
+    const p = photo();
+    await addPhoto(db, p, blob(), previews());
+    await saveAlbum(db, { id: "a1", name: "Best", kind: "album", createdAt: 0 });
+    await addToAlbum(db, "a1", [p.id]);
+    expect((await listPhotos(db))[0].albumIds).toEqual(["a1"]);
+    await deleteAlbum(db, "a1");
+    expect((await listPhotos(db))[0].albumIds).toEqual([]);
+  });
+
+  it("stacks photos and shows only the cover", async () => {
+    const a = photo({ fileName: "a.jpg" });
+    const b = photo({ fileName: "b.jpg" });
+    await addPhoto(db, a, blob(), previews());
+    await addPhoto(db, b, blob(), previews());
+    await stackPhotos(db, [b.id, a.id]);
+    const visible = collapseStacks(await listPhotos(db));
+    expect(visible.map((p) => p.fileName)).toEqual(["b.jpg"]);
+  });
+});
+
+describe("filtering and sorting", () => {
+  const photos = [
+    photo({ fileName: "a.jpg", kind: "jpeg", rating: 5, flag: "pick", metadata: { iso: 100, aperture: 1.8, captureDate: 3 } }),
+    photo({ fileName: "b.cr3", rating: 2, metadata: { make: "Canon", model: "EOS R6", iso: 6400, aperture: 4, captureDate: 1 } }),
+    photo({ fileName: "c.arw", kind: "raw", rating: 3, colorLabel: "red", metadata: { make: "SONY", model: "ILCE-7M4", lens: "FE 85mm F1.8", iso: 800, captureDate: 2 } }),
+    photo({ fileName: "d.jpg", kind: "jpeg", deletedAt: 1 }),
+  ];
+
+  it("filters by rating, flags, kind, camera, ISO, lens and text", () => {
+    const names = (f: Parameters<typeof matchesFilter>[1]) => photos.filter((p) => matchesFilter(p, f)).map((p) => p.fileName);
+    expect(names({})).toEqual(["a.jpg", "b.cr3", "c.arw"]);
+    expect(names({ minRating: 3 })).toEqual(["a.jpg", "c.arw"]);
+    expect(names({ flag: "pick" })).toEqual(["a.jpg"]);
+    expect(names({ kinds: ["raw"] })).toEqual(["b.cr3", "c.arw"]);
+    expect(names({ camera: "ilce-7m4" })).toEqual(["c.arw"]);
+    expect(names({ isoMin: 500, isoMax: 1000 })).toEqual(["c.arw"]);
+    expect(names({ text: "85mm sony" })).toEqual(["c.arw"]);
+    expect(names({ colorLabel: "red" })).toEqual(["c.arw"]);
+    expect(names({ trash: true })).toEqual(["d.jpg"]);
+  });
+
+  it("sorts by capture date and rating", () => {
+    expect(sortPhotos(photos.slice(0, 3), "captureDate").map((p) => p.fileName)).toEqual(["b.cr3", "c.arw", "a.jpg"]);
+    expect(sortPhotos(photos.slice(0, 3), "rating", true).map((p) => p.fileName)).toEqual(["a.jpg", "c.arw", "b.cr3"]);
+  });
+
+  it("evaluates smart collection rules", () => {
+    const rules = [
+      { field: "rating" as const, op: "gte" as const, value: 3 },
+      { field: "kind" as const, op: "eq" as const, value: "raw" },
+    ];
+    expect(photos.filter((p) => matchesSmartCollection(p, rules, "all")).map((p) => p.fileName)).toEqual(["c.arw"]);
+    expect(photos.filter((p) => matchesSmartCollection(p, rules, "any")).map((p) => p.fileName)).toEqual(["a.jpg", "b.cr3", "c.arw"]);
+  });
+
+  it("formats shutter speeds", () => {
+    expect(formatShutter(1 / 250)).toBe("1/250");
+    expect(formatShutter(2)).toBe('2"');
+  });
+});
+
+describe("edit history", () => {
+  it("supports undo, redo, branching and snapshots", () => {
+    let doc = createEditDocument("p1", false);
+    const s1 = structuredClone(doc.settings);
+    s1.light.exposure = 1;
+    doc = commitEdit(doc, s1, "Exposure");
+    const s2 = structuredClone(s1);
+    s2.light.contrast = 20;
+    doc = commitEdit(doc, s2, "Contrast");
+    doc = addSnapshot(doc, "Before colour");
+    doc = undo(doc);
+    expect(doc.settings.light.contrast).toBe(0);
+    expect(canRedo(doc)).toBe(true);
+    doc = redo(doc);
+    expect(doc.settings.light.contrast).toBe(20);
+    doc = goToHistory(doc, 0);
+    const s3 = structuredClone(doc.settings);
+    s3.color.vibrance = 30;
+    doc = commitEdit(doc, s3, "Vibrance");
+    expect(doc.history.map((h) => h.label)).toEqual(["Import", "Vibrance"]);
+    doc = restoreSnapshot(doc, doc.snapshots[0].id);
+    expect(doc.settings.light.contrast).toBe(20);
+    expect(doc.settings.color.vibrance).toBe(0);
+  });
+
+  it("caps history length", () => {
+    let doc = createEditDocument("p1", false);
+    for (let i = 0; i < MAX_HISTORY + 20; i++) {
+      const s = structuredClone(doc.settings);
+      s.light.exposure = i / 100;
+      doc = commitEdit(doc, s, `Step ${i}`);
+    }
+    expect(doc.history).toHaveLength(MAX_HISTORY);
+    expect(doc.historyIndex).toBe(MAX_HISTORY - 1);
+  });
+});

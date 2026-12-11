@@ -153,6 +153,10 @@ class LuaTableParser {
         if (token.value === "true") return true;
         if (token.value === "false") return false;
         if (token.value === "nil") return undefined;
+        // Localised strings: ZSTR "$$$/Key=Default text" or LOC "$$$/Key=Default text".
+        if ((token.value === "ZSTR" || token.value === "LOC") && this.tokens[this.pos]?.kind === "string") {
+          return localisedDefault(String(this.tokens[this.pos++].value));
+        }
         throw new Error(`Unexpected identifier "${token.value}" in LRTemplate`);
       case "punct":
         if (token.value === "{") return this.parseTableBody();
@@ -162,7 +166,8 @@ class LuaTableParser {
 
   /** Parses fields until the closing brace. Pure lists become arrays, otherwise records. */
   private parseTableBody(): LrValue {
-    const record: Record<string, LrValue> = {};
+    // Null prototype: keys such as "__proto__" or "constructor" become ordinary own keys.
+    const record: Record<string, LrValue> = Object.create(null);
     const list: LrValue[] = [];
     let hasKeys = false;
     while (!this.isPunct(this.tokens[this.pos], "}")) {
@@ -201,6 +206,13 @@ class LuaTableParser {
 /** Parses any Lua table literal into an LrValue. Exported for tests. */
 export function parseLuaTable(src: string): LrValue {
   return new LuaTableParser(tokenize(src)).parseDocument();
+}
+
+/** "$$$/AgDevelop/Name=Warm Film" → "Warm Film". Plain strings are returned unchanged. */
+export function localisedDefault(text: string): string {
+  if (!text.startsWith("$$$/")) return text;
+  const eq = text.indexOf("=");
+  return eq >= 0 ? text.slice(eq + 1) : text.slice(text.lastIndexOf("/") + 1);
 }
 
 function asRecord(value: LrValue | undefined): Record<string, LrValue> | undefined {

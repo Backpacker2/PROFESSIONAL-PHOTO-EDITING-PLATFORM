@@ -62,6 +62,8 @@ export function noiseReductionPass(img: FloatImage, p: RenderParams): FloatImage
   const out = createImage(w, h);
   const r = p.nrRadius;
   const spatial = 2 * (r * 0.6 + 0.5) ** 2;
+  // Colour smoothness widens the spatial reach of the chroma filter (removes blotchy colour noise).
+  const colorSpatial = 2 * (r * p.nrColorSpread + 0.5) ** 2;
   const lumaMix = Math.min(1, p.nrLuma * 1.5);
   const colorMix = Math.min(1, p.nrColor * 1.5);
   for (let y = 0; y < h; y++) {
@@ -80,10 +82,11 @@ export function noiseReductionPass(img: FloatImage, p: RenderParams): FloatImage
           const xx = Math.min(w - 1, Math.max(0, x + dx));
           const j = (yy * w + xx) * 4;
           const yn = luma(data[j], data[j + 1], data[j + 2]);
-          const ws = Math.exp(-(dx * dx + dy * dy) / spatial);
+          const d2 = dx * dx + dy * dy;
+          const ws = Math.exp(-d2 / spatial);
           const diff = yn - yc;
           const wl = ws * Math.exp(-(diff * diff) / (2 * p.nrLumaSigma * p.nrLumaSigma));
-          const wcol = ws * Math.exp(-(diff * diff) / (2 * p.nrColorSigma * p.nrColorSigma));
+          const wcol = Math.exp(-d2 / colorSpatial) * Math.exp(-(diff * diff) / (2 * p.nrColorSigma * p.nrColorSigma));
           sy += yn * wl;
           wy += wl;
           sr += (data[j] - yn) * wcol;

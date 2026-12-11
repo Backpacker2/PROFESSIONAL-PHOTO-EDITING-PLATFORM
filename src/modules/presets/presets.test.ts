@@ -105,8 +105,10 @@ describe("Lightroom → internal conversion", () => {
     expect(keys.sort()).toEqual(Object.keys(lr.settings).sort());
 
     // Profile and Look are reported honestly.
+    // Lightroom stores "Adobe Color" as CameraProfile="Adobe Standard" plus a Look of that name.
     expect(report.entries.find((e) => e.key === "CameraProfile")?.level).toBe("partial");
-    expect(report.entries.find((e) => e.key === "Look")?.level).toBe("requiresProfileFile");
+    expect(report.entries.find((e) => e.key === "Look")?.level).toBe("partial");
+    expect(report.entries.find((e) => e.key === "Look")?.mappedTo).toEqual(["profile"]);
     expect(report.entries.find((e) => e.key === "Exposure2012")?.level).toBe("full");
     expect(report.overall).toBe("partial");
   });
@@ -120,8 +122,10 @@ describe("Lightroom → internal conversion", () => {
     expect(settings.blackAndWhite?.mix).toEqual({ red: -20, blue: 30 });
     expect(adaptive.autoWhiteBalance).toBe(true);
     expect(level("WhiteBalance")).toBe("partial");
-    expect(level("Temperature")).toBe("partial");
-    expect(settings.whiteBalance?.temperature).toBe(kelvinToIncremental(6500));
+    // Auto wins over the temperature Lightroom measured for its own sample photo.
+    expect(settings.whiteBalance?.mode).toBe("auto");
+    expect(settings.whiteBalance?.temperature).toBeUndefined();
+    expect(level("Temperature")).toBe("metadata");
     expect(settings.crop).toEqual({ top: 0.1, left: 0.05, bottom: 0.9, right: 0.95, angle: 1.5 });
     expect(level("LensProfileEnable")).toBe("requiresProfileFile");
     expect(level("PerspectiveUpright")).toBe("requiresLightroomFeature");
@@ -262,6 +266,43 @@ describe("Applying presets", () => {
     expect(double.light.contrast).toBe(-24);
   });
 
+  it("scales colour-mixer hue shifts (not angles) with the amount", () => {
+    const base = defaultSettings();
+    const out = applyPreset(base, { settings: { colorMixer: { red: { hue: 40, saturation: 40 } } } }, 0.5);
+    expect(out.colorMixer.red.hue).toBe(20);
+    expect(out.colorMixer.red.saturation).toBe(20);
+  });
+
+  it("keeps the photo's own curve shape when blending curves at partial amounts", () => {
+    const base = defaultSettings();
+    base.toneCurve.master = [
+      { x: 0, y: 0 },
+      { x: 64, y: 40 },
+      { x: 192, y: 215 },
+      { x: 255, y: 255 },
+    ];
+    const preset = { toneCurve: { master: [{ x: 0, y: 20 }, { x: 255, y: 255 }] } };
+    const out = applyPreset(base, { settings: preset }, 0.5);
+    const at = (x: number) => out.toneCurve.master.find((p) => p.x === x)?.y;
+    expect(at(64)).toBeLessThan(64); // the S-curve's dip survives
+    expect(at(192)).toBeGreaterThan(192); // and so does its lift
+    expect(at(0)).toBeCloseTo(10, 5);
+  });
+
+  it("applies measured Auto Tone values for adaptive presets", () => {
+    const base = defaultSettings();
+    const analysis = {
+      whiteBalance: [1, 1, 1] as [number, number, number],
+      tone: { exposure: 1, contrast: 10, highlights: -20, shadows: 30, whites: 4, blacks: -6 },
+      lateralCa: { red: 0, blue: 0 },
+    };
+    const out = applyPreset(base, { settings: {}, adaptive: { autoTone: true } }, 1, analysis);
+    expect(out.light.exposure).toBe(1);
+    expect(out.light.shadows).toBe(30);
+    const withoutAnalysis = applyPreset(base, { settings: {}, adaptive: { autoTone: true } }, 1);
+    expect(withoutAnalysis.light).toEqual(base.light);
+  });
+
   it("clamps out-of-range results", () => {
     const out = applyPreset(defaultSettings(), { settings: { light: { exposure: 4 } } }, 2);
     expect(out.light.exposure).toBe(5);
@@ -278,5 +319,49 @@ describe("Own .pepreset format", () => {
     expect(back.settings).toEqual(item.preset!.settings);
     expect(back.source?.lightroomSettings).toEqual(item.preset!.source?.lightroomSettings);
     expect(back.id).not.toBe(item.preset!.id);
+  });
+});
+
+describe("Robustness", () => {
+  it("keeps keys named like built-in object properties as ordinary settings", () => {
+    const xmp = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+      <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="0.5">
+        <crs:__proto__><rdf:Description crs:Contrast2012="80"/></crs:__proto__>
+        <crs:constructor>1</crs:constructor>
+      </rdf:Description></rdf:RDF></x:xmpmeta>`;
+    const lr = parseXmpPreset(xmp, "proto.xmp");
+    expect(Object.keys(lr.settings).sort()).toEqual(["Exposure2012", "__proto__", "constructor"]);
+    const { settings, report } = convertLightroomSettings(lr.settings);
+    expect(settings.light?.contrast).toBeUndefined();
+    expect(report.entries.map((e) => e.key).sort()).toEqual(["Exposure2012", "__proto__", "constructor"]);
+    expect(report.entries.every((e) => typeof e.level === "string")).toBe(true);
+  });
+
+  it("reads localised ZSTR/LOC titles in LRTemplates", () => {
+    const src = `s = { id = "X", title = ZSTR "$$$/AgPreset/Warm=Warm Film", type = "Develop",
+      value = { settings = { Exposure2012 = 0.2, PresetName = LOC "$$$/Name=Warm" } } }`;
+    const lr = parseLrTemplate(src, "warm.lrtemplate");
+    expect(lr.name).toBe("Warm Film");
+    expect(lr.settings.PresetName).toBe("Warm");
+  });
+
+  it("applies ZIP limits across nested archives, not per archive", () => {
+    const xmp = strToU8(read("lightroom-classic-warm-film.xmp"));
+    const inner: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 40; i++) inner[`p${i}.xmp`] = xmp;
+    const innerZip = zipSync(inner);
+    const outer: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 200; i++) outer[`inner${i}.zip`] = innerZip;
+    const items = importPresetFiles([{ name: "bomb.zip", bytes: zipSync(outer) }]);
+    const imported = items.filter((i) => i.status === "imported").length;
+    expect(imported).toBeLessThanOrEqual(5000);
+    expect(items.some((i) => i.status === "failed" && /too large/.test(i.error ?? ""))).toBe(true);
+  });
+
+  it("badges this app's own presets as fully supported", () => {
+    const [item] = importPresetFiles([{ name: "warm.xmp", bytes: strToU8(read("lightroom-classic-warm-film.xmp")) }]);
+    const own = { ...item.preset!, compatibility: undefined };
+    const [mine] = importPresetFiles([{ name: "mine.pepreset", bytes: strToU8(serializePepPreset(own)) }]);
+    expect(mine.preset?.compatibility?.overall).toBe("full");
   });
 });

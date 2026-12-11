@@ -1,0 +1,83 @@
+/**
+ * File naming templates, shared by import (auto rename), batch rename and export.
+ *
+ * Tokens:
+ *   {name}       original file name without extension
+ *   {ext}        original extension (lowercase, without dot)
+ *   {seq} {seq:4} running number, optionally zero-padded to N digits
+ *   {date}       capture date as YYYYMMDD    {date:YYYY-MM-DD} custom pattern (YYYY, MM, DD, hh, mm, ss)
+ *   {camera}     camera model
+ *   {folder}     folder name
+ *   {title}      photo title
+ */
+
+export interface NamingContext {
+  fileName: string;
+  sequence: number;
+  captureDate?: number;
+  camera?: string;
+  folder?: string;
+  title?: string;
+}
+
+function pad(n: number, width: number): string {
+  return String(n).padStart(width, "0");
+}
+
+function formatDate(time: number, pattern: string): string {
+  const d = new Date(time);
+  return pattern
+    .replace(/YYYY/g, String(d.getUTCFullYear()))
+    .replace(/MM/g, pad(d.getUTCMonth() + 1, 2))
+    .replace(/DD/g, pad(d.getUTCDate(), 2))
+    .replace(/hh/g, pad(d.getUTCHours(), 2))
+    .replace(/mm/g, pad(d.getUTCMinutes(), 2))
+    .replace(/ss/g, pad(d.getUTCSeconds(), 2));
+}
+
+/** Characters that are invalid in file names on Windows, macOS or Linux. */
+export function sanitizeFileName(name: string): string {
+   
+  const cleaned = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/\s+/g, " ").trim();
+  return cleaned.replace(/^\.+/, "") || "untitled";
+}
+
+export function applyNamingTemplate(template: string, ctx: NamingContext): string {
+  const dot = ctx.fileName.lastIndexOf(".");
+  const base = dot > 0 ? ctx.fileName.slice(0, dot) : ctx.fileName;
+  const ext = dot > 0 ? ctx.fileName.slice(dot + 1).toLowerCase() : "";
+  const out = template.replace(/\{(\w+)(?::([^}]+))?\}/g, (match, token: string, arg?: string) => {
+    switch (token) {
+      case "name":
+        return base;
+      case "ext":
+        return ext;
+      case "seq":
+        return pad(ctx.sequence, arg ? Number(arg) || 1 : 1);
+      case "date":
+        return ctx.captureDate ? formatDate(ctx.captureDate, arg ?? "YYYYMMDD") : "nodate";
+      case "camera":
+        return ctx.camera ?? "camera";
+      case "folder":
+        return ctx.folder?.split("/").pop() ?? "";
+      case "title":
+        return ctx.title ?? base;
+      default:
+        return match;
+    }
+  });
+  return sanitizeFileName(out);
+}
+
+/** Makes names unique within a batch by appending -2, -3… */
+export function uniqueNames(names: string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    const key = name.toLowerCase();
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
+    if (count === 0) return name;
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? `${name.slice(0, dot)}-${count + 1}${name.slice(dot)}` : `${name}-${count + 1}`;
+  });
+}

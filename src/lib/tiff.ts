@@ -52,6 +52,10 @@ export function isTiff(bytes: Uint8Array): boolean {
   return le || be;
 }
 
+const MAX_IFDS = 64;
+const MAX_QUEUED_IFDS = 256;
+const MAX_POINTERS_PER_TAG = 16;
+
 /**
  * Reads IFD0, its chain (IFD1…), and SubIFDs/EXIF IFD. Guards against loops and
  * out-of-range offsets so malformed files fail safely.
@@ -63,9 +67,15 @@ export function readTiff(bytes: Uint8Array): TiffFile {
   const ifds: TiffIfd[] = [];
   const visited = new Set<number>();
   const queue: number[] = [view.getUint32(4, littleEndian)];
+  // Bounded breadth-first walk: an index instead of shift() keeps it linear, and the
+  // queue is capped so a crafted file with millions of SubIFD pointers stays cheap.
+  let head = 0;
+  const enqueue = (offset: number) => {
+    if (queue.length < MAX_QUEUED_IFDS) queue.push(offset);
+  };
 
-  while (queue.length > 0 && ifds.length < 64) {
-    const offset = queue.shift()!;
+  while (head < queue.length && ifds.length < MAX_IFDS) {
+    const offset = queue[head++];
     if (offset === 0 || visited.has(offset) || offset + 2 > bytes.length) continue;
     visited.add(offset);
     const count = view.getUint16(offset, littleEndian);
@@ -83,11 +93,12 @@ export function readTiff(bytes: Uint8Array): TiffFile {
     }
     ifds.push({ offset, entries });
     const next = view.getUint32(offset + 2 + count * 12, littleEndian);
-    if (next) queue.push(next);
+    if (next) enqueue(next);
     for (const pointerTag of [TAG_SUBIFDS, TAG_EXIF_IFD]) {
       const entry = entries.get(pointerTag);
       if (!entry) continue;
-      for (let i = 0; i < entry.count; i++) queue.push(view.getUint32(entry.valueOffset + i * 4, littleEndian));
+      const pointers = Math.min(entry.count, MAX_POINTERS_PER_TAG);
+      for (let i = 0; i < pointers; i++) enqueue(view.getUint32(entry.valueOffset + i * 4, littleEndian));
     }
   }
   return { littleEndian, view, bytes, ifds };

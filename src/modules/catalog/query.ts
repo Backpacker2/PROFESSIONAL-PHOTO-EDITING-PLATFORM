@@ -1,0 +1,208 @@
+import type { ColorLabel, FileKind, Photo, PickFlag, SmartRule } from "./types";
+
+/**
+ * Pure filtering and sorting of catalog photos. Used by the library grid, the filter bar,
+ * smart collections and AI search.
+ */
+
+export interface PhotoFilter {
+  /** Free text: matches file name, camera, lens, keywords, folder and AI labels. */
+  text?: string;
+  albumId?: string;
+  folder?: string;
+  kinds?: FileKind[];
+  minRating?: number;
+  flag?: PickFlag | "unflagged";
+  colorLabel?: ColorLabel;
+  favorite?: boolean;
+  camera?: string;
+  lens?: string;
+  isoMin?: number;
+  isoMax?: number;
+  apertureMin?: number;
+  apertureMax?: number;
+  shutterMin?: number;
+  shutterMax?: number;
+  focalMin?: number;
+  focalMax?: number;
+  dateFrom?: number;
+  dateTo?: number;
+  /** Include photos that are in the trash (default: only non-deleted). */
+  trash?: boolean;
+}
+
+export type SortKey = "captureDate" | "importedAt" | "fileName" | "rating" | "fileSize";
+
+export function cameraName(photo: Photo): string {
+  const { make = "", model = "" } = photo.metadata;
+  return model.toLowerCase().startsWith(make.toLowerCase()) ? model : `${make} ${model}`.trim();
+}
+
+function searchableText(photo: Photo): string {
+  return [
+    photo.fileName,
+    cameraName(photo),
+    photo.metadata.lens,
+    photo.folder,
+    photo.copyName,
+    ...(photo.metadata.keywords ?? []),
+    ...(photo.aiLabels ?? []),
+    photo.metadata.title,
+    photo.metadata.caption,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function inRange(value: number | undefined, min?: number, max?: number): boolean {
+  if (min === undefined && max === undefined) return true;
+  if (value === undefined) return false;
+  return (min === undefined || value >= min) && (max === undefined || value <= max);
+}
+
+export function matchesFilter(photo: Photo, f: PhotoFilter): boolean {
+  if (f.trash ? !photo.deletedAt : photo.deletedAt) return false;
+  if (f.text) {
+    const haystack = searchableText(photo);
+    const terms = f.text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.every((t) => haystack.includes(t))) return false;
+  }
+  if (f.albumId && !photo.albumIds.includes(f.albumId)) return false;
+  if (f.folder !== undefined && !(photo.folder === f.folder || photo.folder.startsWith(`${f.folder}/`))) return false;
+  if (f.kinds && f.kinds.length > 0 && !f.kinds.includes(photo.kind)) return false;
+  if (f.minRating !== undefined && photo.rating < f.minRating) return false;
+  if (f.flag !== undefined) {
+    if (f.flag === "unflagged" ? photo.flag !== null : photo.flag !== f.flag) return false;
+  }
+  if (f.colorLabel !== undefined && photo.colorLabel !== f.colorLabel) return false;
+  if (f.favorite !== undefined && photo.favorite !== f.favorite) return false;
+  if (f.camera && !cameraName(photo).toLowerCase().includes(f.camera.toLowerCase())) return false;
+  if (f.lens && !(photo.metadata.lens ?? "").toLowerCase().includes(f.lens.toLowerCase())) return false;
+  const m = photo.metadata;
+  if (!inRange(m.iso, f.isoMin, f.isoMax)) return false;
+  if (!inRange(m.aperture, f.apertureMin, f.apertureMax)) return false;
+  if (!inRange(m.shutter, f.shutterMin, f.shutterMax)) return false;
+  if (!inRange(m.focalLength, f.focalMin, f.focalMax)) return false;
+  if (!inRange(m.captureDate ?? photo.importedAt, f.dateFrom, f.dateTo)) return false;
+  return true;
+}
+
+export function sortPhotos(photos: Photo[], key: SortKey, descending = false): Photo[] {
+  const value = (p: Photo): number | string => {
+    switch (key) {
+      case "captureDate":
+        return p.metadata.captureDate ?? p.importedAt;
+      case "importedAt":
+        return p.importedAt;
+      case "fileName":
+        return p.fileName.toLowerCase();
+      case "rating":
+        return p.rating;
+      case "fileSize":
+        return p.fileSize;
+    }
+  };
+  const sorted = [...photos].sort((a, b) => {
+    const va = value(a);
+    const vb = value(b);
+    if (va < vb) return -1;
+    if (va > vb) return 1;
+    return a.fileName.localeCompare(b.fileName);
+  });
+  return descending ? sorted.reverse() : sorted;
+}
+
+function ruleValue(photo: Photo, field: SmartRule["field"], edited: boolean): string | number | boolean | undefined {
+  const m = photo.metadata;
+  switch (field) {
+    case "fileName":
+      return photo.fileName;
+    case "kind":
+      return photo.kind;
+    case "rating":
+      return photo.rating;
+    case "flag":
+      return photo.flag ?? "none";
+    case "colorLabel":
+      return photo.colorLabel ?? "none";
+    case "favorite":
+      return photo.favorite;
+    case "camera":
+      return cameraName(photo);
+    case "lens":
+      return m.lens;
+    case "iso":
+      return m.iso;
+    case "aperture":
+      return m.aperture;
+    case "shutter":
+      return m.shutter;
+    case "focalLength":
+      return m.focalLength;
+    case "captureDate":
+      return m.captureDate ?? photo.importedAt;
+    case "keyword":
+      return [...(m.keywords ?? []), ...(photo.aiLabels ?? [])].join("\n");
+    case "folder":
+      return photo.folder;
+    case "edited":
+      return edited;
+  }
+}
+
+export function matchesRule(photo: Photo, rule: SmartRule, edited = false): boolean {
+  const actual = ruleValue(photo, rule.field, edited);
+  const expected = rule.value;
+  switch (rule.op) {
+    case "eq":
+      return typeof actual === "string" && typeof expected === "string"
+        ? actual.toLowerCase() === expected.toLowerCase()
+        : actual === expected;
+    case "neq":
+      return typeof actual === "string" && typeof expected === "string"
+        ? actual.toLowerCase() !== expected.toLowerCase()
+        : actual !== expected;
+    case "gte":
+      return typeof actual === "number" && typeof expected === "number" && actual >= expected;
+    case "lte":
+      return typeof actual === "number" && typeof expected === "number" && actual <= expected;
+    case "contains":
+      return String(actual ?? "").toLowerCase().includes(String(expected).toLowerCase());
+    case "notContains":
+      return !String(actual ?? "").toLowerCase().includes(String(expected).toLowerCase());
+  }
+}
+
+/** Evaluates a smart collection. `editedIds` lists photos that have non-default edits. */
+export function matchesSmartCollection(
+  photo: Photo,
+  rules: SmartRule[],
+  match: "all" | "any",
+  editedIds: ReadonlySet<string> = new Set(),
+): boolean {
+  if (photo.deletedAt) return false;
+  if (rules.length === 0) return true;
+  const edited = editedIds.has(photo.id);
+  return match === "all" ? rules.every((r) => matchesRule(photo, r, edited)) : rules.some((r) => matchesRule(photo, r, edited));
+}
+
+/** Collapses stacks: only the stack cover (or the first member) is shown. */
+export function collapseStacks(photos: Photo[]): Photo[] {
+  const seen = new Set<string>();
+  const covers = new Set(photos.filter((p) => p.stackId && p.stackTop).map((p) => p.stackId!));
+  return photos.filter((p) => {
+    if (!p.stackId) return true;
+    if (covers.has(p.stackId)) return !!p.stackTop;
+    if (seen.has(p.stackId)) return false;
+    seen.add(p.stackId);
+    return true;
+  });
+}
+
+/** Formats an exposure time the way photographers read it (1/250, 0.5", 2"). */
+export function formatShutter(seconds?: number): string {
+  if (!seconds || seconds <= 0) return "";
+  if (seconds >= 0.3) return `${Number(seconds.toFixed(1))}"`;
+  return `1/${Math.round(1 / seconds)}`;
+}

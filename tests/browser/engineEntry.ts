@@ -34,11 +34,17 @@ export interface CheckResult {
   meanDiff: number;
   width: number;
   height: number;
+  /** Output pixel "x,y" with the largest difference (for debugging). */
+  worstPixel: string;
 }
 
-function check(variants: Record<string, DeepPartial<DevelopSettings>>): CheckResult[] | string {
+function check(
+  variants: Record<string, DeepPartial<DevelopSettings>>,
+  width = 96,
+  height = 64,
+): CheckResult[] | string {
   if (!isWebGlSupported()) return "WebGL2 with float render targets is not available";
-  const img = testImage(96, 64);
+  const img = testImage(width, height);
   const canvas = document.createElement("canvas");
   const gl = new GlRenderer(canvas);
   gl.setSource(img);
@@ -56,14 +62,26 @@ function check(variants: Record<string, DeepPartial<DevelopSettings>>): CheckRes
     gl.render(params);
     const gpu = gl.readOutput8("srgb");
     let max = 0;
+    let maxAt = 0;
     let sum = 0;
     for (let i = 0; i < cpu.length; i++) {
       if (i % 4 === 3) continue;
       const d = Math.abs(cpu[i] - gpu[i]);
-      max = Math.max(max, d);
+      if (d > max) {
+        max = d;
+        maxAt = i;
+      }
       sum += d;
     }
-    results.push({ name, maxDiff: max, meanDiff: sum / ((cpu.length / 4) * 3), width: params.outWidth, height: params.outHeight });
+    const pixel = Math.floor(maxAt / 4);
+    results.push({
+      name,
+      maxDiff: max,
+      meanDiff: sum / ((cpu.length / 4) * 3),
+      width: params.outWidth,
+      height: params.outHeight,
+      worstPixel: `${pixel % params.outWidth},${Math.floor(pixel / params.outWidth)}`,
+    });
   }
   gl.dispose();
   return results;

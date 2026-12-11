@@ -98,11 +98,12 @@ export function buildToneLut(inputs: ToneInputs, extraContrast = 0): Float32Arra
     t = applyContrast(t, contrast);
     t = basic.evaluate(t);
     t = parametric(t, toneCurve);
-    if (master) t = master.evaluate(Math.min(1, Math.max(0, t)));
     t = Math.min(1, Math.max(0, t));
-    // Guarantee a monotone tone curve whatever the slider combination.
+    // Slider combinations must never invert tones, so the slider part is forced monotone.
+    // The user's own point curve is applied afterwards and may deliberately dip or invert.
     if (t < previous) t = previous;
     previous = t;
+    if (master) t = Math.min(1, Math.max(0, master.evaluate(t)));
     lut[i] = t;
   }
 
