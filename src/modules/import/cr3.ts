@@ -82,12 +82,12 @@ function num(tiff: TiffFile | undefined, tag: number): number | undefined {
   if (!tiff) return undefined;
   for (const ifd of tiff.ifds) {
     const e = ifd.entries.get(tag);
-    if (e) return entryNumbers(tiff, e)[0];
+    if (e) return entryNumbers(tiff, e, 1)[0];
   }
   return undefined;
 }
 
-/** EXIF "YYYY:MM:DD HH:MM:SS" → epoch milliseconds (interpreted as UTC, like other readers). */
+/** EXIF "YYYY:MM:DD HH:MM:SS" → the camera's wall-clock time encoded as UTC epoch milliseconds. */
 export function parseExifDate(value?: string): number | undefined {
   const m = value ? /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(value) : null;
   if (!m) return undefined;

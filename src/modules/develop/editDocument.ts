@@ -1,4 +1,5 @@
 import { createId } from "@/lib/id";
+import { deepEqual } from "@/lib/deepEqual";
 import { cloneSettings, defaultSettingsFor, type DevelopSettings } from "./settings";
 
 /**
@@ -107,4 +108,9 @@ export function migrateEditDocument(data: unknown): EditDocument {
   }
   if (doc.version > EDIT_VERSION) throw new Error(`Edit document version ${doc.version} is newer than this app.`);
   return doc as EditDocument;
+}
+
+/** True when the current settings differ from the defaults a fresh import would get. */
+export function isEdited(doc: EditDocument, isRaw: boolean): boolean {
+  return !deepEqual(doc.settings, defaultSettingsFor(isRaw));
 }

@@ -393,11 +393,14 @@ for (const wheel of ["shadows", "midtones", "highlights", "global"]) {
   RANGES[`colorGrading.${wheel}.luminance`] = { min: -100, max: 100, step: 1 };
 }
 
-/** Reads a value by dotted path, e.g. `getPath(s, "light.exposure")`. */
+/** Keys that would reach Object.prototype; never valid in settings paths or patches. */
+const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+
+/** Reads a value by dotted path, e.g. `getPath(s, "light.exposure")`. Only own properties are read. */
 export function getPath(obj: unknown, path: string): unknown {
   let cur: unknown = obj;
   for (const key of path.split(".")) {
-    if (cur === null || typeof cur !== "object") return undefined;
+    if (cur === null || typeof cur !== "object" || !Object.hasOwn(cur, key)) return undefined;
     cur = (cur as Record<string, unknown>)[key];
   }
   return cur;
@@ -406,6 +409,7 @@ export function getPath(obj: unknown, path: string): unknown {
 /** Writes a value by dotted path, mutating `obj`. Intermediate objects must exist. */
 export function setPath(obj: object, path: string, value: unknown): void {
   const keys = path.split(".");
+  if (keys.some((k) => FORBIDDEN_KEYS.has(k))) throw new Error(`Invalid settings path: ${path}`);
   let cur = obj as Record<string, unknown>;
   for (let i = 0; i < keys.length - 1; i++) {
     const next = cur[keys[i]];
@@ -454,10 +458,46 @@ export type DeepPartial<T> = T extends (infer U)[]
     ? { [K in keyof T]?: DeepPartial<T[K]> }
     : T;
 
+/** Maximum control points accepted in an imported point curve. */
+const MAX_CURVE_POINTS = 64;
+
+/**
+ * Validates an untrusted settings patch (from a preset file) against the settings schema:
+ * only keys that exist in DevelopSettings are kept, each with the right type (finite numbers,
+ * booleans, strings, well-formed curves). Everything else is dropped, so a crafted file cannot
+ * inject unknown keys, prototype keys or wrong types into the pipeline.
+ */
+export function sanitizeSettingsPatch(input: unknown): DeepPartial<DevelopSettings> {
+  return (sanitizeAgainst(input, defaultSettings()) as DeepPartial<DevelopSettings> | undefined) ?? {};
+}
+
+function sanitizeAgainst(input: unknown, template: unknown): unknown {
+  if (Array.isArray(template)) {
+    if (!Array.isArray(input) || input.length > MAX_CURVE_POINTS) return undefined;
+    const points = input.filter(
+      (p): p is CurvePoint =>
+        p !== null && typeof p === "object" && Number.isFinite((p as CurvePoint).x) && Number.isFinite((p as CurvePoint).y),
+    );
+    return points.length === input.length ? points.map((p) => ({ x: p.x, y: p.y })) : undefined;
+  }
+  if (template !== null && typeof template === "object") {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(template)) {
+      if (!Object.hasOwn(input, key)) continue;
+      const value = sanitizeAgainst((input as Record<string, unknown>)[key], (template as Record<string, unknown>)[key]);
+      if (value !== undefined) out[key] = value;
+    }
+    return out;
+  }
+  if (typeof template === "number") return typeof input === "number" && Number.isFinite(input) ? input : undefined;
+  return typeof input === typeof template ? input : undefined;
+}
+
 function deepAssign(target: Record<string, unknown>, patch: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    const current = target[key];
+    if (value === undefined || FORBIDDEN_KEYS.has(key)) continue;
+    const current = Object.hasOwn(target, key) ? target[key] : undefined;
     if (
       value !== null &&
       typeof value === "object" &&

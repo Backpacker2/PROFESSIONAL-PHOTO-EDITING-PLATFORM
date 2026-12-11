@@ -17,6 +17,7 @@ import {
   listPhotos,
   restorePhotos,
   saveAlbum,
+  savePreset,
   stackPhotos,
   trashPhotos,
 } from "./repository";
@@ -113,6 +114,37 @@ describe("catalog repository", () => {
     await stackPhotos(db, [b.id, a.id]);
     const visible = collapseStacks(await listPhotos(db));
     expect(visible.map((p) => p.fileName)).toEqual(["b.jpg"]);
+  });
+});
+
+describe("catalog edge cases", () => {
+  it("creates virtual copies and duplicates outside the trash", async () => {
+    const p = photo({ deletedAt: 123 });
+    await addPhoto(db, p, blob(), previews());
+    const vc = await createVirtualCopy(db, p.id);
+    const dup = await duplicatePhoto(db, p.id);
+    expect(vc.deletedAt).toBeUndefined();
+    expect(dup.deletedAt).toBeUndefined();
+  });
+
+  it("replaces a preset's original file without leaving the old one behind", async () => {
+    const preset = {
+      id: "p1",
+      name: "P",
+      group: "Imported",
+      category: "Imported" as const,
+      favorite: false,
+      createdAt: 0,
+      updatedAt: 0,
+      supportsAmount: true,
+      settings: {},
+      adaptive: {},
+      source: { format: "xmp" as const, fileName: "p.xmp" },
+    };
+    await savePreset(db, preset, { fileName: "p.xmp", bytes: new Uint8Array([1]) });
+    const first = (await db.get("presets", "p1"))!;
+    await savePreset(db, first, { fileName: "p.xmp", bytes: new Uint8Array([2]) });
+    expect(await db.count("presetFiles")).toBe(1);
   });
 });
 

@@ -117,12 +117,16 @@ export function entryBytes(file: TiffFile, entry: TiffEntry): Uint8Array {
   return file.bytes.subarray(entry.valueOffset, entry.valueOffset + entry.byteLength);
 }
 
-/** Reads a numeric entry as an array of numbers (rationals become fractions). */
-export function entryNumbers(file: TiffFile, entry: TiffEntry): number[] {
+/** Default cap on values read from one entry; metadata never needs more. */
+const MAX_ENTRY_VALUES = 4096;
+
+/** Reads up to `limit` values of a numeric entry (rationals become fractions). */
+export function entryNumbers(file: TiffFile, entry: TiffEntry, limit = MAX_ENTRY_VALUES): number[] {
   const { view, littleEndian } = file;
   const out: number[] = [];
   const size = TYPE_SIZES[entry.type] ?? 1;
-  for (let i = 0; i < entry.count; i++) {
+  const count = Math.min(entry.count, limit);
+  for (let i = 0; i < count; i++) {
     const p = entry.valueOffset + i * size;
     switch (entry.type) {
       case 1:

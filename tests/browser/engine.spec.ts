@@ -32,6 +32,7 @@ const VARIANTS = {
   dehaze: { effects: { dehaze: 60 } },
   negativeDehaze: { effects: { dehaze: -50 } },
   noiseReduction: { detail: { noiseReduction: { luminance: 70, color: 60 } } },
+  colorSmoothness: { detail: { noiseReduction: { color: 80, colorSmoothness: 95 } } },
   sharpening: { detail: { sharpening: { amount: 120, radius: 1.5, detail: 40, masking: 30 } } },
   vignetteGrain: {
     effects: { vignette: { amount: -70, midpoint: 30, roundness: -40, feather: 60, highlights: 30 }, grain: { amount: 60, size: 40, roughness: 70 } },
@@ -44,7 +45,7 @@ const VARIANTS = {
 };
 
 /** Variants whose filters downsample at larger sizes (blur pyramid, dark channel). */
-const LARGE_VARIANTS = ["localContrast", "dehaze", "negativeDehaze", "noiseReduction", "sharpening", "geometry"] as const;
+const LARGE_VARIANTS = ["localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
 
 async function runCheck(page: import("@playwright/test").Page, variants: object, width: number, height: number) {
   const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));

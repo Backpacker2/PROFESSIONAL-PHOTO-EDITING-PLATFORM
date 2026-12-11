@@ -95,9 +95,10 @@ export async function restorePhotos(db: CatalogDb, ids: string[]): Promise<void>
  * Permanently deletes photos. An original is only removed when no virtual copy still uses it.
  */
 export async function deletePhotosPermanently(db: CatalogDb, ids: string[]): Promise<void> {
-  const all = await listPhotos(db);
   const removing = new Set(ids);
   const tx = db.transaction(["photos", "originals", "previews", "edits"], "readwrite");
+  // Read inside the same transaction, so a virtual copy created concurrently is seen.
+  const all = await tx.objectStore("photos").getAll();
   for (const id of ids) {
     const photo = all.find((p) => p.id === id);
     if (!photo) continue;
@@ -125,6 +126,7 @@ export async function createVirtualCopy(db: CatalogDb, photoId: string): Promise
     importedAt: Date.now(),
     stackId: undefined,
     stackTop: undefined,
+    deletedAt: undefined,
   };
   const edit = await getEdit(db, photoId);
   const previews = await getPreviews(db, photoId);
@@ -147,7 +149,17 @@ export async function duplicatePhoto(db: CatalogDb, photoId: string): Promise<Ph
   if (!original || !previews) throw new Error("The original file or previews are missing.");
   const dot = source.fileName.lastIndexOf(".");
   const fileName = dot > 0 ? `${source.fileName.slice(0, dot)}-copy${source.fileName.slice(dot)}` : `${source.fileName}-copy`;
-  const copy: Photo = { ...source, id: createId(), fileName, virtualCopyOf: undefined, copyName: undefined, importedAt: Date.now() };
+  const copy: Photo = {
+    ...source,
+    id: createId(),
+    fileName,
+    virtualCopyOf: undefined,
+    copyName: undefined,
+    importedAt: Date.now(),
+    deletedAt: undefined,
+    stackId: undefined,
+    stackTop: undefined,
+  };
   await addPhoto(db, copy, original, { thumbnail: previews.thumbnail, preview: previews.preview });
   if (edit) await putEdit(db, { ...structuredClone(edit), photoId: copy.id });
   return copy;
@@ -198,10 +210,16 @@ export async function savePreset(db: CatalogDb, preset: Preset, originalFile?: {
   const tx = db.transaction(["presets", "presetFiles"], "readwrite");
   let stored = preset;
   if (originalFile) {
+    // Replacing the original file: remove the previous one so it is not orphaned.
+    const previous = await tx.objectStore("presets").get(preset.id);
+    const previousFileId = previous?.source?.originalFileId;
+    if (previousFileId) await tx.objectStore("presetFiles").delete(previousFileId);
     const fileId = createId();
     const blob = new Blob([originalFile.bytes as BlobPart]);
     await tx.objectStore("presetFiles").put({ id: fileId, fileName: originalFile.fileName, blob });
-    stored = { ...preset, source: preset.source ? { ...preset.source, originalFileId: fileId } : undefined };
+    // A preset without source info still records where its original file is kept.
+    const source = preset.source ?? { format: "pep" as const, fileName: originalFile.fileName };
+    stored = { ...preset, source: { ...source, originalFileId: fileId } };
   }
   await tx.objectStore("presets").put(stored);
   await tx.done;

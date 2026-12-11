@@ -37,6 +37,10 @@ const RAW_EXTENSIONS: Record<string, RawFormat> = {
 
 export const SUPPORTED_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "tif", "tiff", ...Object.keys(RAW_EXTENSIONS)];
 
+function rawFormatFor(ext: string): RawFormat | undefined {
+  return Object.hasOwn(RAW_EXTENSIONS, ext) ? RAW_EXTENSIONS[ext] : undefined;
+}
+
 export function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
@@ -69,12 +73,12 @@ export function detectFileType(bytes: Uint8Array, fileName: string): DetectedTyp
   if (isTiff(bytes)) {
     // Canon CR2: TIFF header followed by "CR" at offset 8.
     if (ascii(bytes, 8, 2) === "CR") return { kind: "raw", rawFormat: "cr2", mimeType: "image/x-canon-cr2" };
-    const raw = RAW_EXTENSIONS[ext];
+    const raw = rawFormatFor(ext);
     if (raw) return { kind: "raw", rawFormat: raw, mimeType: `image/x-${raw}` };
     return { kind: "tiff", mimeType: "image/tiff" };
   }
   // Remaining proprietary containers are recognised by extension and decoded by LibRaw.
-  const raw = RAW_EXTENSIONS[ext];
+  const raw = rawFormatFor(ext);
   if (raw && bytes.length > 1024) return { kind: "raw", rawFormat: raw, mimeType: `image/x-${raw}` };
   return null;
 }

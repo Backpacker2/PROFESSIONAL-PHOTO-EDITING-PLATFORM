@@ -66,7 +66,13 @@ export function openCatalog(name = DB_NAME): Promise<CatalogDb> {
       db.createObjectStore("kv", { keyPath: "key" });
     },
   });
-  if (name === DB_NAME) dbPromise = promise;
+  if (name === DB_NAME) {
+    dbPromise = promise;
+    // A failed open (e.g. storage blocked) must not be cached forever.
+    promise.catch(() => {
+      if (dbPromise === promise) dbPromise = null;
+    });
+  }
   return promise;
 }
 

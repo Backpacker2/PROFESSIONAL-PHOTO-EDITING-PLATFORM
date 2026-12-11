@@ -71,17 +71,19 @@ const TARGET_MEDIAN = 0.42;
 /**
  * Exposure from the median, then highlight/shadow recovery and white/black points from
  * the encoded luminance distribution after that exposure. `gains` are optional white balance
- * gains to apply first (so Auto tone sees the same colours the user sees).
+ * gains to apply first (so Auto tone sees the same colours the user sees). `exposureOffset`
+ * is exposure (EV) the pipeline adds on its own, e.g. a RAW file's BaselineExposure; it is
+ * subtracted from the returned slider value so the total lands on the target.
  */
-export function measureAutoTone(img: FloatImage, gains: Vec3 = [1, 1, 1]): AutoTone {
+export function measureAutoTone(img: FloatImage, gains: Vec3 = [1, 1, 1], exposureOffset = 0): AutoTone {
   const lumas = sampledLuma(img, gains);
   if (lumas.length === 0) return { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0 };
   lumas.sort();
 
   const median = Math.max(1e-5, percentile(lumas, 0.5));
   const targetLinear = Math.pow((TARGET_MEDIAN + 0.055) / 1.055, 2.4);
-  const exposure = clampRound(Math.log2(targetLinear / median), -4, 4, 0.05);
-  const gain = Math.pow(2, exposure);
+  const exposure = clampRound(Math.log2(targetLinear / median) - exposureOffset, -5, 5, 0.05);
+  const gain = Math.pow(2, exposure + exposureOffset);
 
   const enc = (q: number) => encode(percentile(lumas, q) * gain);
   const p005 = enc(0.005);
@@ -246,7 +248,11 @@ export interface AutoAnalysis {
 }
 
 /** Runs all measurements once; cache the result per photo. */
-export function analyzeImage(img: FloatImage): AutoAnalysis {
+export function analyzeImage(img: FloatImage, options: { exposureOffset?: number } = {}): AutoAnalysis {
   const whiteBalance = measureAutoWhiteBalance(img);
-  return { whiteBalance, tone: measureAutoTone(img, whiteBalance), lateralCa: measureLateralCa(img) };
+  return {
+    whiteBalance,
+    tone: measureAutoTone(img, whiteBalance, options.exposureOffset ?? 0),
+    lateralCa: measureLateralCa(img),
+  };
 }

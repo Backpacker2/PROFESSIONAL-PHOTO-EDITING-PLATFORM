@@ -1,6 +1,6 @@
 import exifr from "exifr";
 import type { FileKind, PhotoMetadata, RawFormat } from "@/modules/catalog/types";
-import { readCr3Metadata } from "./cr3";
+import { parseExifDate, readCr3Metadata } from "./cr3";
 
 /**
  * Reads EXIF/TIFF/XMP metadata. exifr handles JPEG, PNG, WebP, TIFF and TIFF-based RAW
@@ -34,11 +34,30 @@ interface ExifrOutput {
   description?: string | { value?: string };
 }
 
+/**
+ * Capture times are stored as the camera's wall-clock time encoded as UTC (EXIF dates carry
+ * no time zone). exifr builds Dates in the computer's local zone, so its local components
+ * are re-encoded as UTC; this makes dates, date folders and renames identical on every
+ * computer, and matches the CR3 reader. Display code must format with timeZone "UTC".
+ */
 function toTime(value: Date | string | undefined): number | undefined {
-  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.getTime();
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return undefined;
+    return Date.UTC(
+      value.getFullYear(),
+      value.getMonth(),
+      value.getDate(),
+      value.getHours(),
+      value.getMinutes(),
+      value.getSeconds(),
+      value.getMilliseconds(),
+    );
+  }
   if (typeof value === "string") {
-    const t = Date.parse(value);
-    return Number.isNaN(t) ? undefined : t;
+    const exif = parseExifDate(value);
+    if (exif !== undefined) return exif;
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? undefined : parsed;
   }
   return undefined;
 }

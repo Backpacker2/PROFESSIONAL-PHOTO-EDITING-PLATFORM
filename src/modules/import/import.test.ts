@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectFileType } from "./fileTypes";
+import { expandFolder } from "./importPhotos";
 import { readMetadata, sha256Hex } from "./metadata";
 
 const RAW_DIR = path.resolve(__dirname, "../../../tests/fixtures/raw");
@@ -20,6 +21,24 @@ describe("file type detection", () => {
   it("rejects files whose content is not an image, whatever the extension", () => {
     expect(detectFileType(new TextEncoder().encode("<html>hello</html>"), "photo.jpg")).toBeNull();
     expect(detectFileType(new TextEncoder().encode("%PDF-1.7"), "photo.png")).toBeNull();
+  });
+});
+
+describe("file type detection (robustness)", () => {
+  it("does not treat built-in object property names as RAW extensions", () => {
+    const bytes = new Uint8Array(4096);
+    expect(detectFileType(bytes, "photo.constructor")).toBeNull();
+    expect(detectFileType(bytes, "photo.__proto__")).toBeNull();
+  });
+});
+
+describe("folder templates", () => {
+  it("expands date patterns that contain slashes into subfolders", () => {
+    const date = Date.UTC(2024, 5, 9, 12, 0, 0);
+    expect(expandFolder("{date:YYYY/MM}", date)).toBe("2024/06");
+    expect(expandFolder("Shoots/{date:YYYY}/{date:MM-DD} Wedding", date)).toBe("Shoots/2024/06-09 Wedding");
+    // ".." can never climb out of the catalog's folder tree.
+    expect(expandFolder("a/../b", date)).toBe("a/untitled/b");
   });
 });
 
@@ -54,5 +73,19 @@ describe.skipIf(!hasFixtures)("real RAW files (run `npm run fixtures` first)", (
     expect(arw).toMatchObject({ make: "SONY", model: "ILME-FX30", iso: 800, lens: "E 18-135mm F3.5-5.6 OSS" });
     const nef = await readMetadata(raw("nikon-iss030.nef"), "raw", "nef");
     expect(nef).toMatchObject({ model: "NIKON D3S", iso: 3200 });
+  });
+
+  it("stores capture dates independently of the computer's time zone", async () => {
+    const original = process.env.TZ;
+    try {
+      process.env.TZ = "UTC";
+      const utc = (await readMetadata(raw("canon-5d-mark-ii.cr2"), "raw", "cr2")).captureDate;
+      process.env.TZ = "Asia/Tokyo";
+      const tokyo = (await readMetadata(raw("canon-5d-mark-ii.cr2"), "raw", "cr2")).captureDate;
+      expect(utc).toBeDefined();
+      expect(tokyo).toBe(utc);
+    } finally {
+      process.env.TZ = original;
+    }
   });
 });

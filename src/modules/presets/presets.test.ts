@@ -108,7 +108,7 @@ describe("Lightroom → internal conversion", () => {
     // Lightroom stores "Adobe Color" as CameraProfile="Adobe Standard" plus a Look of that name.
     expect(report.entries.find((e) => e.key === "CameraProfile")?.level).toBe("partial");
     expect(report.entries.find((e) => e.key === "Look")?.level).toBe("partial");
-    expect(report.entries.find((e) => e.key === "Look")?.mappedTo).toEqual(["profile"]);
+    expect(report.entries.find((e) => e.key === "Look")?.mappedTo).toEqual(["profile", "profileAmount"]);
     expect(report.entries.find((e) => e.key === "Exposure2012")?.level).toBe("full");
     expect(report.overall).toBe("partial");
   });
@@ -358,9 +358,41 @@ describe("Robustness", () => {
     expect(items.some((i) => i.status === "failed" && /too large/.test(i.error ?? ""))).toBe(true);
   });
 
+  it("rejects prototype keys and wrong types in .pepreset files", () => {
+    const text = JSON.stringify({
+      format: "pep-preset",
+      version: 1,
+      preset: {
+        name: "evil",
+        settings: JSON.parse('{"__proto__":{"toString":"pwned"},"light":{"exposure":"9","contrast":20,"bogus":1}}'),
+      },
+    });
+    const preset = parsePepPreset(text);
+    expect(Object.keys(preset.settings)).toEqual(["light"]);
+    expect(preset.settings.light).toEqual({ contrast: 20 });
+    applyPreset(defaultSettings(), preset, 1);
+    expect(typeof Object.prototype.toString).toBe("function");
+    expect(() => applyPreset(defaultSettings(), { settings: JSON.parse('{"__proto__":{"x":1}}') }, 1)).not.toThrow();
+    expect(({} as Record<string, unknown>).x).toBeUndefined();
+  });
+
+  it("recomputes the report of Lightroom-derived .pepreset files", () => {
+    const [item] = importPresetFiles([{ name: "warm.xmp", bytes: strToU8(read("lightroom-classic-warm-film.xmp")) }]);
+    const tampered = JSON.parse(serializePepPreset(item.preset!));
+    tampered.preset.compatibility = { overall: "full", entries: [], counts: {} };
+    const [again] = importPresetFiles([{ name: "warm.pepreset", bytes: strToU8(JSON.stringify(tampered)) }]);
+    expect(again.preset?.compatibility?.overall).toBe("partial");
+  });
+
+  it("maps the Look amount of Adobe profiles to the profile amount", () => {
+    const { settings } = convertLightroomSettings({ CameraProfile: "Adobe Standard", Look: { Name: "Adobe Vivid", Amount: "0.5" } });
+    expect(settings.profile).toBe("vivid");
+    expect(settings.profileAmount).toBe(50);
+  });
+
   it("badges this app's own presets as fully supported", () => {
     const [item] = importPresetFiles([{ name: "warm.xmp", bytes: strToU8(read("lightroom-classic-warm-film.xmp")) }]);
-    const own = { ...item.preset!, compatibility: undefined };
+    const own = { ...item.preset!, compatibility: undefined, source: undefined };
     const [mine] = importPresetFiles([{ name: "mine.pepreset", bytes: strToU8(serializePepPreset(own)) }]);
     expect(mine.preset?.compatibility?.overall).toBe("full");
   });

@@ -20,12 +20,13 @@ Only tick a box when the feature works and has a test.
 
 ## Phase 2 — Import & RAW
 - [ ] Import via file picker, drag-and-drop, folders, multiple files
-- [x] File type validation (magic bytes), duplicate detection (content hash)
+- [x] File type validation (magic bytes)
+- [~] Duplicate detection (content hash) — hashing tested; import-level test comes with the end-to-end tests
 - [~] Metadata extraction (EXIF) for JPEG/PNG/TIFF/WebP/RAW — tested on real CR2, CR3, NEF, ARW
 - [~] RAW decoding in a Web Worker (LibRaw WASM) — wrapper written, browser test pending
 - [~] Preview + thumbnail generation, progress, recoverable errors — written, browser test pending
 - [~] Import presets (auto rename, auto album, metadata, develop preset) — naming templates tested
-- [~] Real-file tests: CR2, NEF, CR3, ARW — metadata done, decoding through the UI pending
+- [~] Real-file tests: CR2, NEF, CR3, ARW — metadata done (needs `npm run fixtures`, files are not committed), decoding through the UI pending
 
 ## Phase 3 — Develop engine
 - [x] Settings schema with Lightroom PV2012 ranges
@@ -34,7 +35,7 @@ Only tick a box when the feature works and has a test.
 - [x] Light: exposure, contrast, highlights, shadows, whites, blacks
 - [x] Tone curve: parametric + point curve (RGB, R, G, B)
 - [x] Colour: white balance (temp/tint), vibrance, saturation
-- [x] Auto white balance, auto tone, auto lateral CA (measured per photo)
+- [~] Auto white balance, auto tone, auto lateral CA — algorithms + tests done; used at import (Auto Tone presets) and in the develop view (UI pending)
 - [~] Colour mixer (HSL, 8 bands), B&W mix, point colour — point colour pending
 - [x] Colour grading (shadows/midtones/highlights/global, blending, balance)
 - [x] Effects: texture, clarity, dehaze, vignette, grain

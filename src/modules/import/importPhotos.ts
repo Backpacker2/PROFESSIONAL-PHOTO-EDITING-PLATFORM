@@ -1,13 +1,13 @@
 import { createId } from "@/lib/id";
-import { applyNamingTemplate } from "@/lib/naming";
+import { applyNamingTemplate, expandTokens, sanitizeFileName } from "@/lib/naming";
 import type { CatalogDb } from "@/modules/catalog/db";
 import { addPhoto, findByHash, getEdit, putEdit } from "@/modules/catalog/repository";
 import type { Photo, PhotoMetadata } from "@/modules/catalog/types";
 import { commitEdit } from "@/modules/develop/editDocument";
-import type { AutoAnalysis } from "@/modules/develop/auto";
+import { analyzeImage, type AutoAnalysis } from "@/modules/develop/auto";
 import { applyPreset } from "@/modules/presets/apply";
 import type { Preset } from "@/modules/presets/types";
-import { prepareImport } from "./decode";
+import { decodeForDevelop, prepareImport } from "./decode";
 import { detectFileType, SUPPORTED_EXTENSIONS } from "./fileTypes";
 import { readMetadata, sha256Hex } from "./metadata";
 
@@ -29,8 +29,8 @@ export interface ImportOptions {
   /** Develop preset applied at import. */
   preset?: Preset;
   /**
-   * Measures a photo for adaptive presets (Auto Tone). Supplied by the app, which can decode
-   * images; when absent, a preset's auto values are not applied at import.
+   * Measures a photo for adaptive presets (Auto Tone). Defaults to decoding a 1024 px copy
+   * and running the auto-adjust analysis; replaceable for tests.
    */
   analyze?: (photo: Photo, original: Blob) => Promise<AutoAnalysis>;
   /** Maximum file size in bytes. */
@@ -50,10 +50,25 @@ export interface ImportFailure {
   retryable: boolean;
 }
 
+export interface ImportWarning {
+  fileName: string;
+  message: string;
+}
+
 export interface ImportReport {
   imported: Photo[];
   duplicates: string[];
   failed: ImportFailure[];
+  /** Imported, but something did not fully apply (shown to the user, never hidden). */
+  warnings: ImportWarning[];
+}
+
+/** Size of the copy decoded to measure Auto Tone at import. */
+const ANALYSIS_SIZE = 1024;
+
+async function defaultAnalyze(photo: Photo, original: Blob): Promise<AutoAnalysis> {
+  const { image } = await decodeForDevelop(original, photo.kind, ANALYSIS_SIZE);
+  return analyzeImage(image);
 }
 
 export const DEFAULT_MAX_FILE_BYTES = 400 * 1024 * 1024;
@@ -66,11 +81,12 @@ export interface ImportFile {
 
 /** Expands date tokens in a folder template segment by segment, e.g. "{date:YYYY}/{date:MM}" → "2024/06". */
 export function expandFolder(template: string, captureDate: number): string {
-  return template
+  // Tokens are expanded first, so a date pattern such as {date:YYYY/MM} can create subfolders.
+  return expandTokens(template, { fileName: "", sequence: 0, captureDate })
     .split("/")
     .map((segment) => segment.trim())
     .filter(Boolean)
-    .map((segment) => applyNamingTemplate(segment, { fileName: "", sequence: 0, captureDate }))
+    .map(sanitizeFileName)
     .join("/");
 }
 
@@ -80,7 +96,7 @@ export async function importPhotos(
   options: ImportOptions,
   onProgress?: (p: ImportProgress) => void,
 ): Promise<ImportReport> {
-  const report: ImportReport = { imported: [], duplicates: [], failed: [] };
+  const report: ImportReport = { imported: [], duplicates: [], failed: [], warnings: [] };
   const maxBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const seenHashes = new Set<string>();
 
@@ -149,8 +165,17 @@ export async function importPhotos(
 
       if (options.preset) {
         const doc = await getEdit(db, photo.id);
-        const analysis =
-          options.preset.adaptive?.autoTone && options.analyze ? await options.analyze(photo, file.blob) : undefined;
+        let analysis: AutoAnalysis | undefined;
+        if (options.preset.adaptive?.autoTone) {
+          try {
+            analysis = await (options.analyze ?? defaultAnalyze)(photo, file.blob);
+          } catch (error) {
+            report.warnings.push({
+              fileName: displayName,
+              message: `Auto Tone of preset "${options.preset.name}" could not be measured (${(error as Error).message}); the other preset settings were applied.`,
+            });
+          }
+        }
         if (doc) {
           const settings = applyPreset(doc.settings, options.preset, 1, analysis);
           await putEdit(db, commitEdit(doc, settings, `Preset: ${options.preset.name}`));

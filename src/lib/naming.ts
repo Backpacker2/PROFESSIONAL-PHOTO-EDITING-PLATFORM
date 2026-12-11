@@ -42,7 +42,8 @@ export function sanitizeFileName(name: string): string {
   return cleaned.replace(/^\.+/, "") || "untitled";
 }
 
-export function applyNamingTemplate(template: string, ctx: NamingContext): string {
+/** Replaces the template tokens without any file-name cleaning (used for folder paths). */
+export function expandTokens(template: string, ctx: NamingContext): string {
   const dot = ctx.fileName.lastIndexOf(".");
   const base = dot > 0 ? ctx.fileName.slice(0, dot) : ctx.fileName;
   const ext = dot > 0 ? ctx.fileName.slice(dot + 1).toLowerCase() : "";
@@ -66,7 +67,12 @@ export function applyNamingTemplate(template: string, ctx: NamingContext): strin
         return match;
     }
   });
-  return sanitizeFileName(out);
+  return out;
+}
+
+/** Expands a naming template into a safe file name. */
+export function applyNamingTemplate(template: string, ctx: NamingContext): string {
+  return sanitizeFileName(expandTokens(template, ctx));
 }
 
 /** Makes names unique within a batch by appending -2, -3… */

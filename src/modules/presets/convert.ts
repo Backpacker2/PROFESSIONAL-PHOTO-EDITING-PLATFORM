@@ -404,11 +404,20 @@ export function convertLightroomSettings(lr: LrSettings): ConversionResult {
     const builtIn = adobeProfile(lookName.trim().toLowerCase());
     if (builtIn) {
       set("profile", builtIn);
+      // Look Amount is 0..2 in Lightroom (1 = 100 %); profileAmount is 0..200.
+      const amount = isRecord(look) ? toNumber(look.Amount) : undefined;
+      const mapped = ["profile"];
+      if (amount !== undefined) {
+        set("profileAmount", clampRange(amount * 100, 0, 200));
+        mapped.push("profileAmount");
+      }
       report(
         "Look",
         "partial",
-        ["profile"],
-        `"${lookName}" is rendered with this app's equivalent built-in profile; Adobe's lookup table is not included.`,
+        mapped,
+        `"${lookName}" is rendered with this app's equivalent built-in profile${
+          amount !== undefined ? ` at ${Math.round(amount * 100)} %` : ""
+        }; Adobe's lookup table is not included.`,
       );
     } else {
       report(
