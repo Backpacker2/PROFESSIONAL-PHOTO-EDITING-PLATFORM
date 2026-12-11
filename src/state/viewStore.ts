@@ -13,7 +13,9 @@ export type Source =
   | { kind: "favorites" }
   | { kind: "trash" }
   | { kind: "folder"; folder: string }
-  | { kind: "album"; albumId: string };
+  | { kind: "album"; albumId: string }
+  /** The photo set of a running workflow step (cull/develop), so navigation stays inside it. */
+  | { kind: "workflow"; name: string; photoIds: string[] };
 
 interface ViewState {
   module: AppModule;

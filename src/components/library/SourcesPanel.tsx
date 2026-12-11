@@ -72,6 +72,9 @@ export function SourcesPanel() {
   return (
     <>
       <Section title="Catalog" id="sources">
+        {source.kind === "workflow" && (
+          <Row icon="wand" label={`Workflow: ${source.name}`} count={source.photoIds.length} active onClick={() => undefined} />
+        )}
         <Row icon="image" label="All Photos" count={live.length} active={sameSource(source, { kind: "all" })} onClick={() => setSource({ kind: "all" })} />
         <Row
           icon="import"

@@ -287,21 +287,30 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
   for (const id of photoIds) {
     const photo = photos.find((p) => p.id === id);
     if (!photo) continue;
-    const doc = (await getEdit(db, id)) ?? edits.createEditDocument(id, photo.kind === "raw");
-    let analysis: AutoAnalysis | undefined;
-    if (preset.adaptive?.autoTone) {
-      const original = await getOriginal(db, photo);
-      if (!original) throw new Error(`The original file of ${photo.fileName} is missing.`);
-      analysis = analyzeImage((await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image);
+    try {
+      // The photo open in Develop starts from its in-memory document: it may hold an edit whose
+      // save is still in flight (or failed), which the stored copy does not have yet.
+      const open = useDevelop.getState();
+      const doc =
+        (open.photo?.id === id ? open.doc : null) ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, photo.kind === "raw");
+      let analysis: AutoAnalysis | undefined;
+      if (preset.adaptive?.autoTone) {
+        const original = await getOriginal(db, photo);
+        if (!original) throw new Error(`The original file of ${photo.fileName} is missing.`);
+        analysis = analyzeImage((await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image);
+      }
+      const settings = applyPreset(doc.settings, preset, amount, analysis);
+      if (deepEqual(settings, doc.settings)) continue;
+      const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
+      const next = edits.commitEdit(doc, settings, label);
+      await save(next, photo);
+      changed++;
+      // Keep the open photo in sync when it is one of the targets.
+      if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });
+    } catch (error) {
+      const done = changed > 0 ? ` (already applied to ${changed} photo${changed === 1 ? "" : "s"})` : "";
+      throw new Error(`${(error as Error).message || String(error)}${done}`, { cause: error });
     }
-    const settings = applyPreset(doc.settings, preset, amount, analysis);
-    if (deepEqual(settings, doc.settings)) continue;
-    const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
-    const next = edits.commitEdit(doc, settings, label);
-    await save(next, photo);
-    changed++;
-    // Keep the open photo in sync when it is one of the targets.
-    if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });
   }
   return changed;
 }

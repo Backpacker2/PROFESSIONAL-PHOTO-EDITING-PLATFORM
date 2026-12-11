@@ -90,3 +90,66 @@ test("builds a workflow with reordering and a confirmation step, runs it, and ex
   await page.getByTestId("open-workflows").click();
   await expect(page.getByRole("dialog", { name: "Workflows" }).getByRole("button", { name: "Rate & tag" })).toHaveCount(2);
 });
+
+test("import step, editing and resetting a built-in, duplicate/delete, develop step and export step", async ({ page }) => {
+  const dialog = page.getByRole("dialog", { name: "Workflows" });
+  const runner = page.getByTestId("workflow-runner");
+  const log = runner.getByTestId("workflow-log");
+
+  // Import & organise: the import step opens the import dialog; the imported photos become the set.
+  await page.getByTestId("open-workflows").click();
+  await dialog.getByRole("button", { name: "Import & organise" }).click();
+  await dialog.getByTestId("run-workflow").click();
+  await page.locator("input[type=file]:not([webkitdirectory])").setInputFiles([JPEG_A, JPEG_B]);
+  await page.getByRole("button", { name: "Import 2 photos" }).click();
+  await expect(page.getByTestId("import-report")).toContainText("2 imported", { timeout: 120_000 });
+  await page.getByRole("button", { name: "Done" }).click();
+  await runner.getByTestId("workflow-continue").click();
+  await expect(runner).toHaveAttribute("data-status", "done");
+  await expect(log).toContainText("Import photos: 2 photos imported");
+  await expect(log).toContainText("keywords added to 2 photos");
+  await expect(log).toContainText("2 photos added to “New imports”");
+  await runner.getByRole("button", { name: "Close" }).click();
+
+  // Edit a built-in, then reset it; duplicate a workflow and delete the copy.
+  await page.getByTestId("open-workflows").click();
+  await dialog.getByRole("button", { name: "Quick cull" }).click();
+  await dialog.getByRole("button", { name: "Edit" }).click();
+  await dialog.getByLabel("Workflow name").fill("Quick cull, strict");
+  await dialog.getByTestId("save-workflow").click();
+  await expect(dialog.getByRole("button", { name: "Quick cull, strict (edited)" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Reset to default" }).click();
+  await expect(dialog.getByRole("button", { name: "Quick cull", exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Duplicate" }).click();
+  await expect(dialog.getByRole("button", { name: "Quick cull copy" })).toHaveAttribute("aria-pressed", "true");
+  page.once("dialog", (d) => d.accept());
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(dialog.getByRole("button", { name: "Quick cull copy" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // On one selected photo: a develop step (only the run's photo is shown), then an export step.
+  const filmstrip = page.getByTestId("filmstrip").locator("[data-photo-id]");
+  await expect(filmstrip).toHaveCount(2);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+  await page.getByTestId("open-workflows").click();
+  await dialog.getByRole("button", { name: "New" }).click();
+  await dialog.getByLabel("Workflow name").fill("Edit & export");
+  await dialog.getByLabel("Step type").selectOption({ label: "Edit in Develop" });
+  await dialog.getByRole("button", { name: "Add step" }).click();
+  await dialog.getByLabel("Step type").selectOption({ label: "Export" });
+  await dialog.getByRole("button", { name: "Add step" }).click();
+  await dialog.getByLabel("Export preset of step 2").selectOption({ label: "Web 2048 px (sRGB)" });
+  await dialog.getByTestId("save-workflow").click();
+  await expect(dialog.getByTestId("run-workflow")).toHaveText("Run on 1 photo");
+  await dialog.getByTestId("run-workflow").click();
+
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+  await expect(filmstrip).toHaveCount(1);
+  const download = page.waitForEvent("download", { timeout: 120_000 });
+  await runner.getByTestId("workflow-continue").click();
+  await expect(runner).toHaveAttribute("data-status", "done");
+  await expect(log).toContainText("export of 1 photo queued");
+  expect((await download).suggestedFilename()).toMatch(/\.jpg$/);
+  await expect(filmstrip).toHaveCount(2); // the view is back to all photos
+});

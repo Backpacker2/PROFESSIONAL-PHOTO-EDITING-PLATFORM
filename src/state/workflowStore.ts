@@ -18,7 +18,7 @@ import { useCatalog } from "./catalogStore";
 import { applyPresetToPhotos } from "./developStore";
 import { useExport } from "./exportStore";
 import { useUi } from "./uiStore";
-import { useView } from "./viewStore";
+import { useView, type Source } from "./viewStore";
 
 /**
  * Workflow library (built-ins, the user's own, and edited built-ins stored under the same id)
@@ -133,28 +133,52 @@ async function execute(step: WorkflowStep, photoIds: string[]): Promise<{ photoI
   }
 }
 
+/** The library source that was shown before a manual step narrowed the view to the run's photos. */
+let sourceBeforeStep: Source | null = null;
+
+/** Shows only the run's photos (library, loupe, filmstrip), so navigation cannot leave the set. */
+function showRunPhotos(name: string, photoIds: string[]): void {
+  const view = useView.getState();
+  if (view.source.kind !== "workflow") sourceBeforeStep = view.source;
+  view.setSource({ kind: "workflow", name, photoIds });
+  // Only the first photo is selected, so rating/flag keys act on the photo on screen.
+  useView.setState({ selection: [photoIds[0]], activeId: photoIds[0] });
+}
+
+/** Restores the library source after a manual step. */
+function restoreView(): void {
+  const view = useView.getState();
+  if (view.source.kind === "workflow") view.setSource(sourceBeforeStep ?? { kind: "all" });
+  sourceBeforeStep = null;
+}
+
 /** Hands control to the user for a manual step. */
-function enterManual(step: WorkflowStep, photoIds: string[]): Partial<WorkflowRun> {
+function enterManual(step: WorkflowStep, photoIds: string[], name: string): Partial<WorkflowRun> {
   const view = useView.getState();
   switch (step.type) {
     case "import":
       useUi.getState().requestImport();
       return { importBaseline: useCatalog.getState().photos.map((p) => p.id) };
     case "cull":
-      // Only the first photo is selected, so rating/flag keys act on the photo on screen.
-      if (photoIds.length) useView.setState({ selection: [photoIds[0]], activeId: photoIds[0] });
+      if (photoIds.length) showRunPhotos(name, photoIds);
       view.setModule("library");
       view.setLibraryView("loupe");
       return {};
     case "develop":
       if (photoIds.length) {
-        useView.setState({ selection: [photoIds[0]], activeId: photoIds[0] });
+        showRunPhotos(name, photoIds);
         view.setModule("develop");
       }
       return {};
     default:
       return {};
   }
+}
+
+/** The ids that still exist and are not in the trash (photos can be trashed during a step). */
+function livePhotoIds(photoIds: string[]): string[] {
+  const live = new Set(useCatalog.getState().photos.filter((p) => !p.deletedAt).map((p) => p.id));
+  return photoIds.filter((id) => live.has(id));
 }
 
 export const useWorkflows = create<WorkflowState>()(
@@ -172,21 +196,24 @@ export const useWorkflows = create<WorkflowState>()(
             return;
           }
           if (STEP_TYPES[step.type].manual) {
-            patchRun({ status: "waiting", waitingFor: "manual", ...enterManual(step, run.photoIds) });
+            patchRun({ status: "waiting", waitingFor: "manual", ...enterManual(step, livePhotoIds(run.photoIds), run.workflow.name) });
             return;
           }
           if ("confirm" in step && step.confirm && !run.confirmed) {
             patchRun({ status: "waiting", waitingFor: "confirm" });
             return;
           }
-          try {
-            const { photoIds, result } = await execute(step, run.photoIds);
-            // Stop when this run was cancelled (or replaced by a new one) while the step ran.
+          // Stop when this run was cancelled (or replaced by a new one) while the step ran.
+          const stillCurrent = () => {
             const current = get().run;
-            if (current?.status !== "running" || current.workflow !== run.workflow) return;
+            return current?.status === "running" && current.workflow === run.workflow;
+          };
+          try {
+            const { photoIds, result } = await execute(step, livePhotoIds(run.photoIds));
+            if (!stillCurrent()) return;
             patchRun({ index: run.index + 1, photoIds, confirmed: false, log: [...run.log, `${describe(step)}: ${result}`] });
           } catch (error) {
-            patchRun({ status: "failed", error: `${describe(step)}: ${(error as Error).message || String(error)}` });
+            if (stillCurrent()) patchRun({ status: "failed", error: `${describe(step)}: ${(error as Error).message || String(error)}` });
             return;
           }
         }
@@ -219,6 +246,7 @@ export const useWorkflows = create<WorkflowState>()(
           const run = get().run;
           if (!run || run.status !== "waiting") return;
           const step = run.workflow.steps[run.index];
+          if (run.waitingFor === "manual") restoreView();
           if (run.waitingFor === "confirm") {
             patchRun({ status: "running", waitingFor: undefined, confirmed: true });
           } else {
@@ -240,12 +268,16 @@ export const useWorkflows = create<WorkflowState>()(
         skipStep() {
           const run = get().run;
           if (!run || run.status !== "waiting") return;
+          if (run.waitingFor === "manual") restoreView();
           const step = run.workflow.steps[run.index];
           patchRun({ status: "running", waitingFor: undefined, index: run.index + 1, confirmed: false, log: [...run.log, `${STEP_TYPES[step.type].label}: skipped`] });
           void advance();
         },
 
-        cancelRun: () => patchRun({ status: "cancelled", waitingFor: undefined }),
+        cancelRun() {
+          if (get().run?.waitingFor === "manual") restoreView();
+          patchRun({ status: "cancelled", waitingFor: undefined });
+        },
         dismissRun: () => set((s) => (s.run && ["running", "waiting"].includes(s.run.status) ? s : { run: null })),
       };
     },
@@ -255,9 +287,12 @@ export const useWorkflows = create<WorkflowState>()(
       partialize: (s) => ({ custom: s.custom }),
       merge: (persisted, current) => {
         const list = (persisted as { custom?: unknown } | undefined)?.custom;
+        const builtInIds = new Set(BUILT_IN_WORKFLOWS.map((w) => w.id));
+        const seen = new Set<string>();
         const custom = (Array.isArray(list) ? list : [])
           .map((w) => normalizeWorkflow(w, typeof w?.id === "string" ? w.id : createId()))
-          .filter((w): w is Workflow => w !== null);
+          // Drop edits of built-ins that no longer exist and repeated ids (they could not be shown).
+          .filter((w): w is Workflow => w !== null && (!w.id.startsWith("builtin:") || builtInIds.has(w.id)) && !seen.has(w.id) && !!seen.add(w.id));
         return { ...current, custom };
       },
     },

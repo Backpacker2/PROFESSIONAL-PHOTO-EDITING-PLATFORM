@@ -34,6 +34,11 @@ export function visiblePhotos(photos: Photo[], q: VisibleQuery): Photo[] {
       list = list.filter((p) => p.folder === folder || p.folder.startsWith(`${folder}/`));
       break;
     }
+    case "workflow": {
+      const ids = new Set(q.source.photoIds);
+      list = list.filter((p) => ids.has(p.id));
+      break;
+    }
     case "album": {
       const album = q.albums.find((a) => a.id === (q.source as { albumId: string }).albumId);
       if (!album) return [];

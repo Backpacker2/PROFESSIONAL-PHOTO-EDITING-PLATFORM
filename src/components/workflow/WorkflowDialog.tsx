@@ -114,7 +114,7 @@ export function WorkflowDialog({ visiblePhotoIds, onClose }: { visiblePhotoIds: 
                   className={`w-full truncate rounded px-2 py-1 text-left disabled:opacity-40 ${w.id === current?.id ? "bg-panel-3 text-text" : "text-dim hover:bg-panel-2 hover:text-text"}`}
                 >
                   {w.name}
-                  {w.builtIn && isEditedBuiltIn(custom, w.id) && <span className="ml-1 text-faint">(edited)</span>}
+                  {w.builtIn && isEditedBuiltIn(custom, w.id) && <span className="text-faint"> (edited)</span>}
                 </button>
               </li>
             ))}
