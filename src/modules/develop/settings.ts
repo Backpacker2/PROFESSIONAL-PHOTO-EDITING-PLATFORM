@@ -6,6 +6,8 @@
  * All values are plain numbers/booleans so the object can be stored as JSON.
  */
 
+import { sanitizeMasks, type Mask } from "./masks";
+
 export const COLOR_BANDS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"] as const;
 export type ColorBand = (typeof COLOR_BANDS)[number];
 
@@ -204,6 +206,9 @@ export interface DevelopSettings {
     angle: number;
     aspect: CropAspect;
   };
+
+  /** Local adjustments (see masks.ts), applied in order. */
+  masks: Mask[];
 }
 
 /** Identity curve, as Lightroom writes it ("0, 0", "255, 255"). */
@@ -284,6 +289,7 @@ export function defaultSettings(): DevelopSettings {
     },
     geometry: { vertical: 0, horizontal: 0, rotate: 0, scale: 100, aspect: 0, offsetX: 0, offsetY: 0 },
     crop: { left: 0, top: 0, right: 1, bottom: 1, angle: 0, aspect: "original" },
+    masks: [],
   };
 }
 
@@ -475,7 +481,11 @@ export const MAX_CURVE_POINTS = 1024;
  * inject unknown keys, prototype keys or wrong types into the pipeline.
  */
 export function sanitizeSettingsPatch(input: unknown): DeepPartial<DevelopSettings> {
-  return (sanitizeAgainst(input, defaultSettings()) as DeepPartial<DevelopSettings> | undefined) ?? {};
+  const out = (sanitizeAgainst(input, defaultSettings()) as DeepPartial<DevelopSettings> | undefined) ?? {};
+  // Masks are lists of objects, not curves: they have their own validation.
+  delete out.masks;
+  if (input && typeof input === "object" && Object.hasOwn(input, "masks")) out.masks = sanitizeMasks((input as { masks: unknown }).masks);
+  return out;
 }
 
 function sanitizeAgainst(input: unknown, template: unknown): unknown {
@@ -545,6 +555,7 @@ export const SETTINGS_GROUPS = [
   { id: "calibration", label: "Calibration", paths: ["calibration"] },
   { id: "geometry", label: "Geometry", paths: ["geometry"] },
   { id: "crop", label: "Crop", paths: ["crop"] },
+  { id: "masks", label: "Masks", paths: ["masks"] },
 ] as const;
 
 export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];

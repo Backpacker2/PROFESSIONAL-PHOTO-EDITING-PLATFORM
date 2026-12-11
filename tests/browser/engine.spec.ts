@@ -42,10 +42,57 @@ const VARIANTS = {
     geometry: { vertical: 30, horizontal: -20, rotate: 2, scale: 110, aspect: 15, offsetX: 5, offsetY: -5 },
     optics: { distortion: 40, vignetting: 30, caRedCyan: 50, caBlueYellow: -50 },
   },
+  masks: {
+    masks: [
+      {
+        id: "m1", name: "Sky", visible: true, invert: false, opacity: 90,
+        components: [
+          { id: "c1", type: "linear", mode: "add", invert: false, x0: 0.5, y0: 0.1, x1: 0.6, y1: 0.7 },
+          { id: "c2", type: "radial", mode: "subtract", invert: false, cx: 0.4, cy: 0.3, rx: 0.15, ry: 0.1, angle: 30, feather: 60 },
+        ],
+        adjust: { temperature: -30, tint: 10, exposure: -0.8, contrast: 30, highlights: -40, shadows: 20, whites: 0, blacks: -10, clarity: 0, saturation: 25 },
+      },
+      {
+        id: "m2", name: "Brush", visible: true, invert: true, opacity: 70,
+        components: [
+          { id: "c3", type: "brush", mode: "add", invert: false, strokes: [
+            { size: 0.08, feather: 0.6, flow: 0.8, density: 1, erase: false, points: [0.2, 0.6, 0.5, 0.65, 0.8, 0.55] },
+            { size: 0.04, feather: 0.2, flow: 1, density: 1, erase: true, points: [0.5, 0.5, 0.5, 0.8] },
+          ] },
+        ],
+        adjust: { temperature: 0, tint: 0, exposure: 0.5, contrast: 0, highlights: 0, shadows: 0, whites: 20, blacks: 0, clarity: 0, saturation: -40 },
+      },
+    ],
+  },
+  rangeMasks: {
+    effects: { clarity: 20 },
+    masks: [
+      {
+        id: "m3", name: "Ranges", visible: true, invert: false, opacity: 100,
+        components: [
+          { id: "c4", type: "luminance", mode: "add", invert: false, low: 40, high: 85, smoothness: 40 },
+          { id: "c5", type: "color", mode: "intersect", invert: true, sample: [0.7, 0.3, 0.2], range: 45 },
+        ],
+        adjust: { temperature: 25, tint: 0, exposure: 0.3, contrast: -20, highlights: 0, shadows: 0, whites: 0, blacks: 0, clarity: 60, saturation: 0 },
+      },
+    ],
+  },
+  geometryMasks: {
+    crop: { left: 0.1, top: 0.05, right: 0.85, bottom: 0.9, angle: 4 },
+    geometry: { vertical: 30, rotate: 2, scale: 110 },
+    optics: { distortion: 40 },
+    masks: [
+      {
+        id: "m4", name: "Radial", visible: true, invert: false, opacity: 100,
+        components: [{ id: "c6", type: "radial", mode: "add", invert: false, cx: 0.55, cy: 0.45, rx: 0.3, ry: 0.2, angle: -20, feather: 30 }],
+        adjust: { temperature: 0, tint: 0, exposure: 1, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, clarity: 0, saturation: 0 },
+      },
+    ],
+  },
 };
 
 /** Variants whose filters downsample at larger sizes (blur pyramid, dark channel). */
-const LARGE_VARIANTS = ["localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
+const LARGE_VARIANTS = ["rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
 
 async function runCheck(page: import("@playwright/test").Page, variants: object, width: number, height: number) {
   const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));

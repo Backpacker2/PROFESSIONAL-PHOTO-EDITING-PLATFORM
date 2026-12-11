@@ -25,6 +25,7 @@ export const PANELS = {
   optics: { title: "Optics", module: "develop" },
   geometry: { title: "Geometry", module: "develop" },
   crop: { title: "Crop", module: "develop" },
+  masking: { title: "Masking", module: "develop" },
   calibration: { title: "Calibration", module: "develop" },
 } as const satisfies Record<string, { title: string; module: AppModule }>;
 
@@ -65,7 +66,7 @@ export interface Workspace {
   rightWidth: number;
 }
 
-const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "optics", "geometry", "crop", "calibration"];
+const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "optics", "geometry", "crop", "masking", "calibration"];
 
 function builtIn(id: string, name: string, w: Partial<Workspace> & Pick<Workspace, "right">): Workspace {
   return {
@@ -102,24 +103,24 @@ export const BUILT_IN_WORKSPACES: Workspace[] = [
     expanded: ["info"],
   }),
   builtIn("portrait", "Portrait", {
-    right: ["info", "histogram", "basic", "colorMixer", "colorGrading", "detail", "effects", "crop"],
+    right: ["info", "histogram", "basic", "masking", "colorMixer", "colorGrading", "detail", "effects", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "colorMixer"],
   }),
   builtIn("landscape", "Landscape", {
-    right: ["info", "histogram", "basic", "toneCurve", "colorMixer", "effects", "detail", "optics", "geometry", "crop"],
+    right: ["info", "histogram", "basic", "toneCurve", "masking", "colorMixer", "effects", "detail", "optics", "geometry", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "toneCurve"],
   }),
   builtIn("wedding", "Wedding & events", {
     left: ["sources", "presets", "history"],
-    right: ["info", "copyPaste", "histogram", "basic", "colorGrading", "colorMixer", "crop"],
+    right: ["info", "copyPaste", "histogram", "basic", "colorGrading", "colorMixer", "masking", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic"],
   }),
   builtIn("blackWhite", "Black & white", {
-    right: ["info", "histogram", "basic", "colorMixer", "toneCurve", "effects", "detail"],
+    right: ["info", "histogram", "basic", "colorMixer", "toneCurve", "masking", "effects", "detail"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "colorMixer", "toneCurve"],
   }),
   builtIn("colorGrading", "Colour grading", {
-    right: ["info", "histogram", "colorGrading", "toneCurve", "colorMixer", "calibration", "basic"],
+    right: ["info", "histogram", "colorGrading", "toneCurve", "colorMixer", "masking", "calibration", "basic"],
     pinned: ["histogram"],
     expanded: ["sources", "info", "presets", "colorGrading", "toneCurve"],
     rightWidth: 360,

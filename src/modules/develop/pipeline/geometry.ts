@@ -65,3 +65,39 @@ export function mapOutputToSource(
 export function lensVignetteGain(params: RenderParams, r2: number): number {
   return Math.max(0, 1 + params.lensVignette * r2 * 0.8);
 }
+
+/**
+ * Output position (continuous output pixel coordinates, 0..outWidth) → image-space position
+ * (0..1 across the source), as used by masks.
+ */
+export function outputToImage(params: RenderParams, srcWidth: number, srcHeight: number, ox: number, oy: number): [number, number] {
+  const s = mapOutputToSource(params, srcWidth, srcHeight, ox - 0.5, oy - 0.5);
+  return [s.gx / srcWidth, s.gy / srcHeight];
+}
+
+/**
+ * Inverse of outputToImage (image space → output position), solved with Newton's method:
+ * the chain contains a homography and lens distortion, which have no simple closed inverse.
+ */
+export function imageToOutput(params: RenderParams, srcWidth: number, srcHeight: number, u: number, v: number): [number, number] {
+  let x = params.outWidth / 2;
+  let y = params.outHeight / 2;
+  const h = Math.max(1e-3, Math.max(params.outWidth, params.outHeight) * 1e-4);
+  for (let i = 0; i < 30; i++) {
+    const [fu, fv] = outputToImage(params, srcWidth, srcHeight, x, y);
+    const ru = fu - u;
+    const rv = fv - v;
+    if (Math.abs(ru) < 1e-9 && Math.abs(rv) < 1e-9) break;
+    const [ux, vx] = outputToImage(params, srcWidth, srcHeight, x + h, y);
+    const [uy, vy] = outputToImage(params, srcWidth, srcHeight, x, y + h);
+    const a = (ux - fu) / h;
+    const b = (uy - fu) / h;
+    const c = (vx - fv) / h;
+    const d = (vy - fv) / h;
+    const det = a * d - b * c;
+    if (Math.abs(det) < 1e-18) break;
+    x -= (d * ru - b * rv) / det;
+    y -= (-c * ru + a * rv) / det;
+  }
+  return [x, y];
+}

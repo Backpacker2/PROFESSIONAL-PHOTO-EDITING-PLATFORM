@@ -3,6 +3,7 @@ import { blurredLuma, gaussianBlurPlane } from "./filters";
 import { lensVignetteGain, mapOutputToSource } from "./geometry";
 import { createImage, createPlane, sampleDownsampled, type FloatImage, type Plane } from "./image";
 import type { RenderParams } from "./params";
+import { combineWeight, componentWeight, localAdjust, maskWeight } from "./maskOps";
 import { colorStage, finalStage, linearStage, toneStage } from "./pixelOps";
 
 /**
@@ -195,6 +196,29 @@ export function edgeStrength(plane: Plane, factor: number, x: number, y: number)
   return Math.hypot(gx, gy);
 }
 
+/**
+ * Masks pass: evaluates every mask on the colour-stage image and applies its local adjustment,
+ * mask after mask. Mask positions are in image space, so each output pixel is mapped back to
+ * the source first (the same mapping as the geometry pass, green channel).
+ */
+export function masksPass(img: FloatImage, p: RenderParams, srcWidth: number, srcHeight: number): FloatImage {
+  const blur = p.masks.some((m) => m.adjust.clarity !== 0) ? blurredLuma(img, p.claritySigma) : null;
+  const [ax, ay] = p.maskAspect;
+  return mapPixels(img, (rgb, x, y) => {
+    const s = mapOutputToSource(p, srcWidth, srcHeight, x, y);
+    const u = s.gx / srcWidth;
+    const v = s.gy / srcHeight;
+    const blurred = blur ? sampleDownsampled(blur.plane, blur.factor, x, y) : 0;
+    let out = rgb;
+    for (const mask of p.masks) {
+      let combined = 0;
+      for (const c of mask.components) combined = combineWeight(combined, componentWeight(c, u * ax, v * ay, u, v, rgb), c.mode);
+      out = localAdjust(out, maskWeight(mask, combined), mask.adjust, blurred, mask.overlay);
+    }
+    return out;
+  });
+}
+
 export interface CpuRenderInput {
   source: FloatImage;
   params: RenderParams;
@@ -224,8 +248,10 @@ export function renderCpu({ source, params: p, proxy }: CpuRenderInput): FloatIm
     ),
   );
 
-  const sharp = p.sharpenAmount > 0 ? blurredLuma(colored, p.sharpenSigma) : null;
-  return mapPixels(colored, (rgb, x, y) =>
+  const local = p.masks.length > 0 ? masksPass(colored, p, source.width, source.height) : colored;
+
+  const sharp = p.sharpenAmount > 0 ? blurredLuma(local, p.sharpenSigma) : null;
+  return mapPixels(local, (rgb, x, y) =>
     finalStage(
       rgb,
       sharp ? sampleDownsampled(sharp.plane, sharp.factor, x, y) : 0,

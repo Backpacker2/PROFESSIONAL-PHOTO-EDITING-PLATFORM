@@ -11,6 +11,7 @@ import {
 import { resolveEffectiveSettings } from "../profiles";
 import { COLOR_BANDS, type DevelopSettings, type GradeWheel } from "../settings";
 import { buildToneLut } from "../toneLut";
+import { buildMaskParams, type MaskRenderParams } from "./maskOps";
 
 /**
  * Converts user-facing DevelopSettings into the numeric parameters the renderers use.
@@ -33,6 +34,8 @@ export interface RenderContext {
   autoCa?: { red: number; blue: number };
   /** Exposure offset in EV recommended by the RAW file (DNG BaselineExposure etc.). */
   baselineExposure?: number;
+  /** Develop preview only: the mask drawn as a coloured overlay. */
+  overlayMaskId?: string;
 }
 
 export interface GradeParams {
@@ -118,6 +121,11 @@ export interface RenderParams {
   grainAmount: number;
   grainSize: number;
   grainRoughness: number;
+
+  // Masks (local adjustments), see maskOps.ts
+  masks: MaskRenderParams[];
+  /** Source width and height divided by its long side (mask distances use this space). */
+  maskAspect: [number, number];
 }
 
 /** Hue centres of the eight colour bands, in degrees. */
@@ -237,6 +245,9 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
   const caScaleRed = 1 + (ctx.autoCa?.red ?? 0) * caAmount + (s.optics.caRedCyan / 100) * 0.002;
   const caScaleBlue = 1 + (ctx.autoCa?.blue ?? 0) * caAmount + (s.optics.caBlueYellow / 100) * 0.002;
 
+  const longSide = Math.max(ctx.fullWidth, ctx.fullHeight, 1);
+  const maskAspect: [number, number] = [ctx.fullWidth / longSide, ctx.fullHeight / longSide];
+
   const nr = s.detail.noiseReduction;
   const sh = s.detail.sharpening;
   const fx = s.effects;
@@ -302,5 +313,8 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     grainAmount: fx.grain.amount / 100,
     grainSize: Math.max(1, (1 + (fx.grain.size / 100) * 4) * Math.max(scale, 0.25)),
     grainRoughness: fx.grain.roughness / 100,
+
+    masks: buildMaskParams(s.masks, maskAspect, ctx.overlayMaskId),
+    maskAspect,
   };
 }

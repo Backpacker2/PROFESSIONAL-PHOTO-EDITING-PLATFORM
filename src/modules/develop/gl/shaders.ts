@@ -9,6 +9,8 @@
  *   blurPlane       ← filters.gaussianBlurPlane (one direction per draw)
  *   tone            ← pixelOps.toneStage
  *   color           ← pixelOps.colorStage
+ *   maskComponent   ← maskOps.componentWeight + combineWeight (one draw per component)
+ *   localAdjust     ← maskOps.maskWeight + localAdjust (one draw per mask)
  *   final           ← pixelOps.finalStage (+ noise.ts)
  *   display         ← convert.encodedWorkingTo8 colour conversion
  * All neighbourhood reads use texelFetch with explicit clamping, so results do not depend on
@@ -73,8 +75,9 @@ float sampleDownsampled(sampler2D tex, float factor, vec2 px) {
 }
 `;
 
-export const GEOMETRY_LINEAR_SHADER = `${HEADER}${COMMON}
-uniform sampler2D u_src;
+// Output pixel → lens-distorted source position, normalised by the half-diagonal R and
+// relative to the source centre (geometry.ts mapOutputToSource without the CA scale).
+const GEOMETRY = `
 uniform vec2 u_outSize;
 uniform vec2 u_cropCenter;
 uniform vec2 u_cropSize;
@@ -82,6 +85,23 @@ uniform vec2 u_cropSize;
 uniform vec2 u_cropRotation;
 uniform float u_invH[9];
 uniform float u_distK;
+
+vec2 distortedPosition(vec2 o, vec2 srcSize) {
+  float R = 0.5 * length(srcSize);
+  vec2 c = srcSize * 0.5;
+  vec2 l = (o + 0.5 - u_outSize * 0.5) * (u_cropSize / u_outSize);
+  float cs = u_cropRotation.x;
+  float sn = u_cropRotation.y;
+  vec2 t = (u_cropCenter + vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y) - c) / R;
+  float hw = u_invH[6] * t.x + u_invH[7] * t.y + u_invH[8];
+  vec2 u = vec2(u_invH[0] * t.x + u_invH[1] * t.y + u_invH[2], u_invH[3] * t.x + u_invH[4] * t.y + u_invH[5]) / hw;
+  float dist = 1.0 + u_distK * dot(u, u);
+  return u * dist;
+}
+`;
+
+export const GEOMETRY_LINEAR_SHADER = `${HEADER}${COMMON}${GEOMETRY}
+uniform sampler2D u_src;
 uniform float u_caR;
 uniform float u_caB;
 uniform float u_lensVig;
@@ -107,14 +127,7 @@ void main() {
   vec2 srcSize = vec2(textureSize(u_src, 0));
   float R = 0.5 * length(srcSize);
   vec2 c = srcSize * 0.5;
-  vec2 l = (o + 0.5 - u_outSize * 0.5) * (u_cropSize / u_outSize);
-  float cs = u_cropRotation.x;
-  float sn = u_cropRotation.y;
-  vec2 t = (u_cropCenter + vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y) - c) / R;
-  float hw = u_invH[6] * t.x + u_invH[7] * t.y + u_invH[8];
-  vec2 u = vec2(u_invH[0] * t.x + u_invH[1] * t.y + u_invH[2], u_invH[3] * t.x + u_invH[4] * t.y + u_invH[5]) / hw;
-  float dist = 1.0 + u_distK * dot(u, u);
-  vec2 d = u * dist;
+  vec2 d = distortedPosition(o, srcSize);
   float gain = max(0.0, 1.0 + u_lensVig * dot(d, d) * 0.8);
   vec3 rgb = vec3(
     sampleChannel(d * u_caR * R + c, 0),
@@ -508,4 +521,108 @@ void main() {
     u_toOutput[3] * l.r + u_toOutput[4] * l.g + u_toOutput[5] * l.b,
     u_toOutput[6] * l.r + u_toOutput[7] * l.g + u_toOutput[8] * l.b);
   outColor = vec4(clamp(encode3(o), 0.0, 1.0), 1.0);
+}`;
+
+
+export const MASK_COMPONENT_SHADER = `${HEADER}${COMMON}${GEOMETRY}
+uniform sampler2D u_prev;
+uniform sampler2D u_img;
+uniform sampler2D u_brush;
+uniform vec2 u_srcSize;
+uniform vec2 u_aspect;
+uniform int u_type;
+uniform int u_mode;
+uniform bool u_invert;
+uniform vec4 u_p0;
+uniform vec4 u_p1;
+
+vec3 chroma(vec3 c) {
+  float l = luma(c);
+  return (c - l) / (l + 0.1);
+}
+
+float componentWeight(vec2 P, vec2 uv, vec3 rgb) {
+  float w = 0.0;
+  if (u_type == 0) {
+    vec2 d = u_p0.zw - u_p0.xy;
+    float t = dot(P - u_p0.xy, d) / max(dot(d, d), 1e-8);
+    w = 1.0 - smoothstep1(0.0, 1.0, t);
+  } else if (u_type == 1) {
+    vec2 q = P - u_p0.xy;
+    float rx = (u_p1.x * q.x + u_p1.y * q.y) / u_p0.z;
+    float ry = (-u_p1.y * q.x + u_p1.x * q.y) / u_p0.w;
+    w = 1.0 - smoothstep1(1.0 - u_p1.z, 1.0, length(vec2(rx, ry)));
+  } else if (u_type == 2) {
+    if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) w = samplePlane(u_brush, uv * vec2(textureSize(u_brush, 0)));
+  } else if (u_type == 3) {
+    float d = length(chroma(rgb) - chroma(u_p0.rgb)) + 0.5 * abs(luma(rgb) - luma(u_p0.rgb));
+    float r = u_p0.a;
+    w = 1.0 - smoothstep1(r * 0.4, r * 0.4 + 0.05 + r * 0.25, d);
+  } else {
+    float l = clamp(luma(rgb), 0.0, 1.0);
+    w = smoothstep1(u_p0.x - u_p0.z, u_p0.x, l) * (1.0 - smoothstep1(u_p0.y, u_p0.y + u_p0.z, l));
+  }
+  return u_invert ? 1.0 - w : w;
+}
+
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec2 d = distortedPosition(floor(gl_FragCoord.xy), u_srcSize);
+  vec2 uv = (d * 0.5 * length(u_srcSize) + u_srcSize * 0.5) / u_srcSize;
+  float w = componentWeight(uv * u_aspect, uv, texelFetch(u_img, px, 0).rgb);
+  float prev = texelFetch(u_prev, px, 0).r;
+  float outW = w;
+  if (u_mode == 1) outW = max(prev, w);
+  else if (u_mode == 2) outW = prev * (1.0 - w);
+  else if (u_mode == 3) outW = prev * w;
+  outColor = vec4(outW, 0.0, 0.0, 1.0);
+}`;
+
+export const LOCAL_ADJUST_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform sampler2D u_weight;
+uniform sampler2D u_blurPlane;
+uniform float u_blurFactor;
+uniform bool u_invert;
+uniform float u_opacity;
+uniform vec3 u_wb;
+uniform float u_exposure;
+uniform float u_contrast;
+uniform float u_highlights;
+uniform float u_shadows;
+uniform float u_whites;
+uniform float u_blacks;
+uniform float u_clarity;
+uniform float u_saturation;
+uniform bool u_overlay;
+uniform vec3 u_overlayColor;
+uniform float u_overlayStrength;
+
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec3 c = texelFetch(u_img, px, 0).rgb;
+  float combined = texelFetch(u_weight, px, 0).r;
+  float w = (u_invert ? 1.0 - combined : combined) * u_opacity;
+  if (w > 0.0) {
+    float ev = exp2(u_exposure * w);
+    c = encode3(max(decode3(c) * pow(u_wb, vec3(w)) * ev, 0.0));
+    float l = luma(c);
+    float delta =
+      u_highlights * 0.25 * smoothstep1(0.45, 1.0, l) +
+      u_shadows * 0.25 * (1.0 - smoothstep1(0.0, 0.55, l)) +
+      u_whites * 0.15 * smoothstep1(0.7, 1.0, l) +
+      u_blacks * 0.12 * (1.0 - smoothstep1(0.0, 0.3, l)) +
+      (l - 0.5) * u_contrast * 0.5;
+    if (u_clarity != 0.0) {
+      float blur = sampleDownsampled(u_blurPlane, u_blurFactor, vec2(px));
+      delta += (l - blur) * u_clarity * 1.2 * (0.3 + 2.8 * l * (1.0 - l));
+    }
+    c += delta * w;
+    if (u_saturation != 0.0) {
+      float l2 = luma(c);
+      c = l2 + (c - l2) * max(0.0, 1.0 + u_saturation * w);
+    }
+    if (u_overlay) c = mix(c, u_overlayColor, u_overlayStrength * w);
+  }
+  outColor = vec4(c, 1.0);
 }`;

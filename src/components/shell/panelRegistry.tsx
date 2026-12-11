@@ -20,6 +20,7 @@ import {
   ToneCurveSection,
 } from "../develop/DevelopPanel";
 import { CopyPasteSettings, HistoryPanel } from "../develop/HistoryPanel";
+import { MaskingSection } from "../develop/MaskPanel";
 import { InfoPanel } from "../library/InfoPanel";
 import { SourcesPanel } from "../library/SourcesPanel";
 import { PresetPanel } from "../presets/PresetPanel";
@@ -44,6 +45,7 @@ const ADJUSTMENTS: Partial<Record<PanelId, () => ReactNode>> = {
   optics: OpticsSection,
   geometry: GeometrySection,
   crop: CropSection,
+  masking: MaskingSection,
   calibration: CalibrationSection,
 };
 

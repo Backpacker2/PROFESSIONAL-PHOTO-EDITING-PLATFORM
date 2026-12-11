@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { computeHistogram } from "@/modules/develop/histogram";
-import { buildRenderParams } from "@/modules/develop/pipeline/params";
+import { buildRenderParams, type RenderParams } from "@/modules/develop/pipeline/params";
 import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from "@/modules/develop/previewRenderer";
 import { defaultSettingsFor } from "@/modules/develop/settings";
 import { deepEqual } from "@/lib/deepEqual";
 import { useDevelop } from "@/state/developStore";
 import { previewsAreStale, schedulePreviewSave } from "@/state/thumbnails";
+import { useMaskEdit } from "@/state/maskEditStore";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
+import { MaskOverlay } from "./MaskOverlay";
 
 /** Delay after the last edit before the histogram is recomputed. */
 const HISTOGRAM_DELAY_MS = 120;
@@ -50,6 +52,10 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const docVersion = useDevelop((s) => s.doc?.updatedAt ?? 0);
   const photoId = useDevelop((s) => s.photo?.id ?? null);
   const setHistogram = useDevelop((s) => s.setHistogram);
+  /** The mask drawn as a red overlay (the selected one, while "show overlay" is on). */
+  const overlayMaskId = useMaskEdit((s) => (s.overlay ? s.maskId : null));
+  /** Parameters of the frame on screen (mask handles are drawn in its coordinates). */
+  const [frame, setFrame] = useState<{ params: RenderParams; srcSize: [number, number] } | null>(null);
   const showBefore = useView((s) => s.showBefore);
   const setShowBefore = useView((s) => s.setShowBefore);
 
@@ -114,9 +120,11 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       if (!ctx) return;
       try {
         const shown = showBefore ? defaultSettingsFor(source.isRaw) : (preview?.settings ?? settings);
-        const params = buildRenderParams(shown, ctx);
+        const editing = shown === settings;
+        const params = buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx);
         r.render(params);
         setOutSize([params.outWidth, params.outHeight]);
+        setFrame(editing ? { params, srcSize: [r.sourceSize[0], r.sourceSize[1]] } : null);
         const state = useDevelop.getState();
         if (
           pendingCapture.current &&
@@ -124,6 +132,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
           state.source?.image === uploaded.current &&
           state.doc &&
           shown === settings &&
+          !overlayMaskId &&
           deepEqual(settings, state.doc.settings)
         ) {
           const pixels = r.readPixels();
@@ -141,7 +150,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       }, HISTOGRAM_DELAY_MS);
     });
     return () => cancelAnimationFrame(frame);
-  }, [source, settings, preview, showBefore, setHistogram, captureRequest]);
+  }, [source, settings, preview, showBefore, setHistogram, captureRequest, overlayMaskId]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
   // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
@@ -273,6 +282,19 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             imageRendering: scale >= 2 ? "pixelated" : "auto",
           }}
         />
+        {status === "ready" && !message && frame && (
+          <MaskOverlay
+            params={frame.params}
+            srcSize={frame.srcSize}
+            rect={{ left, top, width, height }}
+            samplePixel={(ox, oy) => {
+              const pixels = renderer.current?.readPixels();
+              if (!pixels || ox < 0 || oy < 0 || ox >= pixels.width || oy >= pixels.height) return null;
+              const i = (oy * pixels.width + ox) * 4;
+              return [pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]];
+            }}
+          />
+        )}
         {status === "loading" && <Centered>Decoding photo…</Centered>}
         {message && (
           <Centered>

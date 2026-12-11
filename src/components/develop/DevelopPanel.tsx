@@ -10,6 +10,7 @@ import { Section } from "../ui/Section";
 import { Segmented } from "../ui/Segmented";
 import { ColorWheel } from "./ColorWheel";
 import { Histogram } from "./Histogram";
+import { MaskingSection } from "./MaskPanel";
 import { SettingSlider, TRACKS } from "./SettingSlider";
 import { ToneCurveEditor } from "./ToneCurveEditor";
 
@@ -29,6 +30,7 @@ export function DevelopPanel() {
       <OpticsSection />
       <GeometrySection />
       <CropSection />
+      <MaskingSection />
       <CalibrationSection />
     </div>
   );

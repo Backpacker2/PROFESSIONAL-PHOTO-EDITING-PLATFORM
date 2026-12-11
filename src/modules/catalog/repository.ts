@@ -1,5 +1,5 @@
 import { createId } from "@/lib/id";
-import { createEditDocument, type EditDocument } from "@/modules/develop/editDocument";
+import { createEditDocument, migrateEditDocument, type EditDocument } from "@/modules/develop/editDocument";
 import type { Preset } from "@/modules/presets/types";
 import type { CatalogDb, KeyValue, StoredPreviews } from "./db";
 import type { Album, Photo } from "./types";
@@ -70,7 +70,8 @@ export async function putPreviews(db: CatalogDb, previews: StoredPreviews): Prom
 }
 
 export async function getEdit(db: CatalogDb, photoId: string): Promise<EditDocument | undefined> {
-  return db.get("edits", photoId);
+  const doc = await db.get("edits", photoId);
+  return doc ? migrateEditDocument(doc) : undefined;
 }
 
 export async function putEdit(db: CatalogDb, doc: EditDocument): Promise<void> {
@@ -78,7 +79,7 @@ export async function putEdit(db: CatalogDb, doc: EditDocument): Promise<void> {
 }
 
 export async function listEdits(db: CatalogDb): Promise<EditDocument[]> {
-  return db.getAll("edits");
+  return (await db.getAll("edits")).map(migrateEditDocument);
 }
 
 /** Moves photos to the trash (recoverable). */

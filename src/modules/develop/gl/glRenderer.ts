@@ -1,7 +1,8 @@
 import { conversionMatrix, type ColorSpaceId, type Mat3, type Vec3 } from "../color";
 import { darkChannelFactor, estimateAtmosphere } from "../pipeline/cpuRenderer";
 import { blurPlan, gaussianKernel } from "../pipeline/filters";
-import type { FloatImage } from "../pipeline/image";
+import type { FloatImage, Plane } from "../pipeline/image";
+import { OVERLAY_COLOR, OVERLAY_STRENGTH } from "../pipeline/maskOps";
 import type { RenderParams } from "../pipeline/params";
 import { LUT_SIZE } from "../toneLut";
 import {
@@ -11,7 +12,9 @@ import {
   DISPLAY_SHADER,
   FINAL_SHADER,
   GEOMETRY_LINEAR_SHADER,
+  LOCAL_ADJUST_SHADER,
   LUMA_DOWNSAMPLE_SHADER,
+  MASK_COMPONENT_SHADER,
   NOISE_REDUCTION_SHADER,
   TONE_SHADER,
   VERTEX_SHADER,
@@ -50,6 +53,8 @@ export class GlRenderer {
   private proxy: FloatImage | null = null;
   private lut: WebGLTexture;
   private pool = new Map<string, Target[]>();
+  /** Brush coverage textures by plane version (see maskOps.ComponentParams). */
+  private brushes = new Map<string, WebGLTexture>();
   private inUse: Target[] = [];
   /** Encoded working-space result of the last render. */
   private result: Target | null = null;
@@ -82,6 +87,8 @@ export class GlRenderer {
       blur: BLUR_PLANE_SHADER,
       tone: TONE_SHADER,
       color: COLOR_SHADER,
+      maskComponent: MASK_COMPONENT_SHADER,
+      localAdjust: LOCAL_ADJUST_SHADER,
       final: FINAL_SHADER,
       display: DISPLAY_SHADER,
     };
@@ -192,9 +199,11 @@ export class GlRenderer {
       },
     );
 
-    const sharp = p.sharpenAmount > 0 ? this.blurredLuma(colored, p.sharpenSigma) : null;
+    const local = p.masks.length > 0 ? this.masksPass(colored, p) : colored;
+
+    const sharp = p.sharpenAmount > 0 ? this.blurredLuma(local, p.sharpenSigma) : null;
     const final = this.acquire(W, H);
-    this.draw("final", final, { u_img: colored.texture, u_sharpPlane: (sharp?.target ?? colored).texture }, {
+    this.draw("final", final, { u_img: local.texture, u_sharpPlane: (sharp?.target ?? local).texture }, {
       u_sharpFactor: sharp?.factor ?? 1,
       u_sharpAmount: p.sharpenAmount,
       u_sharpDetail: p.sharpenDetail,
@@ -270,12 +279,91 @@ export class GlRenderer {
     }
     this.pool.clear();
     if (this.source) gl.deleteTexture(this.source);
+    for (const tex of this.brushes.values()) gl.deleteTexture(tex);
+    this.brushes.clear();
     gl.deleteTexture(this.lut);
     for (const { program } of this.programs.values()) gl.deleteProgram(program);
     this.source = null;
   }
 
   // ---------------------------------------------------------------------------------------
+
+  /** Same as cpuRenderer.masksPass: one draw per mask component, then one per mask. */
+  private masksPass(colored: Target, p: RenderParams): Target {
+    const W = colored.width;
+    const H = colored.height;
+    const blur = p.masks.some((m) => m.adjust.clarity !== 0) ? this.blurredLuma(colored, p.claritySigma) : null;
+    const geometry = {
+      u_outSize: [W, H] as [number, number],
+      u_cropCenter: p.cropCenter,
+      u_cropSize: p.cropSize,
+      u_cropRotation: [Math.cos(p.cropAngle), Math.sin(p.cropAngle)] as [number, number],
+      u_invH: p.inverseHomography,
+      u_distK: p.distortionK,
+      u_srcSize: this.sourceSize,
+      u_aspect: p.maskAspect,
+    };
+    const usedBrushes = new Set<string>();
+    let current = colored;
+    for (const mask of p.masks) {
+      let weight = colored; // ignored by the first component ("replace")
+      for (const c of mask.components) {
+        const next = this.acquire(W, H);
+        const brush = c.brush ? this.brushTexture(c.brushVersion, c.brush) : colored.texture;
+        if (c.brush) usedBrushes.add(c.brushVersion);
+        this.draw("maskComponent", next, { u_prev: weight.texture, u_img: colored.texture, u_brush: brush }, {
+          ...geometry,
+          u_type: c.type,
+          u_mode: c.mode,
+          u_invert: c.invert,
+          u_p0: c.p0,
+          u_p1: c.p1,
+        });
+        if (weight !== colored) this.release(weight);
+        weight = next;
+      }
+      const out = this.acquire(W, H);
+      const a = mask.adjust;
+      this.draw("localAdjust", out, { u_img: current.texture, u_weight: weight.texture, u_blurPlane: (blur?.target ?? colored).texture }, {
+        u_blurFactor: blur?.factor ?? 1,
+        u_invert: mask.invert,
+        u_opacity: mask.opacity,
+        u_wb: a.wbGains,
+        u_exposure: a.exposure,
+        u_contrast: a.contrast,
+        u_highlights: a.highlights,
+        u_shadows: a.shadows,
+        u_whites: a.whites,
+        u_blacks: a.blacks,
+        u_clarity: a.clarity,
+        u_saturation: a.saturation,
+        u_overlay: mask.overlay,
+        u_overlayColor: OVERLAY_COLOR,
+        u_overlayStrength: OVERLAY_STRENGTH,
+      });
+      if (weight !== colored) this.release(weight);
+      if (current !== colored) this.release(current);
+      current = out;
+    }
+    // Brush planes that are no longer drawn are freed.
+    for (const [version, tex] of this.brushes) {
+      if (!usedBrushes.has(version)) {
+        this.gl.deleteTexture(tex);
+        this.brushes.delete(version);
+      }
+    }
+    return current;
+  }
+
+  /** GPU copy of a brush coverage plane, uploaded once per plane version. */
+  private brushTexture(version: string, plane: Plane): WebGLTexture {
+    let tex = this.brushes.get(version);
+    if (!tex) {
+      tex = this.createTexture(plane.width, plane.height, this.gl.R32F, this.gl.RED, this.gl.FLOAT, plane.data);
+      this.brushes.set(version, tex);
+    }
+    return tex;
+  }
 
   private blurredLuma(img: Target, sigma: number): { target: Target; factor: number } {
     const plan = blurPlan(sigma);
@@ -339,6 +427,17 @@ export class GlRenderer {
     this.pool.set(key, free);
     this.inUse.push(target);
     return target;
+  }
+
+  /** Returns one target to the pool before the end of the render (memory for large exports). */
+  private release(target: Target): void {
+    const index = this.inUse.indexOf(target);
+    if (index < 0) return;
+    this.inUse.splice(index, 1);
+    const key = (target as Target & { key: string }).key;
+    const list = this.pool.get(key) ?? [];
+    list.push(target);
+    this.pool.set(key, list);
   }
 
   private releaseAll(): void {
