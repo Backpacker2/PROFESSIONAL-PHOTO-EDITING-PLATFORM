@@ -7,6 +7,7 @@ import {
   clearSpots,
   commitSpots,
   findNewSource,
+  maxRadiusFor,
   removeSpot,
   updateSpot,
   useRetouchEdit,
@@ -34,6 +35,7 @@ export function HealingSection() {
   const setTool = useRetouchEdit((s) => s.setTool);
   const selectedId = useRetouchEdit((s) => s.selectedId);
   const selected = spots.find((s) => s.id === selectedId) ?? null;
+  const limit = useRetouchEdit((s) => s.limit);
 
   /** Slider for the selected spot (live while dragging, one history step on release), else for new spots. */
   const slider = (label: string, key: "radius" | "feather" | "opacity" | "darken", min: number, max: number, scale = 1, unit = "") => {
@@ -82,11 +84,16 @@ export function HealingSection() {
         <p className="text-dim" data-testid="spot-summary">
           {selected ? `Selected: ${SPOT_LABELS[selected.kind]}` : "New spots"} · {spots.length} spot{spots.length === 1 ? "" : "s"} on this photo
         </p>
-        {slider("Size", "radius", 0.2, 25, 100, " %")}
+        {slider("Size", "radius", 0.2, selected ? Math.max(0.2, Math.min(25, Math.floor(maxRadiusFor(selected) * 1000) / 10)) : 25, 100, " %")}
         {slider("Feather", "feather", 0, 100)}
         {slider("Opacity", "opacity", 0, 100)}
         {selected?.kind === "redEye" && slider("Darken", "darken", 0, 100)}
 
+        {limit && (
+          <p className="text-danger" role="alert">
+            This photo has reached the spot limit. Delete spots or make them smaller to add more.
+          </p>
+        )}
         <div className="flex flex-wrap gap-1">
           {selected && selected.kind !== "redEye" && (
             <Button onClick={() => void findNewSource(selected.id)} data-testid="new-source">

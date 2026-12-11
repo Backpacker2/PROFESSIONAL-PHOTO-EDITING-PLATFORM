@@ -247,3 +247,17 @@ describe("keyword changes on a selection", () => {
     expect(applyKeywordChange(["d"], ["d"], [])).toEqual(["d"]);
   });
 });
+
+describe("batch rename", () => {
+  it("names photos in order from a template, keeps extensions and avoids duplicates", async () => {
+    const { planRename } = await import("./rename");
+    const a = photo({ fileName: "IMG_0001.CR3", metadata: { ...photo().metadata, captureDate: Date.UTC(2024, 4, 3, 10) } });
+    const b = photo({ fileName: "beach.jpg", folder: "2024/Beach", metadata: { ...photo().metadata, captureDate: Date.UTC(2024, 4, 4) } });
+    const c = photo({ fileName: "noext" });
+    expect(planRename([a, b, c], "{date:YYYY-MM-DD}-{seq:3}", 7).map((p) => p.to)).toEqual(["2024-05-03-007.cr3", "2024-05-04-008.jpg", "1970-01-01-009"]);
+    // Same name twice: the second gets -2; unsafe characters are replaced.
+    expect(planRename([a, photo({ fileName: "x.CR3" })], "trip").map((p) => p.to)).toEqual(["trip.cr3", "trip-2.cr3"]);
+    expect(planRename([b], "a/b:c")[0]).toEqual({ id: b.id, from: "beach.jpg", to: "a_b_c.jpg" });
+    expect(planRename([b], "{folder}-{name}")[0].to).toBe("Beach-beach.jpg");
+  });
+});

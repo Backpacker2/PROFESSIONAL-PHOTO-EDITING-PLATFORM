@@ -65,6 +65,9 @@ let frameCounter = 0;
 /** Scratch coverage buffer for strokes drawn straight into a base (rebuilds, redo of several). */
 let scratch = new Float32Array(0);
 
+/** Segments drawn so far (lets tests check that cached work is not repeated). */
+export const brushStats = { segmentsDrawn: 0 };
+
 /** Starts a new frame: the entries used from now on are kept until the next frame starts. */
 export function beginBrushFrame(): void {
   frameCounter++;
@@ -117,6 +120,7 @@ function drawSegments(alpha: Float32Array, width: number, height: number, stroke
     const y0 = Math.max(0, Math.floor(Math.min(ay, by) - r));
     const y1 = Math.min(height - 1, Math.ceil(Math.max(ay, by) + r));
     if (x0 > x1 || y0 > y1) continue;
+    brushStats.segmentsDrawn++;
     touched = unionBox(touched, { x0, y0, x1: x1 + 1, y1: y1 + 1 });
     const dx = bx - ax;
     const dy = by - ay;

@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { createId } from "@/lib/id";
-import { newSpot, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop/retouch";
+import { MAX_RETOUCH_AREA, newSpot, retouchArea, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop/retouch";
 import { findSpotSource } from "@/modules/develop/pipeline/retouchOps";
 import { cloneSettings } from "@/modules/develop/settings";
 import { useDevelop } from "./developStore";
@@ -23,6 +23,8 @@ interface RetouchEditState {
   active: boolean;
   tool: SpotTool;
   selectedId: string | null;
+  /** The last spot did not fit in the photo's spot budget (MAX_RETOUCH_AREA). */
+  limit: boolean;
   setActive(on: boolean): void;
   setTool(patch: Partial<SpotTool>): void;
   select(id: string | null): void;
@@ -32,10 +34,11 @@ export const useRetouchEdit = create<RetouchEditState>((set) => ({
   active: false,
   tool: { kind: "heal", radius: 0.02, feather: 30, opacity: 100 },
   selectedId: null,
+  limit: false,
   setActive: (active) => {
     // The photo has room for one editing overlay: masks or spots.
     if (active) useMaskEdit.getState().select(null);
-    set({ active, selectedId: null });
+    set({ active, selectedId: null, limit: false });
   },
   setTool: (patch) => set((s) => ({ tool: { ...s.tool, ...patch } })),
   select: (selectedId) => set({ selectedId }),
@@ -46,7 +49,10 @@ useMaskEdit.subscribe((s, prev) => {
   if (s.maskId && s.maskId !== prev.maskId && useRetouchEdit.getState().active) useRetouchEdit.getState().setActive(false);
 });
 useDevelop.subscribe((s, prev) => {
-  if (s.photo?.id !== prev.photo?.id) useRetouchEdit.getState().select(null);
+  const { selectedId, select } = useRetouchEdit.getState();
+  if (s.photo?.id !== prev.photo?.id) select(null);
+  // The selected spot was removed (undo, history): nothing is selected any more.
+  else if (selectedId && s.settings !== prev.settings && !s.settings?.retouch.some((spot) => spot.id === selectedId)) select(null);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -86,6 +92,9 @@ export async function addSpot(x: number, y: number): Promise<void> {
   const { tool } = useRetouchEdit.getState();
   const { sx, sy } = tool.kind === "redEye" ? { sx: x, sy: y } : autoSource(x, y, tool.radius);
   const spot: RetouchSpot = { ...newSpot(tool.kind, createId(), x, y, tool.radius, sx, sy), feather: tool.feather, opacity: tool.opacity };
+  const fits = retouchArea([...spotsNow(), spot]) <= MAX_RETOUCH_AREA;
+  useRetouchEdit.setState({ limit: !fits });
+  if (!fits) return;
   await commitSpots([...spotsNow(), spot], `Spot removal: add ${SPOT_LABELS[tool.kind].toLowerCase()}`);
   useRetouchEdit.getState().select(spot.id);
 }
@@ -108,4 +117,10 @@ export async function removeSpot(id: string): Promise<void> {
 export async function clearSpots(): Promise<void> {
   await commitSpots([], "Spot removal: clear all");
   useRetouchEdit.getState().select(null);
+}
+
+/** Largest radius `spot` can get within the photo's spot budget. */
+export function maxRadiusFor(spot: RetouchSpot | null): number {
+  const others = retouchArea(spotsNow().filter((s) => s.id !== spot?.id));
+  return Math.sqrt(Math.max(0, MAX_RETOUCH_AREA - others) / Math.PI);
 }

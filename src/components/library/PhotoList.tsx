@@ -27,6 +27,7 @@ export function PhotoList({ photos, onOpen }: { photos: Photo[]; onOpen(photo: P
           {photos.map((p) => (
             <tr
               key={p.id}
+              data-photo-id={p.id}
               aria-selected={selection.includes(p.id)}
               className={`cursor-default ${selection.includes(p.id) ? "bg-panel-3" : "hover:bg-panel-2"}`}
               onClick={(e) => select(p.id, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "replace", ids)}

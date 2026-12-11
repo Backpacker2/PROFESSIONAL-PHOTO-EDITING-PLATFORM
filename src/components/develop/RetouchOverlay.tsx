@@ -30,10 +30,13 @@ export function RetouchOverlay({
   // Delete / Backspace removes the selected spot instead of the photo (not while typing in a field).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (target?.closest?.('[role="dialog"]')) return;
       const id = useRetouchEdit.getState().selectedId;
-      if (id && (e.key === "Delete" || e.key === "Backspace")) {
+      // The selected spot may be gone (undo): then the key does its normal job.
+      if (id && spotsNow().some((s) => s.id === id)) {
         e.preventDefault();
         void removeSpot(id);
       }

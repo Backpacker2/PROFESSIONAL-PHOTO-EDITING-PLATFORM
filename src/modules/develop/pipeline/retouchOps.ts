@@ -14,8 +14,8 @@ import type { FloatImage } from "./image";
  *   them.
  *
  * Every spot is computed from the original pixels only, and overlapping spots are blended in list
- * order. That keeps each spot independent, which lets RetouchCanvas update only the area around a
- * changed spot.
+ * order. That keeps each spot independent, which lets RetouchPatcher update only the area around
+ * a changed spot.
  */
 
 /** Pixel rectangle; x1 and y1 are exclusive. */
@@ -111,13 +111,60 @@ function borderDifference(orig: FloatImage, cx: number, cy: number, sx: number, 
   return { cos, sin, diff };
 }
 
+/** A rectangle of pixels (RGBA float) at (x0, y0) of the image. */
+export interface Patch extends Rect {
+  data: Float32Array;
+}
+
+/** Grid spacing (in radii) of the heal correction; it is smooth, so it is interpolated in between. */
+const CORRECTION_STEP = 1 / 8;
+
 /**
- * Renders one spot into `dst`, limited to `clip`. Reads only `orig`, so the result does not
- * depend on other spots except through the blending order.
+ * The heal correction (harmonic interpolation of the border difference) on a coarse grid over
+ * the spot's bounding square: node (i, j) lies at (cx - r + i·step, cy - r + j·step).
  */
-export function renderSpot(orig: FloatImage, dst: FloatImage, spot: RetouchSpot, clip: Rect): void {
+function correctionGrid(border: ReturnType<typeof borderDifference>, r: number): { n: number; step: number; values: Float64Array } {
+  const step = Math.max(1, r * CORRECTION_STEP);
+  const n = Math.ceil((2 * r) / step) + 1;
+  const values = new Float64Array(n * n * 3);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const dx = -r + i * step;
+      const dy = -r + j * step;
+      const d = Math.hypot(dx, dy);
+      // Nodes outside the evaluated disc take the value at its edge (keeps the kernel smooth).
+      const scale = d / r > MAX_RHO ? (MAX_RHO * r) / d : 1;
+      const ux = (dx * scale) / r;
+      const uy = (dy * scale) / r;
+      const rho2 = ux * ux + uy * uy;
+      let sum = 0;
+      let c0 = 0;
+      let c1 = 0;
+      let c2 = 0;
+      for (let k = 0; k < BORDER_SAMPLES; k++) {
+        const kernel = (1 - rho2) / (1 - 2 * (ux * border.cos[k] + uy * border.sin[k]) + rho2);
+        sum += kernel;
+        c0 += kernel * border.diff[k * 3];
+        c1 += kernel * border.diff[k * 3 + 1];
+        c2 += kernel * border.diff[k * 3 + 2];
+      }
+      const o = (j * n + i) * 3;
+      values[o] = c0 / sum;
+      values[o + 1] = c1 / sum;
+      values[o + 2] = c2 / sum;
+    }
+  }
+  return { n, step, values };
+}
+
+/**
+ * Renders one spot into `dst` (a patch of the image), limited to `clip`. Reads only `orig`, so
+ * the result does not depend on other spots except through the blending order.
+ */
+export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip: Rect): void {
   const { width, height } = orig;
-  const area = intersect(spotRect(spot, width, height), clip);
+  const inClip = intersect(spotRect(spot, width, height), clip);
+  const area = inClip && intersect(inClip, dst);
   if (!area || spot.opacity <= 0) return;
   const r = radiusPx(spot, width, height);
   const cx = spot.x * width;
@@ -126,10 +173,11 @@ export function renderSpot(orig: FloatImage, dst: FloatImage, spot: RetouchSpot,
   const sy = spot.sy * height;
   const inner = r * (1 - spot.feather / 100);
   const opacity = spot.opacity / 100;
-  const border = spot.kind === "heal" ? borderDifference(orig, cx, cy, sx, sy, r) : null;
+  const grid = spot.kind === "heal" ? correctionGrid(borderDifference(orig, cx, cy, sx, sy, r), r) : null;
   const darken = 1 - 0.85 * (spot.darken / 100);
   const patch = [0, 0, 0];
   const data = dst.data;
+  const dstWidth = dst.x1 - dst.x0;
   const src = orig.data;
 
   for (let y = area.y0; y < area.y1; y++) {
@@ -152,72 +200,67 @@ export function renderSpot(orig: FloatImage, dst: FloatImage, spot: RetouchSpot,
         patch[2] = src[i + 2] * (1 + (darken - 1) * k);
       } else {
         sampleRgb(orig, sx + dx, sy + dy, patch);
-        if (border) {
-          // Harmonic interpolation of the border difference (Poisson kernel of the unit disc).
-          const scale = d / r > MAX_RHO ? (MAX_RHO * r) / d : 1;
-          const ux = (dx * scale) / r;
-          const uy = (dy * scale) / r;
-          const rho2 = ux * ux + uy * uy;
-          let sum = 0;
-          let c0 = 0;
-          let c1 = 0;
-          let c2 = 0;
-          for (let k = 0; k < BORDER_SAMPLES; k++) {
-            const proj = ux * border.cos[k] + uy * border.sin[k];
-            const kernel = (1 - rho2) / (1 - 2 * proj + rho2);
-            sum += kernel;
-            c0 += kernel * border.diff[k * 3];
-            c1 += kernel * border.diff[k * 3 + 1];
-            c2 += kernel * border.diff[k * 3 + 2];
+        if (grid) {
+          // Bilinear interpolation of the correction grid.
+          const gx = Math.min(grid.n - 1.000001, Math.max(0, (dx + r) / grid.step));
+          const gy = Math.min(grid.n - 1.000001, Math.max(0, (dy + r) / grid.step));
+          const i0 = Math.floor(gx);
+          const j0 = Math.floor(gy);
+          const fx = gx - i0;
+          const fy = gy - j0;
+          const o00 = (j0 * grid.n + i0) * 3;
+          const o10 = o00 + 3;
+          const o01 = o00 + grid.n * 3;
+          const o11 = o01 + 3;
+          for (let c = 0; c < 3; c++) {
+            const v = grid.values;
+            const top = v[o00 + c] + (v[o10 + c] - v[o00 + c]) * fx;
+            const bottom = v[o01 + c] + (v[o11 + c] - v[o01 + c]) * fx;
+            patch[c] = Math.max(0, patch[c] + top + (bottom - top) * fy);
           }
-          patch[0] = Math.max(0, patch[0] + c0 / sum);
-          patch[1] = Math.max(0, patch[1] + c1 / sum);
-          patch[2] = Math.max(0, patch[2] + c2 / sum);
         }
       }
-      for (let c = 0; c < 3; c++) data[i + c] += (patch[c] - data[i + c]) * w;
+      const o = ((y - dst.y0) * dstWidth + (x - dst.x0)) * 4;
+      for (let c = 0; c < 3; c++) data[o + c] += (patch[c] - data[o + c]) * w;
     }
   }
 }
 
-function copyRect(from: FloatImage, to: FloatImage, rect: Rect): void {
-  const w = from.width;
+/** Copies `rect` of the original into a new patch. */
+function copyPatch(orig: FloatImage, rect: Rect): Patch {
+  const w = rect.x1 - rect.x0;
+  const data = new Float32Array(w * (rect.y1 - rect.y0) * 4);
   for (let y = rect.y0; y < rect.y1; y++) {
-    const start = (y * w + rect.x0) * 4;
-    to.data.set(from.data.subarray(start, (y * w + rect.x1) * 4), start);
+    data.set(orig.data.subarray((y * orig.width + rect.x0) * 4, (y * orig.width + rect.x1) * 4), (y - rect.y0) * w * 4);
   }
+  return { ...rect, data };
 }
 
-/** Applies all spots to a copy of `orig` (the reference used by the CPU pipeline). */
+/** Applies all spots to a copy of `orig` (the CPU pipeline; returns `orig` without spots). */
 export function applyRetouch(orig: FloatImage, spots: readonly RetouchSpot[]): FloatImage {
   if (spots.length === 0) return orig;
-  const out: FloatImage = { width: orig.width, height: orig.height, data: new Float32Array(orig.data) };
   const all: Rect = { x0: 0, y0: 0, x1: orig.width, y1: orig.height };
+  const out: Patch = { ...all, data: new Float32Array(orig.data) };
   for (const spot of spots) renderSpot(orig, out, spot, all);
-  return out;
+  return { width: orig.width, height: orig.height, data: out.data };
 }
 
 const spotKey = (s: RetouchSpot) =>
   `${s.kind}|${s.x}|${s.y}|${s.radius}|${s.feather}|${s.opacity}|${s.sx}|${s.sy}|${s.darken}`;
 
 /**
- * Keeps a retouched copy of an image up to date while spots are added, moved or removed: only
- * the area of the spots that changed is restored from the original and drawn again.
+ * Tracks which spots a renderer's copy of the image already shows and produces the patch that
+ * brings it up to date: the area of the spots that changed, restored from the original and
+ * redrawn with every spot that touches it. No full copy of the image is kept.
  */
-export class RetouchCanvas {
-  private work: FloatImage | null = null;
+export class RetouchPatcher {
   private applied: string[] = [];
   private appliedSpots: RetouchSpot[] = [];
 
   constructor(readonly original: FloatImage) {}
 
-  /** The image to render (the original while there are no spots). */
-  get image(): FloatImage {
-    return this.work ?? this.original;
-  }
-
-  /** Brings the image up to date. Returns the changed area, or null when nothing changed. */
-  update(spots: readonly RetouchSpot[]): Rect | null {
+  /** The patch to write over the image so it shows `spots`, or null when nothing changed. */
+  update(spots: readonly RetouchSpot[]): Patch | null {
     const keys = spots.map(spotKey);
     const old = this.applied;
     let start = 0;
@@ -233,23 +276,12 @@ export class RetouchCanvas {
     let dirty: Rect | null = null;
     for (let i = start; i < endOld; i++) dirty = union(dirty, spotRect(this.appliedSpots[i], width, height));
     for (let i = start; i < endNew; i++) dirty = union(dirty, spotRect(spots[i], width, height));
-
     this.applied = keys;
     this.appliedSpots = spots.map((s) => ({ ...s }));
-    if (spots.length === 0) {
-      this.work = null;
-      return { x0: 0, y0: 0, x1: width, y1: height };
-    }
-    if (!this.work) {
-      this.work = { width, height, data: new Float32Array(this.original.data) };
-      dirty = { x0: 0, y0: 0, x1: width, y1: height };
-      for (const spot of spots) renderSpot(this.original, this.work, spot, dirty);
-      return dirty;
-    }
     if (!dirty || dirty.x0 >= dirty.x1 || dirty.y0 >= dirty.y1) return null;
-    copyRect(this.original, this.work, dirty);
-    for (const spot of spots) renderSpot(this.original, this.work, spot, dirty);
-    return dirty;
+    const patch = copyPatch(this.original, dirty);
+    for (const spot of spots) renderSpot(this.original, patch, spot, dirty);
+    return patch;
   }
 }
 

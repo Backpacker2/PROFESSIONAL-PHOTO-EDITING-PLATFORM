@@ -6,7 +6,7 @@ import { defaultSettings } from "@/modules/develop/settings";
 import { applyPreset } from "./apply";
 import { convertLightroomSettings, kelvinToIncremental } from "./convert";
 import { parseDngPreset } from "./dng";
-import { detectFormat, importPresetFiles, presetFromLightroom } from "./import";
+import { detectFormat, IMPORT_LIMITS, importPresetFiles, presetFromLightroom } from "./import";
 import { parseLrTemplate, parseLuaTable } from "./lrtemplate";
 import { parsePepPreset, serializePepPreset } from "./pepFormat";
 import { parseXmpPreset } from "./xmp";
@@ -351,11 +351,19 @@ describe("Robustness", () => {
     for (let i = 0; i < 40; i++) inner[`p${i}.xmp`] = xmp;
     const innerZip = zipSync(inner);
     const outer: Record<string, Uint8Array> = {};
-    for (let i = 0; i < 200; i++) outer[`inner${i}.zip`] = innerZip;
-    const items = importPresetFiles([{ name: "bomb.zip", bytes: zipSync(outer) }]);
-    const imported = items.filter((i) => i.status === "imported").length;
-    expect(imported).toBeLessThanOrEqual(5000);
-    expect(items.some((i) => i.status === "failed" && /too large/.test(i.error ?? ""))).toBe(true);
+    for (let i = 0; i < 10; i++) outer[`inner${i}.zip`] = innerZip;
+    // A small entry limit keeps the test fast: each inner archive (40) fits, all of them (400) do not.
+    const saved = IMPORT_LIMITS.maxZipEntries;
+    IMPORT_LIMITS.maxZipEntries = 100;
+    try {
+      const items = importPresetFiles([{ name: "bomb.zip", bytes: zipSync(outer) }]);
+      const imported = items.filter((i) => i.status === "imported").length;
+      expect(imported).toBeGreaterThan(0);
+      expect(imported).toBeLessThanOrEqual(100);
+      expect(items.some((i) => i.status === "failed" && /too large/.test(i.error ?? ""))).toBe(true);
+    } finally {
+      IMPORT_LIMITS.maxZipEntries = saved;
+    }
   });
 
   it("rejects prototype keys and wrong types in .pepreset files", () => {

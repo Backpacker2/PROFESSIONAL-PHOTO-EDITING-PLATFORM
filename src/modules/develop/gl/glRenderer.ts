@@ -4,7 +4,7 @@ import { blurPlan, gaussianKernel } from "../pipeline/filters";
 import type { FloatImage, Plane } from "../pipeline/image";
 import { OVERLAY_COLOR, OVERLAY_STRENGTH } from "../pipeline/maskOps";
 import type { RenderParams } from "../pipeline/params";
-import { RetouchCanvas } from "../pipeline/retouchOps";
+import { RetouchPatcher } from "../pipeline/retouchOps";
 import { LUT_SIZE } from "../toneLut";
 import {
   BLUR_PLANE_SHADER,
@@ -52,8 +52,8 @@ export class GlRenderer {
   private source: WebGLTexture | null = null;
   private sourceSize: [number, number] = [0, 0];
   private proxy: FloatImage | null = null;
-  /** CPU copy of the source with the retouch spots applied; changed areas are re-uploaded. */
-  private retouch: RetouchCanvas | null = null;
+  /** Brings the source texture up to date with the retouch spots (uploads changed areas only). */
+  private retouch: RetouchPatcher | null = null;
   private lut: WebGLTexture;
   private pool = new Map<string, Target[]>();
   /** Brush coverage textures by plane version (see maskOps.ComponentParams). */
@@ -111,26 +111,20 @@ export class GlRenderer {
     this.source = this.createTexture(image.width, image.height, gl.RGBA32F, gl.RGBA, gl.FLOAT, image.data);
     this.sourceSize = [image.width, image.height];
     this.proxy = proxy ?? image;
-    this.retouch = new RetouchCanvas(image);
+    this.retouch = new RetouchPatcher(image);
   }
 
   /** Applies the retouch spots on the CPU and uploads the area that changed. */
   private syncRetouch(spots: RenderParams["retouch"]): void {
     if (!this.retouch || !this.source) return;
-    const rect = this.retouch.update(spots);
-    if (!rect) return;
+    const patch = this.retouch.update(spots);
+    if (!patch) return;
     const gl = this.gl;
-    const image = this.retouch.image;
     gl.bindTexture(gl.TEXTURE_2D, this.source);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, image.width);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, rect.x0);
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, rect.y0);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0, gl.RGBA, gl.FLOAT, image.data);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, patch.x0, patch.y0, patch.x1 - patch.x0, patch.y1 - patch.y0, gl.RGBA, gl.FLOAT, patch.data);
   }
+
 
   get hasSource(): boolean {
     return this.source !== null;

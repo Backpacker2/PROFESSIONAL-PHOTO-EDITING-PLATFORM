@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { decode, luma } from "./color";
 import { migrateEditDocument, createEditDocument } from "./editDocument";
 import { brushUsage, defaultLocalAdjustments, MAX_BRUSH_COST, MAX_BRUSH_SIZE, newComponent, newMask, sanitizeMasks, type BrushComponent, type Mask, type MaskComponent } from "./masks";
-import { beginBrushFrame, rasterizeBrush, rasterizeBrushUncached } from "./pipeline/brushRaster";
+import { beginBrushFrame, brushStats, rasterizeBrush, rasterizeBrushUncached } from "./pipeline/brushRaster";
 import { renderCpu } from "./pipeline/cpuRenderer";
 import { createImage, type FloatImage } from "./pipeline/image";
 import { combineWeight, componentParams, componentWeight, COMPONENT_MODE_IDS } from "./pipeline/maskOps";
@@ -129,12 +129,12 @@ describe("brush rasterisation", () => {
     }));
     const c: BrushComponent = { id: "clone-test", type: "brush", mode: "add", invert: false, strokes };
     const first = rasterizeBrush(c, ASPECT);
-    const start = performance.now();
+    const drawn = brushStats.segmentsDrawn;
     for (let n = 0; n < 20; n++) {
       const again = rasterizeBrush(structuredClone(c), ASPECT);
       expect(again.version).toBe(first.version);
     }
-    expect(performance.now() - start).toBeLessThan(1000); // rebuilding would take seconds
+    expect(brushStats.segmentsDrawn).toBe(drawn); // nothing was drawn again
   });
 
   /** A horizontal stroke across the image at height v, with points every `step`. */
@@ -162,9 +162,9 @@ describe("brush rasterisation", () => {
       return parts.map((c) => rasterizeBrush(structuredClone(c), square).version);
     };
     const first = frame();
-    const start = performance.now();
+    const drawn = brushStats.segmentsDrawn;
     for (let n = 0; n < 5; n++) expect(frame()).toEqual(first);
-    expect(performance.now() - start).toBeLessThan(1000); // rebuilding 24 parts per frame takes seconds
+    expect(brushStats.segmentsDrawn).toBe(drawn); // no part was drawn again
   });
 
   it("undoing the stroke being painted needs no rebuild; painting in another part keeps both correct", () => {
@@ -180,9 +180,9 @@ describe("brush rasterisation", () => {
     const painted = rasterizeBrush(structuredClone({ ...a, strokes: [...a.strokes, extra] }), ASPECT);
     expect(Array.from(painted.plane.data)).toEqual(Array.from(rasterizeBrushUncached({ ...a, strokes: [...a.strokes, extra] }, ASPECT).data));
     // Undo: back to the 40 strokes, without redrawing them.
-    const start = performance.now();
+    const drawn = brushStats.segmentsDrawn;
     const undone = rasterizeBrush(structuredClone(a), ASPECT);
-    expect(performance.now() - start).toBeLessThan(150); // redrawing 40 strokes takes over a second
+    expect(brushStats.segmentsDrawn).toBe(drawn); // the 40 strokes were not drawn again
     expect(undone.version).not.toBe(painted.version);
     expect(Array.from(undone.plane.data)).toEqual(Array.from(rasterizeBrushUncached(a, ASPECT).data));
     // Redo, then paint in b (a's stroke gets folded into its base): both stay correct.
@@ -191,7 +191,7 @@ describe("brush rasterisation", () => {
     expect(Array.from(rasterizeBrush(structuredClone(b2), ASPECT).plane.data)).toEqual(Array.from(rasterizeBrushUncached(b2, ASPECT).data));
     const a2 = { ...a, strokes: [...a.strokes, extra] };
     expect(Array.from(rasterizeBrush(structuredClone(a2), ASPECT).plane.data)).toEqual(Array.from(rasterizeBrushUncached(a2, ASPECT).data));
-  });
+  }, 20_000); // draws 40 strokes uncached as the reference
 
   it("rebuilds when an earlier stroke changes (e.g. after undo)", () => {
     const a: BrushComponent = { id: "b2", type: "brush", mode: "add", invert: false, strokes: [{ size: 0.05, feather: 0, flow: 1, density: 1, erase: false, points: [0.2, 0.2] }] };

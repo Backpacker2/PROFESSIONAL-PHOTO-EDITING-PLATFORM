@@ -38,6 +38,7 @@ export const SHORTCUT_ACTIONS = {
   "settings.copy": { label: "Copy settings (Develop)", defaults: ["Mod+Shift+C"] },
   "settings.paste": { label: "Paste settings onto the selection", defaults: ["Mod+Shift+V"] },
   "photo.export": { label: "Export the selection", defaults: ["Mod+Shift+E"] },
+  "photo.rename": { label: "Rename the selection", defaults: ["F2"] },
   "app.help": { label: "Keyboard shortcuts", defaults: ["?"] },
 } as const satisfies Record<string, { label: string; defaults: readonly string[] }>;
 

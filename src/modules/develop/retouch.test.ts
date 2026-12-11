@@ -4,8 +4,8 @@ import { renderCpu } from "./pipeline/cpuRenderer";
 import type { FloatImage } from "./pipeline/image";
 import { buildRenderParams } from "./pipeline/params";
 import { defaultSettings, PHOTO_SPECIFIC_GROUPS, sanitizeSettingsPatch, SETTINGS_GROUPS } from "./settings";
-import { applyRetouch, findSpotSource, RetouchCanvas } from "./pipeline/retouchOps";
-import { newSpot, sanitizeRetouch, type RetouchSpot } from "./retouch";
+import { applyRetouch, findSpotSource, RetouchPatcher, type Patch } from "./pipeline/retouchOps";
+import { MAX_RETOUCH_AREA, newSpot, retouchArea, sanitizeRetouch, type RetouchSpot } from "./retouch";
 
 const W = 200;
 const H = 120;
@@ -71,29 +71,42 @@ describe("retouch spots", () => {
     expect(px(dark, 100, 60)[1]).toBeCloseTo(0.05 * 0.15, 5);
   });
 
-  it("updating spots incrementally gives the same image as applying them from scratch", () => {
-    const canvas = new RetouchCanvas(blemished);
+  it("patches bring a copy of the image up to date with the same pixels as applying the spots from scratch", () => {
+    const patcher = new RetouchPatcher(blemished);
+    const shown = new Float32Array(blemished.data); // what a renderer's texture holds
+    const write = (p: Patch) => {
+      const w = p.x1 - p.x0;
+      for (let y = p.y0; y < p.y1; y++) shown.set(p.data.subarray((y - p.y0) * w * 4, (y - p.y0 + 1) * w * 4), (y * W + p.x0) * 4);
+    };
     const a = spotAt("heal");
     const b = { ...spotAt("clone"), id: "b", x: 70 / W, y: 65 / H };
     const c = { ...newSpot("redEye", "c", 150 / W, 30 / H, 8 / W) };
     const steps: RetouchSpot[][] = [[a], [a, b], [a, b, c], [a, { ...b, x: 140 / W }, c], [b, a, c], [a, c], [c], []];
-    expect(canvas.update([])).toBeNull();
+    expect(patcher.update([])).toBeNull();
     for (const spots of steps) {
-      canvas.update(spots);
-      expect(Array.from(canvas.image.data)).toEqual(Array.from(applyRetouch(blemished, spots).data));
+      const patch = patcher.update(spots);
+      if (patch) write(patch);
+      expect(Array.from(shown)).toEqual(Array.from(applyRetouch(blemished, spots).data));
     }
-    expect(canvas.image).toBe(blemished);
-    expect(canvas.update([])).toBeNull();
+    expect(patcher.update([])).toBeNull();
   });
 
   it("only redraws the area of the spot that changed", () => {
-    const canvas = new RetouchCanvas(blemished);
+    const patcher = new RetouchPatcher(blemished);
     const a = spotAt("heal");
     const far = { ...newSpot("clone", "far", 170 / W, 90 / H, 5 / W, 150 / W, 90 / H) };
-    canvas.update([a]);
-    const rect = canvas.update([a, far])!;
-    expect(rect.x0).toBeGreaterThanOrEqual(160);
-    expect(rect.y0).toBeGreaterThanOrEqual(80);
+    patcher.update([a]);
+    const patch = patcher.update([a, far])!;
+    expect(patch.x0).toBeGreaterThanOrEqual(160);
+    expect(patch.y0).toBeGreaterThanOrEqual(80);
+    expect(patch.data.length).toBe((patch.x1 - patch.x0) * (patch.y1 - patch.y0) * 4);
+  });
+
+  it("heals a large spot quickly (the smooth correction is interpolated from a coarse grid)", () => {
+    const big: FloatImage = { width: 2400, height: 1600, data: new Float32Array(2400 * 1600 * 4).fill(0.3) };
+    const start = performance.now();
+    applyRetouch(big, [newSpot("heal", "h", 0.3, 0.5, 0.25, 0.7, 0.5)]);
+    expect(performance.now() - start).toBeLessThan(1500); // the per-pixel kernel took several seconds
   });
 
   it("finds a plain source area next to the spot, avoiding busy areas", () => {
@@ -122,6 +135,17 @@ describe("retouch spots", () => {
     expect(spots[0]).toMatchObject({ id: "a", x: 1, y: 0, radius: 0.25, feather: 100, opacity: 100, sx: 0.2, sy: 0 });
     expect(spots[1].id).not.toBe("a");
     expect(sanitizeRetouch({ length: 3 })).toEqual([]);
+    // Renamed duplicates never collide with a later original id.
+    const ids = sanitizeRetouch([
+      { id: "a", kind: "heal" },
+      { id: "a", kind: "heal" },
+      { id: "a-2", kind: "heal" },
+    ]).map((s) => s.id);
+    expect(new Set(ids).size).toBe(3);
+    // The summed spot area is capped.
+    const big = sanitizeRetouch(Array.from({ length: 100 }, () => ({ kind: "heal", radius: 0.25 })));
+    expect(big.length).toBeGreaterThan(0);
+    expect(retouchArea(big)).toBeLessThanOrEqual(MAX_RETOUCH_AREA);
   });
 
   it("is part of the settings, the pipeline, settings files and old edit documents", () => {

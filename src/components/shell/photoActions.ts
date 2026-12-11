@@ -2,6 +2,7 @@ import type { ColorLabel, PickFlag } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
 import { useExport } from "@/state/exportStore";
 import { useView } from "@/state/viewStore";
+import { useRename } from "../library/RenameDialog";
 
 /**
  * Photo commands shared by keyboard shortcuts, menus and the mobile UI.
@@ -19,6 +20,9 @@ export const setFlag = (flag: PickFlag) => useCatalog.getState().update(targetId
 export const setLabel = (label: ColorLabel) =>
   // Pressing the key of the label a photo already has removes it (as in Lightroom).
   useCatalog.getState().update(targetIds(), (p) => ({ colorLabel: p.colorLabel === label ? null : label }));
+
+/** Opens the batch rename dialog for the selection. */
+export const renameSelection = () => useRename.getState().open(targetIds());
 
 /** Opens Export Studio for the selection. */
 export const exportSelection = () => useExport.getState().openDialog(targetIds());

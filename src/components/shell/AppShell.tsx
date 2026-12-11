@@ -13,6 +13,7 @@ import { DesktopShell } from "./DesktopShell";
 import { MobileShell } from "./MobileShell";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { ExportDialog } from "../export/ExportDialog";
+import { RenameDialog, useRename } from "../library/RenameDialog";
 import { ExportQueue } from "../export/ExportQueue";
 import { WorkflowDialog } from "../workflow/WorkflowDialog";
 import { WorkflowRunner } from "../workflow/WorkflowRunner";
@@ -47,6 +48,7 @@ export function AppShell() {
   /** `undefined` = closed; otherwise the dialog is open (optionally pre-filled by a drop). */
   const exportIds = useExport((s) => s.dialogPhotoIds);
   const closeExport = useExport((s) => s.closeDialog);
+  const renameIds = useRename((s) => s.photoIds);
   const [importing, setImporting] = useState<CollectedFiles | null | undefined>(undefined);
   const [dropping, setDropping] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -147,9 +149,16 @@ export function AppShell() {
       {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
       {importing !== undefined && <ImportDialog initial={importing ?? undefined} onClose={() => setImporting(undefined)} />}
       {exportIds && <ExportDialog photoIds={exportIds} onClose={closeExport} />}
+      {renameIds && <RenameDialog photoIds={inShownOrder(renameIds, photos)} onClose={() => useRename.getState().close()} />}
       <ExportQueue />
       {workflowDialogOpen && <WorkflowDialog visiblePhotoIds={photos.map((p) => p.id)} onClose={() => useWorkflows.getState().closeDialog()} />}
       <WorkflowRunner />
     </div>
   );
+}
+
+/** `ids` in the order the photos are shown (ids that are not shown go last). */
+function inShownOrder(ids: string[], shown: readonly { id: string }[]): string[] {
+  const index = new Map(shown.map((p, i) => [p.id, i]));
+  return [...ids].sort((a, b) => (index.get(a) ?? Infinity) - (index.get(b) ?? Infinity));
 }
