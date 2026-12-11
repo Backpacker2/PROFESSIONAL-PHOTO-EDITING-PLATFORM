@@ -42,6 +42,17 @@ export function Histogram({ data, height = 96 }: { data: HistogramData | null; h
     draw(data.green, "rgba(60, 200, 80, 0.75)");
     draw(data.blue, "rgba(70, 110, 230, 0.75)");
     ctx.globalCompositeOperation = "source-over";
+    // Luminance as an outline on top of the colour channels.
+    ctx.strokeStyle = "rgba(235, 235, 240, 0.85)";
+    ctx.lineWidth = Math.max(1, el.width / 300);
+    ctx.beginPath();
+    for (let i = 0; i < 256; i++) {
+      const x = (i / 255) * el.width;
+      const y = el.height - scale(data.luminance[i]) * el.height;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
   }, [data, height]);
 
   const pct = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)} %`;

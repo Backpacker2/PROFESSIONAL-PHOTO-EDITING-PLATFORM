@@ -237,3 +237,13 @@ describe("edit history", () => {
     expect(doc.historyIndex).toBe(MAX_HISTORY - 1);
   });
 });
+
+describe("keyword changes on a selection", () => {
+  it("adds and removes without touching other keywords", async () => {
+    const { applyKeywordChange, parseKeywords } = await import("./keywords");
+    expect(parseKeywords(" beach, sun ,, beach ")).toEqual(["beach", "sun"]);
+    expect(applyKeywordChange(["a", "b", "c"], ["d"], ["b"])).toEqual(["a", "c", "d"]);
+    expect(applyKeywordChange(["x"], ["d"], ["b"])).toEqual(["x", "d"]);
+    expect(applyKeywordChange(["d"], ["d"], [])).toEqual(["d"]);
+  });
+});

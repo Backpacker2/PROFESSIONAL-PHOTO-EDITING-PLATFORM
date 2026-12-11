@@ -65,9 +65,9 @@ export function PresetPanel() {
 
   // Hover preview: show the preset on the photo without recording anything.
   const preview = (preset: Preset | null) => {
-    if (!doc) return;
-    const settings = preset ? applyPreset(doc.settings, preset, 1, analysis ?? undefined) : cloneSettings(doc.settings);
-    useDevelop.setState({ settings });
+    const settings = useDevelop.getState().settings;
+    if (!preset || !settings) return useDevelop.getState().setPreview(null);
+    useDevelop.getState().setPreview({ label: preset.name, settings: applyPreset(settings, preset, 1, analysis ?? undefined) });
   };
 
   const applyAt = async (preset: Preset, base: DevelopSettings, amount: number) => {

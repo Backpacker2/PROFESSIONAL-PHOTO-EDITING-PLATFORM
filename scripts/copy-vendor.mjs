@@ -5,8 +5,9 @@
 // /vendor/libraw/ instead (see src/modules/raw/rawDecoder.ts).
 import { cpSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(import.meta.dirname, "..");
+const root = fileURLToPath(new URL("..", import.meta.url));
 const source = path.join(root, "node_modules/libraw-wasm/dist");
 const target = path.join(root, "public/vendor/libraw");
 mkdirSync(target, { recursive: true });

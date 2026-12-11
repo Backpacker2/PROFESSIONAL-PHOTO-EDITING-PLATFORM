@@ -142,7 +142,10 @@ export function SourcesPanel() {
                   label="Delete album (photos are kept)"
                   size={12}
                   onClick={() => {
-                    if (window.confirm(`Delete "${album.name}"? The photos stay in the catalog.`)) void deleteAlbum(album.id);
+                    if (!window.confirm(`Delete "${album.name}"? The photos stay in the catalog.`)) return;
+                    // Viewing a deleted album would show an empty grid with nothing highlighted.
+                    if (source.kind === "album" && source.albumId === album.id) setSource({ kind: "all" });
+                    void deleteAlbum(album.id);
                   }}
                 />
               </>

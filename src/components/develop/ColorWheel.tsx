@@ -4,7 +4,7 @@ import { useRef } from "react";
 
 /**
  * Hue/saturation wheel for colour grading: angle = hue (0..360), distance = saturation (0..100).
- * Reports live changes while dragging and one commit when released.
+ * Reports live changes while dragging (or with the arrow keys) and one commit when released.
  */
 export function ColorWheel({
   hue,
@@ -46,7 +46,20 @@ export function ColorWheel({
       aria-label={label}
       aria-valuetext={`Hue ${hue}°, saturation ${saturation}`}
       aria-valuenow={saturation}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      title="Arrow keys: left/right hue, up/down saturation (Shift for larger steps)"
       tabIndex={0}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 10 : 1;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") onChange((hue + (e.key === "ArrowLeft" ? step : -step) + 360) % 360, saturation);
+        else if (e.key === "ArrowUp" || e.key === "ArrowDown") onChange(hue, Math.min(100, Math.max(0, saturation + (e.key === "ArrowUp" ? step : -step))));
+        else return;
+        e.preventDefault();
+      }}
+      onKeyUp={(e) => {
+        if (e.key.startsWith("Arrow")) onCommit();
+      }}
       className="relative mx-auto touch-none rounded-full"
       style={{
         width: size,

@@ -11,12 +11,12 @@ Only tick a box when the feature works and has a test.
 
 ## Phase 1 — Interface & library
 - [x] Dark design system (colours, typography, slider, panel, buttons, icons)
-- [x] Desktop shell: top bar, left panel, centre view, right panel, filmstrip, collapsible + resizable panels
+- [x] Desktop shell: top bar, left panel, centre view, right panel, filmstrip, collapsible + resizable panels (e2e)
 - [~] Mobile shell: full-screen preview, bottom nav, slide-up panels, swipe — e2e tested on Pixel 7; pinch-zoom implemented but not covered by a test
 - [~] Catalog in IndexedDB (photos, albums, folders, collections, smart collections) — data layer tested; folders/trash UI e2e tested; album and smart-collection UI built but not covered by e2e
 - [~] Ratings, colour labels, pick/reject, favourites, stacks — all in the UI; ratings/flags/labels e2e tested, stacks (context menu) not yet
-- [x] Grid, list, loupe, compare views (e2e) and browser full-screen (F)
-- [x] Search/sort/filter on filename, date, camera, lens, ISO, aperture, shutter, focal length, type, rating, album — query logic unit tested, search + rating filter e2e tested
+- [~] Grid, list, loupe, compare views (e2e); browser full-screen (F) built but not covered by a test
+- [~] Search/sort/filter — text search (name, camera, lens, keywords), rating, flag, label and type filters in the filter bar (search + rating e2e tested); camera, lens, ISO, aperture and focal length through smart collections (unit tested, not e2e); capture date and shutter filters not in the UI yet
 
 ## Phase 2 — Import & RAW
 - [~] Import via file picker, drag-and-drop, folders, multiple files — picker e2e tested; drag-and-drop and folder walk built but not covered by e2e
@@ -24,7 +24,7 @@ Only tick a box when the feature works and has a test.
 - [x] Duplicate detection (content hash) — unit + e2e tested
 - [x] Metadata extraction (EXIF) for JPEG/PNG/TIFF/WebP/RAW — every value is type-checked; tested on real CR2, CR3, NEF, ARW and a JPEG with non-standard rationals
 - [x] RAW decoding in a Web Worker (LibRaw WASM, served from /vendor/libraw) — CR2 imported and developed in the e2e suite (needs `npm run fixtures`)
-- [x] Preview + thumbnail generation, progress, recoverable errors — thumbnails re-render after edits (e2e)
+- [~] Preview + thumbnail generation, progress, recoverable errors — thumbnails generated at import and re-rendered after edits (e2e); progress display and the failed-file path have no tests yet
 - [~] Import presets (auto rename, auto album, metadata, develop preset) — naming templates tested
 - [~] Real-file tests: CR2, NEF, CR3, ARW — metadata for all four; decoding through the UI tested for CR2 only (needs `npm run fixtures`, files are not committed)
 
@@ -35,7 +35,7 @@ Only tick a box when the feature works and has a test.
 - [x] Light: exposure, contrast, highlights, shadows, whites, blacks
 - [x] Tone curve: parametric + point curve (RGB, R, G, B)
 - [x] Colour: white balance (temp/tint), vibrance, saturation
-- [x] Auto white balance, auto tone, auto lateral CA — algorithms unit tested; Auto button, Auto WB mode and auto CA toggle in the develop panel
+- [~] Auto white balance, auto tone, auto lateral CA — algorithms unit tested; Auto tone button e2e tested; Auto WB mode and auto CA toggle in the panel but not covered by e2e
 - [~] Colour mixer (HSL, 8 bands), B&W mix, point colour — point colour pending
 - [x] Colour grading (shadows/midtones/highlights/global, blending, balance)
 - [x] Effects: texture, clarity, dehaze, vignette, grain
@@ -43,7 +43,7 @@ Only tick a box when the feature works and has a test.
 - [x] Optics: distortion, vignetting, chromatic aberration
 - [x] Geometry: vertical, horizontal, rotate, scale, aspect, offset
 - [~] Crop with aspect presets, straighten — rendering + panel controls done; on-canvas crop handles pending
-- [x] Histogram (RGB + luminance, clipping indicators)
+- [x] Histogram (RGB + luminance, clipping indicators) — computation unit tested
 - [x] GL vs CPU consistency test
 
 ## Phase 4 — Lightroom preset compatibility
@@ -69,7 +69,7 @@ Only tick a box when the feature works and has a test.
 - [ ] Masks: brush, linear, radial, colour range, luminance range; add/subtract/intersect/invert, feather, density, opacity
 - [ ] Healing: spot heal, clone, content-aware removal, red-eye
 - [~] Batch: copy/paste settings with selectable groups (e2e), rating/flag/label/keywords on the selection — batch rename pending; pasted photos get new thumbnails only when opened
-- [~] History, snapshots, virtual copies, before/after, reset — e2e tested (before/after manually); split view pending
+- [~] History, snapshots, virtual copies, reset — e2e tested; before/after built but not covered by a test; split view pending
 - [ ] HDR merge (alignment, exposure fusion, deghosting)
 - [ ] Panorama (feature matching, homography, projection, blending, auto-crop)
 

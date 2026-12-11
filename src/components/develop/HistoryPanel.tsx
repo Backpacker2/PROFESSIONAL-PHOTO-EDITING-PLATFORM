@@ -83,6 +83,7 @@ export function CopyPasteSettings() {
   const doc = useDevelop((s) => s.doc);
   const clipboard = useDevelop((s) => s.clipboard);
   const copySettings = useDevelop((s) => s.copySettings);
+  const reset = useDevelop((s) => s.reset);
   const selection = useView((s) => s.selection);
   const [choosing, setChoosing] = useState(false);
   const [groups, setGroups] = useState<SettingsGroupId[]>(SETTINGS_GROUPS.map((g) => g.id).filter((id) => id !== "crop" && id !== "geometry"));
@@ -100,12 +101,19 @@ export function CopyPasteSettings() {
         disabled={!clipboard || targets.length === 0}
         title={targets.length === 0 ? "Copy settings, then select other photos (Ctrl/Shift-click in the filmstrip)" : undefined}
         onClick={async () => {
-          const n = await pasteSettings(targets);
-          setMessage(`Pasted onto ${n} photo${n === 1 ? "" : "s"}.`);
+          try {
+            const n = await pasteSettings(targets);
+            setMessage(`Pasted onto ${n} photo${n === 1 ? "" : "s"}.`);
+          } catch (error) {
+            setMessage(`Paste failed: ${(error as Error).message}`);
+          }
         }}
         data-testid="paste-settings"
       >
         Paste to {targets.length || ""} selected
+      </Button>
+      <Button disabled={!doc} onClick={() => void reset()} title="Back to the default settings (can be undone)" data-testid="reset-settings">
+        Reset
       </Button>
       {message && <span className="text-[11px] text-faint">{message}</span>}
       {choosing && (

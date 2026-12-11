@@ -100,8 +100,8 @@ export async function readMetadata(bytes: Uint8Array, kind: FileKind, rawFormat?
     keywords: textList(m.subject),
     title: exifText(m.title),
     caption: exifText(m.description),
-    width: kind === "raw" ? undefined : positive(m.ExifImageWidth ?? m.ImageWidth),
-    height: kind === "raw" ? undefined : positive(m.ExifImageHeight ?? m.ImageHeight),
+    width: kind === "raw" ? undefined : (positive(m.ExifImageWidth) ?? positive(m.ImageWidth)),
+    height: kind === "raw" ? undefined : (positive(m.ExifImageHeight) ?? positive(m.ImageHeight)),
   });
 }
 

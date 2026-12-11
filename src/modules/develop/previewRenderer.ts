@@ -73,7 +73,9 @@ class GlPreview implements PreviewRenderer {
   }
 
   dispose(): void {
-    // Frees textures and buffers; the context itself stays with the canvas so a remount can reuse it.
+    // Frees textures and buffers. The WebGL context belongs to the canvas element: React can run
+    // the creating effect twice on the same canvas (Strict Mode), so it is not force-lost here;
+    // the browser releases it with the canvas.
     this.gl.dispose();
   }
 }

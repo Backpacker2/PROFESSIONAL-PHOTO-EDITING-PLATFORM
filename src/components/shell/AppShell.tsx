@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import type { Photo } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
 import { useDevelop } from "@/state/developStore";
@@ -75,11 +75,15 @@ export function AppShell() {
   useShortcuts(photos, onOpen, onHelp);
 
   const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
+  // dragenter/dragleave fire for every child element; a counter tells when the drag left the app.
+  const dragDepth = useRef(0);
   const onDrop = async (e: DragEvent) => {
     if (!hasFiles(e)) return;
+    // Always prevent the browser default, which would open the file and leave the app.
     e.preventDefault();
+    dragDepth.current = 0;
     setDropping(false);
-    if (importing !== undefined) return; // the open dialog handles its own drops
+    if (importing !== undefined) return; // the open dialog handles drops on its own drop zone
     setImporting(await collectFromDataTransfer(e.dataTransfer));
   };
 
@@ -100,12 +104,19 @@ export function AppShell() {
   return (
     <div
       className="relative h-full"
-      onDragOver={(e) => {
-        if (!hasFiles(e) || importing !== undefined) return;
-        e.preventDefault();
-        setDropping(true);
+      onDragEnter={(e) => {
+        if (!hasFiles(e)) return;
+        dragDepth.current++;
+        if (importing === undefined) setDropping(true);
       }}
-      onDragLeave={(e) => e.currentTarget === e.target && setDropping(false)}
+      onDragOver={(e) => {
+        if (hasFiles(e)) e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        if (!hasFiles(e)) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDropping(false);
+      }}
       onDrop={onDrop}
     >
       {mobile ? <MobileShell {...props} /> : <DesktopShell {...props} />}

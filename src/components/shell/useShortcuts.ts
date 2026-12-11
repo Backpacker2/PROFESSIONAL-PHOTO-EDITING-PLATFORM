@@ -33,7 +33,7 @@ export const SHORTCUTS: ReadonlyArray<[string, string]> = [
   ["Ctrl+'", "Create virtual copy"],
   ["Ctrl+Z / Ctrl+Shift+Z", "Undo / redo (Develop)"],
   ["\\", "Before / after (Develop)"],
-  ["Ctrl+Shift+C / Ctrl+Shift+V", "Copy / paste develop settings"],
+  ["Ctrl+Shift+C / Ctrl+Shift+V", "Copy settings (Develop) / paste onto the selection"],
   ["?", "Show this list"],
 ];
 
@@ -63,7 +63,8 @@ export function useShortcuts(photos: Photo[], onOpen: (photo: Photo) => void, on
       } else if ((mod && key === "z" && e.shiftKey) || (mod && key === "y")) {
         if (view.module === "develop") void develop.redo();
       } else if (mod && e.shiftKey && key === "c") {
-        develop.copySettings(QUICK_COPY_GROUPS);
+        // Copies the photo open in Develop; in the Library it would not be the selected photo.
+        if (view.module === "develop") develop.copySettings(QUICK_COPY_GROUPS);
       } else if (mod && e.shiftKey && key === "v") {
         void pasteSettings(view.selection);
       } else if (mod && key === "a") {

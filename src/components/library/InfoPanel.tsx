@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { cameraName } from "@/modules/catalog/query";
+import { applyKeywordChange, parseKeywords } from "@/modules/catalog/keywords";
 import type { ColorLabel, Photo } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
 import { useSection } from "@/state/panelStore";
@@ -52,7 +53,14 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
               ))}
             </span>
           </div>
-          <KeywordEditor key={photo.id} photo={photo} onSave={(keywords) => void update(targets, (p) => ({ metadata: { ...p.metadata, keywords } }))} />
+          <KeywordEditor
+            key={photo.id}
+            photo={photo}
+            multiple={targets.length > 1}
+            onSave={({ added, removed }) =>
+              void update(targets, (p) => ({ metadata: { ...p.metadata, keywords: applyKeywordChange(p.metadata.keywords ?? [], added, removed) } }))
+            }
+          />
         </div>
       </Section>
       <Section title="Metadata" open={openMeta} onToggle={toggleMeta}>
@@ -85,16 +93,24 @@ function Item({ label, value }: { label: string; value?: string }) {
   );
 }
 
-function KeywordEditor({ photo, onSave }: { photo: Photo; onSave(keywords: string[]): void }) {
-  const [text, setText] = useState((photo.metadata.keywords ?? []).join(", "));
+/**
+ * Edits the active photo's keywords. Only real changes are saved, as additions and removals,
+ * so with several photos selected each photo keeps its own other keywords.
+ */
+function KeywordEditor({ photo, multiple, onSave }: { photo: Photo; multiple: boolean; onSave(change: { added: string[]; removed: string[] }): void }) {
+  const original = photo.metadata.keywords ?? [];
+  const [text, setText] = useState(original.join(", "));
   const save = () => {
-    const keywords = [...new Set(text.split(",").map((k) => k.trim()).filter(Boolean))];
-    onSave(keywords);
+    const next = parseKeywords(text);
+    const added = next.filter((k) => !original.includes(k));
+    const removed = original.filter((k) => !next.includes(k));
+    if (added.length || removed.length) onSave({ added, removed });
   };
   return (
     <label className="block space-y-1">
       <span className="text-dim">Keywords</span>
       <input className="input" value={text} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && save()} placeholder="Comma separated" />
+      {multiple && <span className="block text-[11px] text-faint">Added and removed keywords apply to all selected photos.</span>}
     </label>
   );
 }

@@ -5,15 +5,15 @@ import { computeHistogram } from "@/modules/develop/histogram";
 import { buildRenderParams } from "@/modules/develop/pipeline/params";
 import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from "@/modules/develop/previewRenderer";
 import { defaultSettingsFor } from "@/modules/develop/settings";
+import { deepEqual } from "@/lib/deepEqual";
 import { useDevelop } from "@/state/developStore";
-import { savePreviewsFromPixels } from "@/state/thumbnails";
+import { schedulePreviewSave } from "@/state/thumbnails";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
 
 /** Delay after the last edit before the histogram is recomputed. */
 const HISTOGRAM_DELAY_MS = 120;
 /** Delay after the last committed edit before thumbnails/previews are regenerated. */
-const PREVIEW_SAVE_DELAY_MS = 1200;
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 8;
 
@@ -45,6 +45,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const loadError = useDevelop((s) => s.error);
   const source = useDevelop((s) => s.source);
   const settings = useDevelop((s) => s.settings);
+  const preview = useDevelop((s) => s.preview);
+  const saveError = useDevelop((s) => s.saveError);
   const docVersion = useDevelop((s) => s.doc?.updatedAt ?? 0);
   const photoId = useDevelop((s) => s.photo?.id ?? null);
   const setHistogram = useDevelop((s) => s.setHistogram);
@@ -90,6 +92,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
 
   // Render whenever settings or before/after change, at most once per animation frame.
   const histogramTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Photo id whose committed edit still has to be captured for its thumbnail. */
+  const pendingCapture = useRef<string | null>(null);
   useEffect(() => {
     const r = renderer.current;
     if (!r || !source || !settings) return;
@@ -107,9 +111,23 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       const ctx = useDevelop.getState().renderContext(r.sourceSize[0], r.sourceSize[1]);
       if (!ctx) return;
       try {
-        const params = buildRenderParams(showBefore ? defaultSettingsFor(source.isRaw) : settings, ctx);
+        const shown = showBefore ? defaultSettingsFor(source.isRaw) : (preview?.settings ?? settings);
+        const params = buildRenderParams(shown, ctx);
         r.render(params);
         setOutSize([params.outWidth, params.outHeight]);
+        const state = useDevelop.getState();
+        if (
+          pendingCapture.current &&
+          pendingCapture.current === state.photo?.id &&
+          state.source?.image === uploaded.current &&
+          state.doc &&
+          shown === settings &&
+          deepEqual(settings, state.doc.settings)
+        ) {
+          const pixels = r.readPixels();
+          if (pixels) schedulePreviewSave(state.photo.id, pixels);
+          pendingCapture.current = null;
+        }
       } catch (e) {
         setError((e as Error).message);
         return;
@@ -121,18 +139,19 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       }, HISTOGRAM_DELAY_MS);
     });
     return () => cancelAnimationFrame(frame);
-  }, [source, settings, showBefore, setHistogram]);
+  }, [source, settings, preview, showBefore, setHistogram]);
 
-  // After a committed edit, regenerate the photo's thumbnail and preview from the render.
+  // After a committed edit, the next frame that shows exactly the committed settings of this
+  // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit.
+  const seenDoc = useRef<{ photoId: string | null; version: number }>({ photoId: null, version: 0 });
   useEffect(() => {
-    if (!docVersion || !photoId || showBefore) return;
-    const timer = setTimeout(() => {
-      const pixels = renderer.current?.readPixels();
-      if (pixels) void savePreviewsFromPixels(photoId, pixels).catch(() => undefined);
-    }, PREVIEW_SAVE_DELAY_MS);
-    return () => clearTimeout(timer);
-    // Only committed changes (docVersion) trigger a save, not live slider moves.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const previous = seenDoc.current;
+    seenDoc.current = { photoId, version: docVersion };
+    if (photoId && previous.photoId === photoId && previous.version !== 0 && docVersion !== previous.version) {
+      pendingCapture.current = photoId;
+    } else if (previous.photoId !== photoId) {
+      pendingCapture.current = null;
+    }
   }, [docVersion, photoId]);
 
   const fitScale = outSize[0] && box[0] ? Math.min(box[0] / outSize[0], box[1] / outSize[1]) * 0.96 : 1;
@@ -249,6 +268,17 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
           </Centered>
         )}
         {showBefore && status === "ready" && <span className="absolute left-3 top-3 rounded bg-black/60 px-2 py-0.5 text-xs">Before</span>}
+        {saveError && (
+          <div className="absolute inset-x-3 bottom-3 rounded border border-danger/50 bg-black/80 px-3 py-2 text-xs text-danger" role="alert">
+            Your latest edit could not be saved to the catalog: {saveError}. It is shown here but will be lost when you
+            leave this photo.
+          </div>
+        )}
+        {!showBefore && preview && status === "ready" && (
+          <span className="absolute left-3 top-3 rounded bg-black/60 px-2 py-0.5 text-xs" data-testid="preview-label">
+            Preview: {preview.label}
+          </span>
+        )}
       </div>
       <div className="flex h-9 shrink-0 items-center gap-1 border-t border-line bg-panel px-2 text-xs text-dim">
         <IconButton icon="beforeAfter" label="Before / after (\\)" active={showBefore} onClick={() => setShowBefore(!showBefore)} />

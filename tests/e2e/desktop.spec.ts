@@ -95,6 +95,21 @@ test("develops a photo with history, undo, snapshots and copy/paste", async ({ p
   await page.keyboard.press("Control+Shift+z");
   await expect(history.locator('[aria-current="step"]')).toContainText("Exposure");
 
+  // A key press at a slider without a change adds no step.
+  await page.getByRole("slider", { name: /^Profile amount|^Amount/ }).first().focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("End");
+  const stepsAfterEnd = await history.locator("li").count();
+  await page.keyboard.press("End");
+  await expect(history.locator("li")).toHaveCount(stepsAfterEnd);
+
+  await page.getByRole("button", { name: "Auto", exact: true }).click();
+  await expect(history.locator('[aria-current="step"]')).toContainText("Auto tone");
+  await page.getByTestId("reset-settings").click();
+  await expect(history.locator('[aria-current="step"]')).toContainText("Reset");
+  await page.keyboard.press("Control+z");
+  await expect(history.locator('[aria-current="step"]')).toContainText("Auto tone");
+
   page.once("dialog", (d) => d.accept("Brighter"));
   await page.getByRole("button", { name: "New snapshot" }).click();
   await expect(page.getByTestId("snapshots-panel")).toContainText("Brighter");
@@ -129,13 +144,13 @@ test("imports Lightroom presets with a compatibility report and applies them", a
 
   const items = page.getByTestId("preset-item");
   await expect(items).toHaveCount(2);
-  // Hovering a preset previews it; leaving restores the photo's own settings.
+  // Hovering a preset previews it on the photo without touching the settings.
   const exposureValue = page.getByRole("button", { name: "Edit Exposure value" });
-  await expect(exposureValue).toHaveText("0.00");
   await items.filter({ hasText: "Warm Film 01" }).hover();
-  await expect(exposureValue).toHaveText("+0.35");
-  await page.getByTestId("viewport").hover();
+  await expect(page.getByTestId("preview-label")).toHaveText("Preview: Warm Film 01");
   await expect(exposureValue).toHaveText("0.00");
+  await page.getByTestId("viewport").hover();
+  await expect(page.getByTestId("preview-label")).toHaveCount(0);
 
   const thumbnail = page.getByTestId("filmstrip").locator("img").first();
   const before = await thumbnail.getAttribute("src");
@@ -159,4 +174,62 @@ test.describe("RAW", () => {
     await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 90_000 });
     await expect(page.getByText(/Shadows clipped/)).toBeVisible();
   });
+});
+
+test("keywords on a selection are added, not overwritten; panels collapse and resize", async ({ page }) => {
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  const tiles = page.getByTestId("photo-grid").locator("[data-photo-id]");
+  const keywords = page.getByTestId("info-panel").getByPlaceholder("Comma separated");
+
+  await tiles.nth(0).click();
+  await keywords.fill("alpha");
+  await keywords.press("Enter");
+  await tiles.nth(1).click();
+  await keywords.fill("beta");
+  await keywords.press("Enter");
+
+  // Both selected, the second is active: focusing and leaving the field changes nothing.
+  await tiles.nth(0).click({ modifiers: ["Control"] });
+  await keywords.focus();
+  await keywords.blur();
+  await tiles.nth(1).click();
+  await expect(keywords).toHaveValue("beta");
+
+  // Adding a keyword with both selected keeps each photo's own keywords.
+  await tiles.nth(0).click({ modifiers: ["Control"] });
+  await keywords.fill("alpha, shared");
+  await keywords.press("Enter");
+  await tiles.nth(1).click();
+  await expect(keywords).toHaveValue("beta, shared");
+  await tiles.nth(0).click();
+  await expect(keywords).toHaveValue("alpha, shared");
+
+  // Panels: resize by dragging the handle, collapse with the top-bar toggle.
+  const left = page.getByTestId("left-panel");
+  const before = (await left.boundingBox())!.width;
+  const handle = page.getByRole("separator", { name: "Resize left panel" });
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 82, box.y + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await left.boundingBox())!.width).toBeGreaterThan(before + 60);
+  await page.getByRole("button", { name: "Left panel" }).click();
+  await expect(left).toHaveCount(0);
+  await page.getByRole("button", { name: "Left panel" }).click();
+  await expect(left).toBeVisible();
+});
+
+test("switching photos in Develop never stores one photo's image as another's thumbnail", async ({ page }) => {
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  const strip = page.getByTestId("filmstrip");
+  const thumbB = strip.locator("[data-photo-id]").nth(1).locator("img");
+  await expect(thumbB).toHaveAttribute("src", /blob:/);
+  const before = await thumbB.getAttribute("src");
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("develop-canvas")).toBeVisible();
+  await page.waitForTimeout(2500); // longer than the thumbnail save delay
+  await expect(thumbB).toHaveAttribute("src", before!);
 });

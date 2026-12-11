@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { deepEqual } from "@/lib/deepEqual";
 import { analyzeImage, type AutoAnalysis } from "@/modules/develop/auto";
 import * as edits from "@/modules/develop/editDocument";
 import type { EditDocument } from "@/modules/develop/editDocument";
@@ -47,6 +48,13 @@ interface DevelopState {
   source: DevelopSource | null;
   analysis: AutoAnalysis | null;
   histogram: Histogram | null;
+  /**
+   * A look shown on the photo without changing anything (preset hover). Kept apart from
+   * `settings`, so edits and commits never pick it up.
+   */
+  preview: { label: string; settings: DevelopSettings } | null;
+  /** Set when an edit could not be written to the catalog (e.g. storage quota exceeded). */
+  saveError: string | null;
   /** Settings copied with "Copy settings", for paste/sync; `sourceId` is the photo they came from. */
   clipboard: { settings: DevelopSettings; groups: SettingsGroupId[]; sourceId: string } | null;
 
@@ -69,6 +77,7 @@ interface DevelopState {
   deleteSnapshot(id: string): Promise<void>;
   copySettings(groups: SettingsGroupId[]): void;
   setHistogram(histogram: Histogram | null): void;
+  setPreview(preview: { label: string; settings: DevelopSettings } | null): void;
   renderContext(srcWidth: number, srcHeight: number): RenderContext | null;
 }
 
@@ -85,8 +94,14 @@ export const useDevelop = create<DevelopState>((set, get) => {
   async function store(doc: EditDocument): Promise<void> {
     const photo = get().photo;
     if (!photo) return;
-    set({ doc, settings: cloneSettings(doc.settings) });
-    await save(doc, photo);
+    set({ doc, settings: cloneSettings(doc.settings), preview: null });
+    try {
+      await save(doc, photo);
+      if (get().saveError) set({ saveError: null });
+    } catch (error) {
+      // The edit stays on screen; the user is told it is not stored.
+      set({ saveError: (error as Error).message || String(error) });
+    }
   }
 
   return {
@@ -97,12 +112,14 @@ export const useDevelop = create<DevelopState>((set, get) => {
     source: null,
     analysis: null,
     histogram: null,
+    preview: null,
+    saveError: null,
     clipboard: null,
 
     async open(photo) {
       if (get().photo?.id === photo.id && get().status !== "error") return;
       const token = ++openToken;
-      set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null });
+      set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null });
       try {
         const db = await getDb();
         const doc = (await getEdit(db, photo.id)) ?? edits.createEditDocument(photo.id, photo.kind === "raw");
@@ -133,7 +150,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
 
     close() {
       openToken++;
-      set({ photo: null, status: "idle", doc: null, settings: null, source: null, analysis: null, histogram: null });
+      set({ photo: null, status: "idle", doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null });
     },
 
     change(path, value) {
@@ -146,13 +163,14 @@ export const useDevelop = create<DevelopState>((set, get) => {
 
     async commit(label) {
       const { doc, settings } = get();
-      if (!doc || !settings) return;
+      // A click without a change (or a key press at a slider's limit) adds no history step.
+      if (!doc || !settings || deepEqual(settings, doc.settings)) return;
       await store(edits.commitEdit(doc, settings, label));
     },
 
     async apply(settings, label) {
       const doc = get().doc;
-      if (!doc) return;
+      if (!doc || deepEqual(settings, doc.settings)) return;
       await store(edits.commitEdit(doc, settings, label));
     },
 
@@ -213,6 +231,10 @@ export const useDevelop = create<DevelopState>((set, get) => {
 
     setHistogram(histogram) {
       set({ histogram });
+    },
+
+    setPreview(preview) {
+      set({ preview });
     },
 
     renderContext(srcWidth, srcHeight) {

@@ -20,15 +20,35 @@ function key(photoId: string, size: Size): string {
   return `${size}:${photoId}`;
 }
 
+/**
+ * Large previews (1600 px) are kept for the most recently viewed photos only. Thumbnails are
+ * small and stay cached: the filmstrip shows all of them at once.
+ */
+const MAX_CACHED_PREVIEWS = 12;
+
+function evictOldPreviews(): void {
+  const previews = [...cache.keys()].filter((k) => k.startsWith("preview:"));
+  for (const k of previews.slice(0, Math.max(0, previews.length - MAX_CACHED_PREVIEWS))) {
+    const entry = cache.get(k);
+    cache.delete(k);
+    void entry?.then((url) => url && setTimeout(() => URL.revokeObjectURL(url), 5000));
+  }
+}
+
 export function getPreviewUrl(photoId: string, size: Size): Promise<string | null> {
   const k = key(photoId, size);
   let entry = cache.get(k);
-  if (!entry) {
+  if (entry) {
+    // Map order is the eviction order: move this entry to the end (most recently used).
+    cache.delete(k);
+    cache.set(k, entry);
+  } else {
     entry = getDb()
       .then((db) => getPreviews(db, photoId))
       .then((previews) => (previews ? URL.createObjectURL(previews[size]) : null))
       .catch(() => null);
     cache.set(k, entry);
+    if (size === "preview") evictOldPreviews();
   }
   return entry;
 }
@@ -103,4 +123,26 @@ export async function savePreviewsFromPixels(photoId: string, pixels: { data: Ui
   ]);
   await putPreviews(await getDb(), { photoId, thumbnail, preview });
   forgetPreviews(photoId);
+}
+
+/** Waiting time before a captured edit is encoded, so quick successive edits encode once. */
+const PREVIEW_SAVE_DELAY_MS = 1200;
+const pendingSaves = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Schedules new thumbnail + preview JPEGs for a photo from pixels of its committed edit.
+ * Per photo, only the latest capture is encoded. The timer is independent of any component,
+ * so leaving Develop or switching photos does not lose the update.
+ */
+export function schedulePreviewSave(photoId: string, pixels: { data: Uint8ClampedArray; width: number; height: number }): void {
+  const copy = { data: new Uint8ClampedArray(pixels.data), width: pixels.width, height: pixels.height };
+  const previous = pendingSaves.get(photoId);
+  if (previous) clearTimeout(previous);
+  pendingSaves.set(
+    photoId,
+    setTimeout(() => {
+      pendingSaves.delete(photoId);
+      savePreviewsFromPixels(photoId, copy).catch((error) => console.error("Could not update the preview of a photo:", error));
+    }, PREVIEW_SAVE_DELAY_MS),
+  );
 }
