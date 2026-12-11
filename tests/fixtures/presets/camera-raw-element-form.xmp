@@ -1,0 +1,51 @@
+<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:cr="http://ns.adobe.com/camera-raw-settings/1.0/">
+   <cr:Version>9.1</cr:Version>
+   <cr:ProcessVersion>6.7</cr:ProcessVersion>
+   <cr:Exposure2012>-0.50</cr:Exposure2012>
+   <cr:Contrast2012>+30</cr:Contrast2012>
+   <cr:ConvertToGrayscale>True</cr:ConvertToGrayscale>
+   <cr:GrayMixerRed>-20</cr:GrayMixerRed>
+   <cr:GrayMixerBlue>+30</cr:GrayMixerBlue>
+   <cr:WhiteBalance>Auto</cr:WhiteBalance>
+   <cr:Temperature>6500</cr:Temperature>
+   <cr:Tint>+15</cr:Tint>
+   <cr:HasCrop>True</cr:HasCrop>
+   <cr:CropTop>0.1</cr:CropTop>
+   <cr:CropLeft>0.05</cr:CropLeft>
+   <cr:CropBottom>0.9</cr:CropBottom>
+   <cr:CropRight>0.95</cr:CropRight>
+   <cr:CropAngle>1.5</cr:CropAngle>
+   <cr:LensProfileEnable>1</cr:LensProfileEnable>
+   <cr:AutoLateralCA>1</cr:AutoLateralCA>
+   <cr:LensManualDistortionAmount>+12</cr:LensManualDistortionAmount>
+   <cr:PerspectiveUpright>2</cr:PerspectiveUpright>
+   <cr:PerspectiveVertical>-15</cr:PerspectiveVertical>
+   <cr:CameraProfile>Camera Portrait</cr:CameraProfile>
+   <cr:SomeFutureSetting>42</cr:SomeFutureSetting>
+   <cr:ToneCurvePV2012>
+    <rdf:Seq>
+     <rdf:li>0, 0</rdf:li>
+     <rdf:li>128, 140</rdf:li>
+     <rdf:li>255, 255</rdf:li>
+    </rdf:Seq>
+   </cr:ToneCurvePV2012>
+   <cr:GradientBasedCorrections>
+    <rdf:Seq>
+     <rdf:li>
+      <rdf:Description cr:What="Correction" cr:CorrectionAmount="1" cr:CorrectionActive="true" cr:LocalExposure2012="-0.6">
+       <cr:CorrectionMasks>
+        <rdf:Seq>
+         <rdf:li cr:What="Mask/Gradient" cr:MaskValue="1" cr:ZeroX="0.5" cr:ZeroY="0.6" cr:FullX="0.5" cr:FullY="0.2"/>
+        </rdf:Seq>
+       </cr:CorrectionMasks>
+      </rdf:Description>
+     </rdf:li>
+    </rdf:Seq>
+   </cr:GradientBasedCorrections>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>

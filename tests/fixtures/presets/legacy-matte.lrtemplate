@@ -1,0 +1,37 @@
+s = {
+	id = "1E2D3C4B-5A69-4788-9A0B-C1D2E3F4A5B6",
+	internalName = "Matte Blue",
+	title = "Matte Blue",
+	type = "Develop",
+	value = {
+		settings = {
+			Blacks2012 = 15,
+			Clarity2012 = -10,
+			ConvertToGrayscale = false,
+			Exposure2012 = 0.2,
+			HueAdjustmentBlue = -15,
+			ParametricShadows = 20,
+			ProcessVersion = "6.7",
+			SplitToningShadowHue = 215,
+			SplitToningShadowSaturation = 20,
+			ToneCurveName2012 = "Custom",
+			ToneCurvePV2012 = {
+				0,
+				35,
+				80,
+				75,
+				255,
+				240,
+			},
+			Vibrance = 10,
+			WhiteBalance = "As Shot",
+			-- a comment that must be ignored
+			["Look"] = {
+				Name = "Adobe Standard",
+				Amount = 1,
+			},
+		},
+		uuid = "9A8B7C6D-5E4F-4A3B-2C1D-0E9F8A7B6C5D",
+	},
+	version = 0,
+}

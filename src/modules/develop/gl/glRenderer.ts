@@ -1,0 +1,455 @@
+import { conversionMatrix, type ColorSpaceId, type Mat3, type Vec3 } from "../color";
+import { darkChannelFactor, estimateAtmosphere } from "../pipeline/cpuRenderer";
+import { blurPlan, gaussianKernel } from "../pipeline/filters";
+import type { FloatImage } from "../pipeline/image";
+import type { RenderParams } from "../pipeline/params";
+import { LUT_SIZE } from "../toneLut";
+import {
+  BLUR_PLANE_SHADER,
+  COLOR_SHADER,
+  DARK_DOWNSAMPLE_SHADER,
+  DISPLAY_SHADER,
+  FINAL_SHADER,
+  GEOMETRY_LINEAR_SHADER,
+  LUMA_DOWNSAMPLE_SHADER,
+  NOISE_REDUCTION_SHADER,
+  TONE_SHADER,
+  VERTEX_SHADER,
+} from "./shaders";
+
+/**
+ * WebGL2 implementation of the develop pipeline (same passes as cpuRenderer.renderCpu).
+ * Requires WebGL2 with EXT_color_buffer_float (render to RGBA16F); `isWebGlSupported` checks this.
+ */
+
+type Uniform = number | boolean | number[] | Float32Array | Vec3 | [number, number];
+
+interface Target {
+  texture: WebGLTexture;
+  framebuffer: WebGLFramebuffer;
+  width: number;
+  height: number;
+}
+
+export function isWebGlSupported(canvas?: HTMLCanvasElement | OffscreenCanvas): boolean {
+  try {
+    const c = canvas ?? (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas"));
+    const gl = c.getContext("webgl2") as WebGL2RenderingContext | null;
+    return !!gl && !!gl.getExtension("EXT_color_buffer_float");
+  } catch {
+    return false;
+  }
+}
+
+export class GlRenderer {
+  readonly gl: WebGL2RenderingContext;
+  private programs = new Map<string, { program: WebGLProgram; uniforms: Map<string, WebGLUniformLocation | null> }>();
+  private quad: WebGLVertexArrayObject;
+  private source: WebGLTexture | null = null;
+  private sourceSize: [number, number] = [0, 0];
+  private proxy: FloatImage | null = null;
+  private lut: WebGLTexture;
+  private pool = new Map<string, Target[]>();
+  private inUse: Target[] = [];
+  /** Encoded working-space result of the last render. */
+  private result: Target | null = null;
+
+  constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
+    const gl = canvas.getContext("webgl2", { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false }) as
+      | WebGL2RenderingContext
+      | null;
+    if (!gl) throw new Error("WebGL2 is not available.");
+    if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("Rendering to float textures is not supported.");
+    this.gl = gl;
+
+    const vao = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    if (!vao || !buffer) throw new Error("Could not allocate WebGL buffers.");
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.quad = vao;
+
+    this.lut = this.createTexture(LUT_SIZE, 4, gl.R32F, gl.RED, gl.FLOAT, null);
+
+    const shaders: Record<string, string> = {
+      geometry: GEOMETRY_LINEAR_SHADER,
+      nr: NOISE_REDUCTION_SHADER,
+      dark: DARK_DOWNSAMPLE_SHADER,
+      lumaDown: LUMA_DOWNSAMPLE_SHADER,
+      blur: BLUR_PLANE_SHADER,
+      tone: TONE_SHADER,
+      color: COLOR_SHADER,
+      final: FINAL_SHADER,
+      display: DISPLAY_SHADER,
+    };
+    for (const [name, source] of Object.entries(shaders)) this.programs.set(name, this.compile(source));
+  }
+
+  /** Uploads a linear working-space image. `proxy` (small copy) is used for image statistics. */
+  setSource(image: FloatImage, proxy?: FloatImage): void {
+    const gl = this.gl;
+    const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    if (image.width > max || image.height > max) {
+      throw new Error(`Image ${image.width}×${image.height} exceeds the GPU texture limit (${max}).`);
+    }
+    if (this.source) gl.deleteTexture(this.source);
+    this.source = this.createTexture(image.width, image.height, gl.RGBA32F, gl.RGBA, gl.FLOAT, image.data);
+    this.sourceSize = [image.width, image.height];
+    this.proxy = proxy ?? image;
+  }
+
+  get hasSource(): boolean {
+    return this.source !== null;
+  }
+
+  /** Runs the full pipeline. The result stays on the GPU until `present` or `readPixels`. */
+  render(p: RenderParams): void {
+    if (!this.source) throw new Error("No source image.");
+    this.releaseAll();
+    const gl = this.gl;
+
+    gl.bindTexture(gl.TEXTURE_2D, this.lut);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_SIZE, 4, gl.RED, gl.FLOAT, p.toneLut);
+
+    const W = p.outWidth;
+    const H = p.outHeight;
+
+    const base = this.acquire(W, H);
+    this.draw("geometry", base, { u_src: this.source }, {
+      u_outSize: [W, H],
+      u_cropCenter: p.cropCenter,
+      u_cropSize: p.cropSize,
+      u_cropAngle: p.cropAngle,
+      u_invH: p.inverseHomography,
+      u_distK: p.distortionK,
+      u_caR: p.caScaleRed,
+      u_caB: p.caScaleBlue,
+      u_lensVig: p.lensVignette,
+      u_linear: p.linearMatrix,
+    });
+
+    let denoised = base;
+    if (p.nrLuma > 0 || p.nrColor > 0) {
+      denoised = this.acquire(W, H);
+      this.draw("nr", denoised, { u_img: base.texture }, {
+        u_radius: p.nrRadius,
+        u_lumaSigma: p.nrLumaSigma,
+        u_colorSigma: p.nrColorSigma,
+        u_lumaMix: Math.min(1, p.nrLuma * 1.5),
+        u_colorMix: Math.min(1, p.nrColor * 1.5),
+      });
+    }
+
+    const atmosphere: Vec3 = p.dehaze !== 0 && this.proxy ? estimateAtmosphere(this.proxy, p.linearMatrix) : [1, 1, 1];
+    let dark: Target | null = null;
+    let darkFactor = 1;
+    if (p.dehaze > 0) {
+      darkFactor = darkChannelFactor(W, H);
+      const small = this.acquire(Math.ceil(W / darkFactor), Math.ceil(H / darkFactor));
+      this.draw("dark", small, { u_img: denoised.texture }, { u_factor: darkFactor, u_atm: atmosphere });
+      dark = this.blurPlane(small, 1.5);
+    }
+
+    const toned = this.acquire(W, H);
+    this.draw("tone", toned, { u_img: denoised.texture, u_lut: this.lut, u_dark: (dark ?? base).texture }, {
+      u_darkFactor: darkFactor,
+      u_dehaze: p.dehaze,
+      u_atm: atmosphere,
+    });
+
+    const clarity = p.clarity !== 0 ? this.blurredLuma(toned, p.claritySigma) : null;
+    const texture = p.texture !== 0 ? this.blurredLuma(toned, p.textureSigma) : null;
+    const colored = this.acquire(W, H);
+    this.draw(
+      "color",
+      colored,
+      { u_img: toned.texture, u_clarityPlane: (clarity?.target ?? toned).texture, u_texturePlane: (texture?.target ?? toned).texture },
+      {
+        u_clarityFactor: clarity?.factor ?? 1,
+        u_textureFactor: texture?.factor ?? 1,
+        u_clarity: p.clarity,
+        u_texture: p.texture,
+        u_hslActive: p.hslActive,
+        u_hslHue: p.hslHue,
+        u_hslSat: p.hslSat,
+        u_hslLum: p.hslLum,
+        u_bw: p.bwEnabled,
+        u_bwMix: p.bwMix,
+        u_saturation: p.saturation,
+        u_vibrance: p.vibrance,
+        u_gradeActive: p.gradeActive,
+        u_gradeS: [...p.gradeShadows.tint, p.gradeShadows.lum],
+        u_gradeM: [...p.gradeMidtones.tint, p.gradeMidtones.lum],
+        u_gradeH: [...p.gradeHighlights.tint, p.gradeHighlights.lum],
+        u_gradeG: [...p.gradeGlobal.tint, p.gradeGlobal.lum],
+        u_gradePivot: p.gradePivot,
+        u_gradeWidth: p.gradeWidth,
+        u_shadowTint: p.shadowTint,
+      },
+    );
+
+    const sharp = p.sharpenAmount > 0 ? this.blurredLuma(colored, p.sharpenSigma) : null;
+    const final = this.acquire(W, H);
+    this.draw("final", final, { u_img: colored.texture, u_sharpPlane: (sharp?.target ?? colored).texture }, {
+      u_sharpFactor: sharp?.factor ?? 1,
+      u_sharpAmount: p.sharpenAmount,
+      u_sharpDetail: p.sharpenDetail,
+      u_sharpMasking: p.sharpenMasking,
+      u_outSize: [W, H],
+      u_vigAmount: p.vignetteAmount,
+      u_vigMidpoint: p.vignetteMidpoint,
+      u_vigRoundness: p.vignetteRoundness,
+      u_vigFeather: p.vignetteFeather,
+      u_vigHighlights: p.vignetteHighlights,
+      u_grainAmount: p.grainAmount,
+      u_grainSize: p.grainSize,
+      u_grainRoughness: p.grainRoughness,
+    });
+    this.result = final;
+  }
+
+  /** Size of the last rendered result. */
+  get resultSize(): [number, number] {
+    return this.result ? [this.result.width, this.result.height] : [0, 0];
+  }
+
+  /** Draws the last result to the canvas (resizing it to the result) in the given colour space. */
+  present(space: ColorSpaceId = "srgb"): void {
+    if (!this.result) return;
+    const gl = this.gl;
+    const { width, height } = this.result;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    this.runProgram("display", { u_img: this.result.texture }, { u_toOutput: conversionMatrix("rec2020", space), u_flipY: true });
+  }
+
+  /** Reads the last result as encoded working-space floats (RGBA, top row first). */
+  readEncodedWorking(): FloatImage {
+    if (!this.result) throw new Error("Nothing rendered yet.");
+    const gl = this.gl;
+    const { width, height } = this.result;
+    const data = new Float32Array(width * height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.result.framebuffer);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, data);
+    return { width, height, data };
+  }
+
+  /** Reads the last result converted to an output space as 8-bit RGBA (top row first). */
+  readOutput8(space: ColorSpaceId = "srgb"): Uint8ClampedArray {
+    if (!this.result) throw new Error("Nothing rendered yet.");
+    const gl = this.gl;
+    const { width, height } = this.result;
+    const target = this.acquire(width, height, gl.RGBA8);
+    this.draw("display", target, { u_img: this.result.texture }, { u_toOutput: conversionMatrix("rec2020", space), u_flipY: false });
+    const out = new Uint8ClampedArray(width * height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    return out;
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    this.releaseAll();
+    for (const list of this.pool.values()) {
+      for (const t of list) {
+        gl.deleteTexture(t.texture);
+        gl.deleteFramebuffer(t.framebuffer);
+      }
+    }
+    this.pool.clear();
+    if (this.source) gl.deleteTexture(this.source);
+    gl.deleteTexture(this.lut);
+    for (const { program } of this.programs.values()) gl.deleteProgram(program);
+    this.source = null;
+  }
+
+  // ---------------------------------------------------------------------------------------
+
+  private blurredLuma(img: Target, sigma: number): { target: Target; factor: number } {
+    const plan = blurPlan(sigma);
+    const small = this.acquire(Math.ceil(img.width / plan.factor), Math.ceil(img.height / plan.factor));
+    this.draw("lumaDown", small, { u_img: img.texture }, { u_factor: plan.factor });
+    return { target: this.blurPlane(small, plan.sigma), factor: plan.factor };
+  }
+
+  private blurPlane(plane: Target, sigma: number): Target {
+    const kernel = gaussianKernel(sigma);
+    const radius = (kernel.length - 1) / 2;
+    const padded = new Float32Array(49);
+    padded.set(kernel);
+    const tmp = this.acquire(plane.width, plane.height);
+    this.draw("blur", tmp, { u_plane: plane.texture }, { u_dir: [1, 0], u_radius: radius, u_kernel: padded });
+    const out = this.acquire(plane.width, plane.height);
+    this.draw("blur", out, { u_plane: tmp.texture }, { u_dir: [0, 1], u_radius: radius, u_kernel: padded });
+    return out;
+  }
+
+  private createTexture(
+    width: number,
+    height: number,
+    internalFormat: number,
+    format: number,
+    type: number,
+    data: ArrayBufferView | null,
+  ): WebGLTexture {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    if (!tex) throw new Error("Could not allocate a texture.");
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, format, type, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  /** Gets a render target of the given size from the pool (RGBA16F unless specified). */
+  private acquire(width: number, height: number, internalFormat?: number): Target {
+    const gl = this.gl;
+    const fmt = internalFormat ?? gl.RGBA16F;
+    const key = `${width}x${height}:${fmt}`;
+    const free = this.pool.get(key) ?? [];
+    let target = free.pop();
+    if (!target) {
+      const type = fmt === gl.RGBA8 ? gl.UNSIGNED_BYTE : gl.HALF_FLOAT;
+      const texture = this.createTexture(width, height, fmt, gl.RGBA, type, null);
+      const framebuffer = gl.createFramebuffer();
+      if (!framebuffer) throw new Error("Could not allocate a framebuffer.");
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`Framebuffer incomplete (0x${status.toString(16)}).`);
+      target = { texture, framebuffer, width, height };
+      (target as Target & { key: string }).key = key;
+    }
+    this.pool.set(key, free);
+    this.inUse.push(target);
+    return target;
+  }
+
+  private releaseAll(): void {
+    for (const t of this.inUse) {
+      const key = (t as Target & { key: string }).key;
+      const list = this.pool.get(key) ?? [];
+      list.push(t);
+      this.pool.set(key, list);
+    }
+    this.inUse = [];
+    this.result = null;
+  }
+
+  private draw(name: string, target: Target, textures: Record<string, WebGLTexture>, uniforms: Record<string, Uniform>): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    gl.viewport(0, 0, target.width, target.height);
+    this.runProgram(name, textures, uniforms);
+  }
+
+  private runProgram(name: string, textures: Record<string, WebGLTexture>, uniforms: Record<string, Uniform>): void {
+    const gl = this.gl;
+    const entry = this.programs.get(name);
+    if (!entry) throw new Error(`Unknown program ${name}`);
+    gl.useProgram(entry.program);
+    const loc = (uniform: string) => {
+      if (!entry.uniforms.has(uniform)) entry.uniforms.set(uniform, gl.getUniformLocation(entry.program, uniform));
+      return entry.uniforms.get(uniform) ?? null;
+    };
+    let unit = 0;
+    for (const [uniform, tex] of Object.entries(textures)) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(loc(uniform), unit);
+      unit++;
+    }
+    for (const [uniform, value] of Object.entries(uniforms)) this.setUniform(entry.program, uniform, loc(uniform), value);
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  private setUniform(program: WebGLProgram, name: string, location: WebGLUniformLocation | null, value: Uniform): void {
+    if (location === null) return;
+    const gl = this.gl;
+    if (typeof value === "boolean") {
+      gl.uniform1i(location, value ? 1 : 0);
+      return;
+    }
+    const info = this.uniformInfo(program, name);
+    if (typeof value === "number") {
+      if (info?.type === gl.INT || info?.type === gl.BOOL) gl.uniform1i(location, Math.round(value));
+      else gl.uniform1f(location, value);
+      return;
+    }
+    const arr = Array.from(value as ArrayLike<number>);
+    switch (info?.type) {
+      case gl.INT_VEC2:
+        gl.uniform2i(location, arr[0], arr[1]);
+        break;
+      case gl.FLOAT_VEC2:
+        gl.uniform2f(location, arr[0], arr[1]);
+        break;
+      case gl.FLOAT_VEC3:
+        gl.uniform3f(location, arr[0], arr[1], arr[2]);
+        break;
+      case gl.FLOAT_VEC4:
+        gl.uniform4f(location, arr[0], arr[1], arr[2], arr[3]);
+        break;
+      default:
+        gl.uniform1fv(location, new Float32Array(arr));
+    }
+  }
+
+  private uniformCache = new Map<WebGLProgram, Map<string, WebGLActiveInfo>>();
+
+  private uniformInfo(program: WebGLProgram, name: string): WebGLActiveInfo | undefined {
+    let cache = this.uniformCache.get(program);
+    if (!cache) {
+      cache = new Map();
+      const gl = this.gl;
+      const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
+      for (let i = 0; i < count; i++) {
+        const info = gl.getActiveUniform(program, i);
+        if (info) cache.set(info.name.replace(/\[0\]$/, ""), info);
+      }
+      this.uniformCache.set(program, cache);
+    }
+    return cache.get(name);
+  }
+
+  private compile(fragmentSource: string) {
+    const gl = this.gl;
+    const compileShader = (type: number, source: string) => {
+      const shader = gl.createShader(type);
+      if (!shader) throw new Error("Could not create shader.");
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        throw new Error(`Shader compile error: ${gl.getShaderInfoLog(shader)}`);
+      }
+      return shader;
+    };
+    const program = gl.createProgram();
+    if (!program) throw new Error("Could not create program.");
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, VERTEX_SHADER));
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentSource));
+    gl.bindAttribLocation(program, 0, "a_position");
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(`Program link error: ${gl.getProgramInfoLog(program)}`);
+    }
+    return { program, uniforms: new Map<string, WebGLUniformLocation | null>() };
+  }
+}
+
+/** Matrix from encoded working values to a display space, exported for UI code. */
+export function displayMatrix(space: ColorSpaceId): Mat3 {
+  return conversionMatrix("rec2020", space);
+}

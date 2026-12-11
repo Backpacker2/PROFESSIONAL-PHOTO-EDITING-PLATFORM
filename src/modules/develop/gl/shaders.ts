@@ -1,0 +1,507 @@
+/**
+ * GLSL ES 3.00 shaders of the WebGL2 renderer.
+ *
+ * Each pass is a translation of the matching TypeScript function in ../pipeline:
+ *   geometryLinear  ← cpuRenderer.geometryAndLinearPass (geometry.ts, pixelOps.linearStage)
+ *   noiseReduction  ← cpuRenderer.noiseReductionPass
+ *   darkDownsample  ← cpuRenderer.darkChannel (block minimum)
+ *   lumaDownsample  ← filters.downsampleLuma
+ *   blurPlane       ← filters.gaussianBlurPlane (one direction per draw)
+ *   tone            ← pixelOps.toneStage
+ *   color           ← pixelOps.colorStage
+ *   final           ← pixelOps.finalStage (+ noise.ts)
+ *   display         ← convert.encodedWorkingTo8 colour conversion
+ * All neighbourhood reads use texelFetch with explicit clamping, so results do not depend on
+ * GPU texture filtering.
+ */
+
+export const VERTEX_SHADER = `#version 300 es
+in vec2 a_position;
+out vec2 v_uv;
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}`;
+
+const HEADER = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+out vec4 outColor;
+`;
+
+const COMMON = `
+const vec3 LUMA = vec3(0.2627, 0.678, 0.0593);
+float luma(vec3 c) { return dot(c, LUMA); }
+
+float encode1(float v) {
+  float a = abs(v);
+  float e = a <= 0.0031308 ? a * 12.92 : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
+  return v < 0.0 ? -e : e;
+}
+float decode1(float v) {
+  float a = abs(v);
+  float l = a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
+  return v < 0.0 ? -l : l;
+}
+vec3 encode3(vec3 v) { return vec3(encode1(v.r), encode1(v.g), encode1(v.b)); }
+vec3 decode3(vec3 v) { return vec3(decode1(v.r), decode1(v.g), decode1(v.b)); }
+
+float smoothstep1(float e0, float e1, float x) {
+  float t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+ivec2 clampPx(ivec2 p, ivec2 size) { return clamp(p, ivec2(0), size - 1); }
+
+// Bilinear read of channel .r of a plane at continuous pixel coordinates (centres at i + 0.5).
+float samplePlane(sampler2D tex, vec2 pos) {
+  ivec2 size = textureSize(tex, 0);
+  vec2 p = clamp(pos - 0.5, vec2(0.0), vec2(size - 1));
+  ivec2 i0 = ivec2(floor(p));
+  ivec2 i1 = min(i0 + 1, size - 1);
+  vec2 f = p - vec2(i0);
+  float a = texelFetch(tex, i0, 0).r;
+  float b = texelFetch(tex, ivec2(i1.x, i0.y), 0).r;
+  float c = texelFetch(tex, ivec2(i0.x, i1.y), 0).r;
+  float d = texelFetch(tex, i1, 0).r;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// Plane that was downsampled by 'factor', read at full-resolution pixel 'px'.
+float sampleDownsampled(sampler2D tex, float factor, vec2 px) {
+  return samplePlane(tex, (px + 0.5) / factor);
+}
+`;
+
+export const GEOMETRY_LINEAR_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_src;
+uniform vec2 u_outSize;
+uniform vec2 u_cropCenter;
+uniform vec2 u_cropSize;
+uniform float u_cropAngle;
+uniform float u_invH[9];
+uniform float u_distK;
+uniform float u_caR;
+uniform float u_caB;
+uniform float u_lensVig;
+uniform float u_linear[9];
+
+float sampleChannel(vec2 pos, int c) {
+  ivec2 size = textureSize(u_src, 0);
+  vec2 s = vec2(size);
+  if (pos.x < -0.5 || pos.y < -0.5 || pos.x > s.x + 0.5 || pos.y > s.y + 0.5) return 0.0;
+  vec2 p = clamp(pos - 0.5, vec2(0.0), s - 1.0);
+  ivec2 i0 = ivec2(floor(p));
+  ivec2 i1 = min(i0 + 1, size - 1);
+  vec2 f = p - vec2(i0);
+  float a = texelFetch(u_src, i0, 0)[c];
+  float b = texelFetch(u_src, ivec2(i1.x, i0.y), 0)[c];
+  float d = texelFetch(u_src, ivec2(i0.x, i1.y), 0)[c];
+  float e = texelFetch(u_src, i1, 0)[c];
+  return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
+
+void main() {
+  vec2 o = floor(gl_FragCoord.xy);
+  vec2 srcSize = vec2(textureSize(u_src, 0));
+  float R = 0.5 * length(srcSize);
+  vec2 c = srcSize * 0.5;
+  vec2 l = (o + 0.5 - u_outSize * 0.5) * (u_cropSize / u_outSize);
+  float cs = cos(u_cropAngle);
+  float sn = sin(u_cropAngle);
+  vec2 t = (u_cropCenter + vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y) - c) / R;
+  float hw = u_invH[6] * t.x + u_invH[7] * t.y + u_invH[8];
+  vec2 u = vec2(u_invH[0] * t.x + u_invH[1] * t.y + u_invH[2], u_invH[3] * t.x + u_invH[4] * t.y + u_invH[5]) / hw;
+  float dist = 1.0 + u_distK * dot(u, u);
+  vec2 d = u * dist;
+  float gain = max(0.0, 1.0 + u_lensVig * dot(d, d) * 0.8);
+  vec3 rgb = vec3(
+    sampleChannel(d * u_caR * R + c, 0),
+    sampleChannel(d * R + c, 1),
+    sampleChannel(d * u_caB * R + c, 2)) * gain;
+  vec3 lin = vec3(
+    u_linear[0] * rgb.r + u_linear[1] * rgb.g + u_linear[2] * rgb.b,
+    u_linear[3] * rgb.r + u_linear[4] * rgb.g + u_linear[5] * rgb.b,
+    u_linear[6] * rgb.r + u_linear[7] * rgb.g + u_linear[8] * rgb.b);
+  outColor = vec4(encode3(max(lin, 0.0)), 1.0);
+}`;
+
+export const NOISE_REDUCTION_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform int u_radius;
+uniform float u_lumaSigma;
+uniform float u_colorSigma;
+uniform float u_lumaMix;
+uniform float u_colorMix;
+void main() {
+  ivec2 size = textureSize(u_img, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 c = texelFetch(u_img, p, 0).rgb;
+  float yc = luma(c);
+  float r = float(u_radius);
+  float spatial = 2.0 * (r * 0.6 + 0.5) * (r * 0.6 + 0.5);
+  float sy = 0.0, wy = 0.0, wc = 0.0;
+  vec3 sc = vec3(0.0);
+  for (int dy = -4; dy <= 4; dy++) {
+    if (dy < -u_radius || dy > u_radius) continue;
+    for (int dx = -4; dx <= 4; dx++) {
+      if (dx < -u_radius || dx > u_radius) continue;
+      vec3 n = texelFetch(u_img, clampPx(p + ivec2(dx, dy), size), 0).rgb;
+      float yn = luma(n);
+      float ws = exp(-float(dx * dx + dy * dy) / spatial);
+      float diff = yn - yc;
+      float wl = ws * exp(-(diff * diff) / (2.0 * u_lumaSigma * u_lumaSigma));
+      float wcol = ws * exp(-(diff * diff) / (2.0 * u_colorSigma * u_colorSigma));
+      sy += yn * wl; wy += wl;
+      sc += (n - yn) * wcol; wc += wcol;
+    }
+  }
+  float yOut = yc + (sy / wy - yc) * u_lumaMix;
+  vec3 chroma = c - yc;
+  outColor = vec4(yOut + chroma + (sc / wc - chroma) * u_colorMix, 1.0);
+}`;
+
+export const DARK_DOWNSAMPLE_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform int u_factor;
+uniform vec3 u_atm;
+void main() {
+  ivec2 size = textureSize(u_img, 0);
+  ivec2 b = ivec2(gl_FragCoord.xy);
+  float m = 1e20;
+  for (int y = 0; y < 256; y++) {
+    if (y >= u_factor) break;
+    int yy = b.y * u_factor + y;
+    if (yy >= size.y) break;
+    for (int x = 0; x < 256; x++) {
+      if (x >= u_factor) break;
+      int xx = b.x * u_factor + x;
+      if (xx >= size.x) break;
+      vec3 v = decode3(texelFetch(u_img, ivec2(xx, yy), 0).rgb) / u_atm;
+      m = min(m, min(v.r, min(v.g, v.b)));
+    }
+  }
+  outColor = vec4(clamp(m, 0.0, 1.0), 0.0, 0.0, 1.0);
+}`;
+
+export const LUMA_DOWNSAMPLE_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform int u_factor;
+void main() {
+  ivec2 size = textureSize(u_img, 0);
+  ivec2 b = ivec2(gl_FragCoord.xy);
+  float sum = 0.0;
+  float n = 0.0;
+  for (int y = 0; y < 256; y++) {
+    if (y >= u_factor) break;
+    int yy = b.y * u_factor + y;
+    if (yy >= size.y) break;
+    for (int x = 0; x < 256; x++) {
+      if (x >= u_factor) break;
+      int xx = b.x * u_factor + x;
+      if (xx >= size.x) break;
+      sum += luma(texelFetch(u_img, ivec2(xx, yy), 0).rgb);
+      n += 1.0;
+    }
+  }
+  outColor = vec4(sum / n, 0.0, 0.0, 1.0);
+}`;
+
+export const BLUR_PLANE_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_plane;
+uniform ivec2 u_dir;
+uniform int u_radius;
+uniform float u_kernel[49];
+void main() {
+  ivec2 size = textureSize(u_plane, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float s = 0.0;
+  for (int i = -24; i <= 24; i++) {
+    if (i < -u_radius || i > u_radius) continue;
+    s += texelFetch(u_plane, clampPx(p + u_dir * i, size), 0).r * u_kernel[i + u_radius];
+  }
+  outColor = vec4(s, 0.0, 0.0, 1.0);
+}`;
+
+export const TONE_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform sampler2D u_lut;
+uniform sampler2D u_dark;
+uniform float u_darkFactor;
+uniform float u_dehaze;
+uniform vec3 u_atm;
+const int LUT_SIZE = 4096;
+const float MASTER_DOMAIN = 4.0;
+
+float sampleLut(int row, float x, float domain) {
+  float pos = clamp(x / domain, 0.0, 1.0) * float(LUT_SIZE - 1);
+  int i0 = int(floor(pos));
+  int i1 = min(i0 + 1, LUT_SIZE - 1);
+  float f = pos - float(i0);
+  float a = texelFetch(u_lut, ivec2(i0, row), 0).r;
+  float b = texelFetch(u_lut, ivec2(i1, row), 0).r;
+  return a + (b - a) * f;
+}
+
+void main() {
+  vec2 px = floor(gl_FragCoord.xy);
+  vec3 c = texelFetch(u_img, ivec2(px), 0).rgb;
+  if (u_dehaze != 0.0) {
+    vec3 lin = decode3(c);
+    vec3 o;
+    if (u_dehaze > 0.0) {
+      float dark = sampleDownsampled(u_dark, u_darkFactor, px);
+      float t = max(0.15, 1.0 - 0.95 * u_dehaze * dark);
+      o = (lin - u_atm) / t + u_atm;
+    } else {
+      o = lin + (u_atm - lin) * (-u_dehaze * 0.6);
+    }
+    c = encode3(max(o, 0.0));
+  }
+  vec3 t = vec3(sampleLut(0, c.r, MASTER_DOMAIN), sampleLut(0, c.g, MASTER_DOMAIN), sampleLut(0, c.b, MASTER_DOMAIN));
+  outColor = vec4(sampleLut(1, t.r, 1.0), sampleLut(2, t.g, 1.0), sampleLut(3, t.b, 1.0), 1.0);
+}`;
+
+export const COLOR_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform sampler2D u_clarityPlane;
+uniform sampler2D u_texturePlane;
+uniform float u_clarityFactor;
+uniform float u_textureFactor;
+uniform float u_clarity;
+uniform float u_texture;
+uniform bool u_hslActive;
+uniform float u_hslHue[8];
+uniform float u_hslSat[8];
+uniform float u_hslLum[8];
+uniform bool u_bw;
+uniform float u_bwMix[8];
+uniform float u_saturation;
+uniform float u_vibrance;
+uniform bool u_gradeActive;
+uniform vec4 u_gradeS;
+uniform vec4 u_gradeM;
+uniform vec4 u_gradeH;
+uniform vec4 u_gradeG;
+uniform float u_gradePivot;
+uniform float u_gradeWidth;
+uniform float u_shadowTint;
+
+const float BAND_HUES[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0);
+
+vec3 rgbToHsv(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b));
+  float mn = min(c.r, min(c.g, c.b));
+  float d = mx - mn;
+  float h = 0.0;
+  if (d > 1e-7) {
+    if (mx == c.r) h = (c.g - c.b) / d;
+    else if (mx == c.g) h = (c.b - c.r) / d + 2.0;
+    else h = (c.r - c.g) / d + 4.0;
+    h *= 60.0;
+    if (h < 0.0) h += 360.0;
+  }
+  float s = mx > 1e-7 ? d / mx : 0.0;
+  return vec3(h, s, mx);
+}
+
+vec3 hsvToRgb(float h, float s, float v) {
+  float hh = mod(mod(h, 360.0) + 360.0, 360.0) / 60.0;
+  float c = v * s;
+  float x = c * (1.0 - abs(mod(hh, 2.0) - 1.0));
+  float m = v - c;
+  vec3 rgb;
+  if (hh < 1.0) rgb = vec3(c, x, 0.0);
+  else if (hh < 2.0) rgb = vec3(x, c, 0.0);
+  else if (hh < 3.0) rgb = vec3(0.0, c, x);
+  else if (hh < 4.0) rgb = vec3(0.0, x, c);
+  else if (hh < 5.0) rgb = vec3(x, 0.0, c);
+  else rgb = vec3(c, 0.0, x);
+  return rgb + m;
+}
+
+void bandWeights(float hue, out float w[8]) {
+  for (int i = 0; i < 8; i++) w[i] = 0.0;
+  bool found = false;
+  for (int i = 0; i < 8; i++) {
+    float a = BAND_HUES[i];
+    float b = i + 1 < 8 ? BAND_HUES[i + 1] : 360.0;
+    if (!found && hue >= a && hue < b) {
+      float t = (hue - a) / (b - a);
+      w[i] = 1.0 - t;
+      w[(i + 1) % 8] += t;
+      found = true;
+    }
+  }
+  if (!found) w[0] = 1.0;
+}
+
+void main() {
+  vec2 px = floor(gl_FragCoord.xy);
+  vec3 rgb = texelFetch(u_img, ivec2(px), 0).rgb;
+
+  if (u_clarity != 0.0 || u_texture != 0.0) {
+    float y = luma(rgb);
+    float mid = 1.0 - (2.0 * y - 1.0) * (2.0 * y - 1.0);
+    float cb = u_clarity != 0.0 ? sampleDownsampled(u_clarityPlane, u_clarityFactor, px) : 0.0;
+    float tb = u_texture != 0.0 ? sampleDownsampled(u_texturePlane, u_textureFactor, px) : 0.0;
+    float y2 = max(0.0, y + u_clarity * (y - cb) * 1.5 * mid + u_texture * (y - tb) * 1.2);
+    rgb = y > 1e-4 ? rgb * (y2 / y) : vec3(y2);
+  }
+
+  vec3 hsv = rgbToHsv(rgb);
+  float w[8];
+  bandWeights(hsv.x, w);
+  float satWeight = smoothstep1(0.0, 0.25, hsv.y);
+
+  if (u_bw) {
+    float y = luma(rgb);
+    float mixAmount = 0.0;
+    for (int i = 0; i < 8; i++) mixAmount += w[i] * u_bwMix[i];
+    rgb = vec3(max(0.0, y * (1.0 + mixAmount * hsv.y * 0.8)));
+  } else {
+    if (u_hslActive) {
+      float dh = 0.0, sf = 1.0, lf = 0.0;
+      for (int i = 0; i < 8; i++) {
+        dh += w[i] * u_hslHue[i];
+        sf += w[i] * u_hslSat[i];
+        lf += w[i] * u_hslLum[i];
+      }
+      float s2 = clamp(hsv.y * sf, 0.0, 1.0);
+      float v2 = max(0.0, hsv.z * (1.0 + lf * 0.6 * satWeight * min(1.0, hsv.y * 2.0)));
+      rgb = hsvToRgb(hsv.x + dh * satWeight, s2, v2);
+    }
+    if (u_saturation != 0.0 || u_vibrance != 0.0) {
+      float y = luma(rgb);
+      float sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+      float skin = w[1] + w[0] * 0.5;
+      float vib = u_vibrance > 0.0
+        ? u_vibrance * (1.0 - min(1.0, sat)) * (1.0 - 0.5 * skin)
+        : u_vibrance * (1.0 - 0.5 * min(1.0, sat));
+      float k = max(0.0, (1.0 + u_saturation) * (1.0 + vib));
+      rgb = y + (rgb - y) * k;
+    }
+  }
+
+  if (u_gradeActive || u_shadowTint != 0.0) {
+    float y = luma(rgb);
+    float hi = smoothstep1(u_gradePivot - u_gradeWidth, u_gradePivot + u_gradeWidth, y);
+    float mid = 1.0 - abs(2.0 * smoothstep1(u_gradePivot - u_gradeWidth * 1.6, u_gradePivot + u_gradeWidth * 1.6, y) - 1.0);
+    float wS = (1.0 - hi) * (1.0 - mid * 0.5);
+    float wH = hi * (1.0 - mid * 0.5);
+    if (u_gradeActive) {
+      rgb += (u_gradeS.rgb + u_gradeS.a) * wS;
+      rgb += (u_gradeM.rgb + u_gradeM.a) * mid;
+      rgb += (u_gradeH.rgb + u_gradeH.a) * wH;
+      rgb += (u_gradeG.rgb + u_gradeG.a);
+    }
+    if (u_shadowTint != 0.0) rgb.g *= 1.0 - u_shadowTint * 0.12 * (1.0 - hi);
+  }
+  outColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+}`;
+
+export const FINAL_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform sampler2D u_sharpPlane;
+uniform float u_sharpFactor;
+uniform float u_sharpAmount;
+uniform float u_sharpDetail;
+uniform float u_sharpMasking;
+uniform vec2 u_outSize;
+uniform float u_vigAmount;
+uniform float u_vigMidpoint;
+uniform float u_vigRoundness;
+uniform float u_vigFeather;
+uniform float u_vigHighlights;
+uniform float u_grainAmount;
+uniform float u_grainSize;
+uniform float u_grainRoughness;
+
+float hash2(int x, int y, int seed) {
+  uint h = (uint(x) * 0x27d4eb2du) ^ (uint(y) * 0x165667b1u) ^ (uint(seed) * 0x9e3779b9u);
+  h = (h ^ (h >> 15u)) * 0x85ebca6bu;
+  h = (h ^ (h >> 13u)) * 0xc2b2ae35u;
+  h = h ^ (h >> 16u);
+  return float(h) / 4294967296.0;
+}
+float valueNoise(vec2 p, float cell, int seed) {
+  vec2 g = p / cell;
+  vec2 i = floor(g);
+  float fx = smoothstep1(0.0, 1.0, g.x - i.x);
+  float fy = smoothstep1(0.0, 1.0, g.y - i.y);
+  int ix = int(i.x), iy = int(i.y);
+  float a = hash2(ix, iy, seed), b = hash2(ix + 1, iy, seed);
+  float c = hash2(ix, iy + 1, seed), d = hash2(ix + 1, iy + 1, seed);
+  return (a + (b - a) * fx) * (1.0 - fy) + (c + (d - c) * fx) * fy;
+}
+float grainNoise(vec2 px, float size, float roughness) {
+  float fine = valueNoise(px + 0.5, size, 17);
+  float coarse = valueNoise(px + 0.5, size * 2.3, 29);
+  float n = fine + (coarse - fine) * (1.0 - roughness) * 0.6;
+  return (n - 0.5) * 2.0;
+}
+float vignetteShape(vec2 px) {
+  vec2 q = abs(((px + 0.5) / u_outSize - 0.5) * 2.0);
+  float aspect = u_outSize.x / u_outSize.y;
+  float ax = 1.0 + (aspect - 1.0) * max(0.0, u_vigRoundness);
+  float power = u_vigRoundness < 0.0 ? 2.0 - u_vigRoundness * 6.0 : 2.0;
+  float corner = pow(pow(ax, power) + 1.0, 1.0 / power);
+  float d = pow(pow(q.x * ax, power) + pow(q.y, power), 1.0 / power) / corner;
+  float start = 0.15 + u_vigMidpoint * 0.75;
+  float width = 0.05 + u_vigFeather * 0.6;
+  return smoothstep1(start - width * 0.5, start + width * 0.5, d);
+}
+
+void main() {
+  vec2 px = floor(gl_FragCoord.xy);
+  vec3 rgb = texelFetch(u_img, ivec2(px), 0).rgb;
+
+  if (u_sharpAmount > 0.0) {
+    float l = luma(rgb);
+    float d = l - sampleDownsampled(u_sharpPlane, u_sharpFactor, px);
+    d *= u_sharpDetail + (1.0 - u_sharpDetail) / (1.0 + abs(d) * 30.0);
+    float mask = 1.0;
+    if (u_sharpMasking > 0.0) {
+      float gx = sampleDownsampled(u_sharpPlane, u_sharpFactor, px + vec2(1.0, 0.0)) - sampleDownsampled(u_sharpPlane, u_sharpFactor, px - vec2(1.0, 0.0));
+      float gy = sampleDownsampled(u_sharpPlane, u_sharpFactor, px + vec2(0.0, 1.0)) - sampleDownsampled(u_sharpPlane, u_sharpFactor, px - vec2(0.0, 1.0));
+      mask = smoothstep1(u_sharpMasking * 0.06, u_sharpMasking * 0.06 + 0.03, length(vec2(gx, gy)));
+    }
+    rgb += d * u_sharpAmount * mask;
+  }
+
+  if (u_vigAmount != 0.0) {
+    float t = vignetteShape(px);
+    float l = luma(rgb);
+    if (u_vigAmount < 0.0) {
+      float k = 1.0 + u_vigAmount * t;
+      k += (1.0 - k) * u_vigHighlights * smoothstep1(0.5, 1.0, l);
+      rgb *= k;
+    } else {
+      rgb += (1.0 - rgb) * (u_vigAmount * t * 0.8);
+    }
+  }
+
+  if (u_grainAmount > 0.0) {
+    float l = luma(rgb);
+    float weight = 0.3 + 0.7 * 4.0 * l * (1.0 - l);
+    rgb += grainNoise(px, u_grainSize, u_grainRoughness) * u_grainAmount * 0.09 * weight;
+  }
+  outColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+}`;
+
+/** Converts encoded working values to the display/output space. Optionally flips Y for canvases. */
+export const DISPLAY_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform float u_toOutput[9];
+uniform bool u_flipY;
+void main() {
+  ivec2 size = textureSize(u_img, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (u_flipY) p.y = size.y - 1 - p.y;
+  vec3 l = decode3(texelFetch(u_img, p, 0).rgb);
+  vec3 o = vec3(
+    u_toOutput[0] * l.r + u_toOutput[1] * l.g + u_toOutput[2] * l.b,
+    u_toOutput[3] * l.r + u_toOutput[4] * l.g + u_toOutput[5] * l.b,
+    u_toOutput[6] * l.r + u_toOutput[7] * l.g + u_toOutput[8] * l.b);
+  outColor = vec4(clamp(encode3(o), 0.0, 1.0), 1.0);
+}`;
