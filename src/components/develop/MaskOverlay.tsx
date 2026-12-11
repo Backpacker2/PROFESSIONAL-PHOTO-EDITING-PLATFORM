@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { conversionMatrix, decode, encode } from "@/modules/develop/color";
-import { brushCost, MAX_BRUSH_COST, strokeCost, type BrushStroke, type LinearComponent, type Mask, type MaskComponent, type RadialComponent } from "@/modules/develop/masks";
+import { brushUsage, strokeFits, type BrushStroke, type LinearComponent, type Mask, type MaskComponent, type RadialComponent } from "@/modules/develop/masks";
 import { imageToOutput, outputToImage } from "@/modules/develop/pipeline/geometry";
 import type { RenderParams } from "@/modules/develop/pipeline/params";
 import { useDevelop } from "@/state/developStore";
@@ -40,7 +40,7 @@ export function MaskOverlay({
   const [cursor, setCursor] = useState<[number, number] | null>(null);
   const drag = useRef<((u: number, v: number) => Mask[]) | null>(null);
   /** The stroke being painted, and the brush work of the photo's other strokes. */
-  const painting = useRef<{ stroke: BrushStroke; lastOut: [number, number]; otherCost: number } | null>(null);
+  const painting = useRef<{ stroke: BrushStroke; lastOut: [number, number]; others: { cost: number; points: number } } | null>(null);
   /** The brush component's strokes before the one being painted. */
   const strokeBase = useRef<BrushStroke[]>([]);
 
@@ -75,7 +75,7 @@ export function MaskOverlay({
     if (p && Math.hypot(out[0] - p.lastOut[0], out[1] - p.lastOut[1]) >= Math.max(2 * k, 0.2 * brushRadiusOut)) {
       e.stopPropagation();
       const next = { ...p.stroke, points: [...p.stroke.points, ...toImage(...out)] };
-      if (p.otherCost + strokeCost(next) > MAX_BRUSH_COST) {
+      if (!strokeFits(p.others, next)) {
         useMaskEdit.getState().setBrushLimit(true);
         return;
       }
@@ -107,11 +107,11 @@ export function MaskOverlay({
     const out = pointerOut(e);
     strokeBase.current = component.strokes;
     const stroke: BrushStroke = { size: brush.size, feather: brush.feather, flow: brush.flow, density: brush.density, erase: brush.erase || e.altKey, points: toImage(...out) };
-    const otherCost = brushCost(useDevelop.getState().settings?.masks ?? []);
-    const limited = otherCost + strokeCost(stroke) > MAX_BRUSH_COST;
+    const others = brushUsage(useDevelop.getState().settings?.masks ?? []);
+    const limited = !strokeFits(others, stroke);
     useMaskEdit.getState().setBrushLimit(limited);
     if (limited) return;
-    painting.current = { stroke, lastOut: out, otherCost };
+    painting.current = { stroke, lastOut: out, others };
     changeMasks(withStroke(stroke));
   };
 

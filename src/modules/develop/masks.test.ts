@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { decode, luma } from "./color";
 import { migrateEditDocument, createEditDocument } from "./editDocument";
-import { brushCost, defaultLocalAdjustments, MAX_BRUSH_COST, MAX_BRUSH_SIZE, newComponent, newMask, sanitizeMasks, type BrushComponent, type Mask, type MaskComponent } from "./masks";
-import { rasterizeBrush, rasterizeBrushUncached } from "./pipeline/brushRaster";
+import { brushUsage, defaultLocalAdjustments, MAX_BRUSH_COST, MAX_BRUSH_SIZE, newComponent, newMask, sanitizeMasks, type BrushComponent, type Mask, type MaskComponent } from "./masks";
+import { beginBrushFrame, rasterizeBrush, rasterizeBrushUncached } from "./pipeline/brushRaster";
 import { renderCpu } from "./pipeline/cpuRenderer";
 import { createImage, type FloatImage } from "./pipeline/image";
 import { combineWeight, componentParams, componentWeight, COMPONENT_MODE_IDS } from "./pipeline/maskOps";
@@ -137,6 +137,62 @@ describe("brush rasterisation", () => {
     expect(performance.now() - start).toBeLessThan(200); // a rebuild would take seconds
   });
 
+  /** A horizontal stroke across the image at height v, with points every `step`. */
+  const line = (v: number, size = 0.04, step = 0.01) => ({
+    size,
+    feather: 0.5,
+    flow: 1,
+    density: 1,
+    erase: false,
+    points: Array.from({ length: Math.round(0.8 / step) + 1 }, (_, k) => [0.1 + k * step, v]).flat(),
+  });
+
+  it("keeps every brush part of a frame cached, however many there are", () => {
+    // More parts than the memory budget holds (a square photo: 1024×1024 planes).
+    const square: [number, number] = [1, 1];
+    const parts: BrushComponent[] = Array.from({ length: 24 }, (_, p) => ({
+      id: `part-${p}`,
+      type: "brush",
+      mode: "add",
+      invert: false,
+      strokes: Array.from({ length: 5 }, (_, i) => line(0.1 + ((p * 5 + i) % 40) * 0.02)),
+    }));
+    const frame = () => {
+      beginBrushFrame();
+      return parts.map((c) => rasterizeBrush(structuredClone(c), square).version);
+    };
+    const first = frame();
+    const start = performance.now();
+    for (let n = 0; n < 5; n++) expect(frame()).toEqual(first);
+    expect(performance.now() - start).toBeLessThan(200); // rebuilding 24 parts per frame takes seconds
+  });
+
+  it("undoing the stroke being painted needs no rebuild; painting in another part keeps both correct", () => {
+    const a: BrushComponent = { id: "undo-a", type: "brush", mode: "add", invert: false, strokes: Array.from({ length: 40 }, (_, i) => line(0.1 + i * 0.02)) };
+    const b: BrushComponent = { id: "undo-b", type: "brush", mode: "add", invert: false, strokes: [line(0.5, 0.08)] };
+    rasterizeBrush(a, ASPECT);
+    rasterizeBrush(b, ASPECT);
+    // Paint a new stroke in a, point by point.
+    const extra = { ...line(0.33, 0.06), erase: true };
+    for (let n = 2; n <= extra.points.length; n += 10) {
+      rasterizeBrush(structuredClone({ ...a, strokes: [...a.strokes, { ...extra, points: extra.points.slice(0, n) }] }), ASPECT);
+    }
+    const painted = rasterizeBrush(structuredClone({ ...a, strokes: [...a.strokes, extra] }), ASPECT);
+    expect(Array.from(painted.plane.data)).toEqual(Array.from(rasterizeBrushUncached({ ...a, strokes: [...a.strokes, extra] }, ASPECT).data));
+    // Undo: back to the 40 strokes, without redrawing them.
+    const start = performance.now();
+    const undone = rasterizeBrush(structuredClone(a), ASPECT);
+    expect(performance.now() - start).toBeLessThan(20);
+    expect(undone.version).not.toBe(painted.version);
+    expect(Array.from(undone.plane.data)).toEqual(Array.from(rasterizeBrushUncached(a, ASPECT).data));
+    // Redo, then paint in b (a's stroke gets folded into its base): both stay correct.
+    rasterizeBrush(structuredClone({ ...a, strokes: [...a.strokes, extra] }), ASPECT);
+    const b2 = { ...b, strokes: [...b.strokes, line(0.7)] };
+    expect(Array.from(rasterizeBrush(structuredClone(b2), ASPECT).plane.data)).toEqual(Array.from(rasterizeBrushUncached(b2, ASPECT).data));
+    const a2 = { ...a, strokes: [...a.strokes, extra] };
+    expect(Array.from(rasterizeBrush(structuredClone(a2), ASPECT).plane.data)).toEqual(Array.from(rasterizeBrushUncached(a2, ASPECT).data));
+  });
+
   it("rebuilds when an earlier stroke changes (e.g. after undo)", () => {
     const a: BrushComponent = { id: "b2", type: "brush", mode: "add", invert: false, strokes: [{ size: 0.05, feather: 0, flow: 1, density: 1, erase: false, points: [0.2, 0.2] }] };
     const before = rasterizeBrush(a, ASPECT);
@@ -223,7 +279,7 @@ describe("mask data", () => {
       { id: "m", components: [{ id: "c", type: "brush", strokes: Array(50).fill(stroke) }, { id: "c", type: "radial" }] },
       { id: "m", components: [{ id: "c", type: "brush", strokes: [{ size: 0.01, points: [0.5, 0.5] }] }] },
     ]);
-    expect(brushCost(masks)).toBeLessThanOrEqual(MAX_BRUSH_COST);
+    expect(brushUsage(masks).cost).toBeLessThanOrEqual(MAX_BRUSH_COST);
     const brush = masks[0].components[0] as BrushComponent;
     expect(brush.strokes.every((s) => s.size === MAX_BRUSH_SIZE)).toBe(true);
     const ids = [...masks.map((m) => m.id), ...masks.flatMap((m) => m.components.map((c) => c.id))];

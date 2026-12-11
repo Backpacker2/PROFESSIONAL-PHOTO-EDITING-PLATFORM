@@ -55,6 +55,8 @@ export class GlRenderer {
   private pool = new Map<string, Target[]>();
   /** Brush coverage textures by plane version (see maskOps.ComponentParams). */
   private brushes = new Map<string, WebGLTexture>();
+  /** Brush versions drawn by the previous render. */
+  private previousBrushes: ReadonlySet<string> = new Set();
   private inUse: Target[] = [];
   /** Encoded working-space result of the last render. */
   private result: Target | null = null;
@@ -351,10 +353,16 @@ export class GlRenderer {
     return current;
   }
 
-  /** Frees brush planes that the last render no longer drew. */
+  /**
+   * Frees brush planes that neither this render nor the one before drew. Keeping one render of
+   * slack avoids re-uploads when renders alternate (Develop draws a frame without the mask
+   * overlay for the histogram, which can leave out an overlay-only mask).
+   */
   private freeBrushesExcept(used: ReadonlySet<string>): void {
+    const previous = this.previousBrushes;
+    this.previousBrushes = used;
     for (const [version, tex] of this.brushes) {
-      if (!used.has(version)) {
+      if (!used.has(version) && !previous.has(version)) {
         this.gl.deleteTexture(tex);
         this.brushes.delete(version);
       }

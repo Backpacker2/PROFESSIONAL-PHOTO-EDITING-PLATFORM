@@ -52,6 +52,7 @@ test("radial and brush masks adjust only their area, can be moved, painted, undo
   await section.getByLabel("New mask type").selectOption({ label: "Radial gradient" });
   await section.getByTestId("add-mask").click();
   await expect(page.getByTestId("mask-overlay").getByRole("button", { name: "Move radial gradient" })).toBeVisible();
+  await expect(section.getByLabel("Mask name")).toHaveValue("Mask 1");
   await section.getByText("Show the selected mask in red").click(); // measure without the overlay
   const exposure = section.getByTestId("mask-editor").getByRole("slider", { name: /^Exposure/ });
   await exposure.focus();
@@ -80,8 +81,11 @@ test("radial and brush masks adjust only their area, can be moved, painted, undo
   const topBefore = await colorAt(page, 0.6, 0.15);
   await section.getByLabel("New mask type").selectOption({ label: "Brush" });
   await section.getByTestId("add-mask").click();
+  // The editor switches to the new mask once it is stored.
+  await expect(section.getByLabel("Mask name")).toHaveValue("Mask 2");
   await section.getByTestId("mask-editor").getByRole("slider", { name: /^Exposure/ }).focus();
   await page.keyboard.press("End"); // +4 EV
+  await expect(history.locator('[aria-current="step"]')).toContainText("Mask exposure");
   const [x0, y0] = await screenAt(page, 0.4, 0.85);
   const [x1] = await screenAt(page, 0.8, 0.85);
   await page.mouse.move(x0, y0);

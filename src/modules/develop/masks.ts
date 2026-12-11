@@ -115,10 +115,11 @@ export const MAX_STROKE_POINTS = 20000;
 /** Largest brush radius (fraction of the long side). */
 export const MAX_BRUSH_SIZE = 0.3;
 /**
- * Budget for the rasterisation work of all brush strokes of one photo (see strokeCost). Keeps a
- * crafted or runaway edit from freezing the app; normal painting stays far below it.
+ * Budget for the rasterisation work of all brush strokes of one photo (see strokeCost). One unit
+ * takes roughly 10 ms to draw, so drawing everything again (opening the photo, export) stays
+ * around 2–3 s at the limit, even for a crafted edit. Hundreds of normal strokes fit.
  */
-export const MAX_BRUSH_COST = 600;
+export const MAX_BRUSH_COST = 250;
 /** Total brush points of one photo. */
 export const MAX_TOTAL_POINTS = 500_000;
 
@@ -196,11 +197,25 @@ export function strokeCost(s: BrushStroke): number {
   return cost;
 }
 
-/** Total brush work of a mask list (compare with MAX_BRUSH_COST). */
-export function brushCost(masks: readonly Mask[]): number {
+/** Total brush work and points of a mask list (compare with MAX_BRUSH_COST and MAX_TOTAL_POINTS). */
+export function brushUsage(masks: readonly Mask[]): { cost: number; points: number } {
   let cost = 0;
-  for (const m of masks) for (const c of m.components) if (c.type === "brush") for (const s of c.strokes) cost += strokeCost(s);
-  return cost;
+  let points = 0;
+  for (const m of masks) {
+    for (const c of m.components) {
+      if (c.type !== "brush") continue;
+      for (const s of c.strokes) {
+        cost += strokeCost(s);
+        points += s.points.length / 2;
+      }
+    }
+  }
+  return { cost, points };
+}
+
+/** True when `stroke` can be added to a photo whose other strokes use `usage`. */
+export function strokeFits(usage: { cost: number; points: number }, stroke: BrushStroke): boolean {
+  return usage.cost + strokeCost(stroke) <= MAX_BRUSH_COST && usage.points + stroke.points.length / 2 <= MAX_TOTAL_POINTS;
 }
 
 // ---------------------------------------------------------------------------------------------

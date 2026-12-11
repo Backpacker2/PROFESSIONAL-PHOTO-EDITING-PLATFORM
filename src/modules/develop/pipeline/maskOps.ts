@@ -1,6 +1,6 @@
 import { decode, encode, luma, smoothstep, whiteBalanceGains, type Vec3 } from "../color";
 import { isMaskActive, type ComponentMode, type Mask, type MaskComponent } from "../masks";
-import { rasterizeBrush } from "./brushRaster";
+import { beginBrushFrame, rasterizeBrush } from "./brushRaster";
 import { samplePlane, type Plane } from "./image";
 
 /**
@@ -98,6 +98,7 @@ export function localParams(mask: Mask): LocalParams {
  * (`overlayMaskId`, preview only) even while its sliders are still at zero.
  */
 export function buildMaskParams(masks: readonly Mask[] | undefined, aspect: [number, number], overlayMaskId?: string): MaskRenderParams[] {
+  beginBrushFrame(); // brush planes used by this frame stay cached
   return (masks ?? [])
     .filter((m) => isMaskActive(m) || (m.id === overlayMaskId && m.components.length > 0))
     .map((m) => ({
