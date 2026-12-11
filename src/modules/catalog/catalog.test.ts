@@ -268,5 +268,10 @@ describe("batch rename", () => {
     const plan = planRename(photos, "{seq:9999999999}", 1);
     expect(plan[0].to).toBe("0000000001.jpg");
     expect(planRename([photos[0]], "x".repeat(5000))[0].to).toBe(`${"x".repeat(200)}.jpg`);
+    // The limit counts UTF-8 bytes, never splits a character and keeps the extension.
+    const long = planRename([photos[0]], `${"日".repeat(150)}😀.{ext}`)[0].to;
+    expect(long).toBe(`${"日".repeat(66)}.jpg`);
+    expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(204);
+    expect(planRename([photos[0]], `${"a".repeat(199)}😀`)[0].to).toBe(`${"a".repeat(199)}.jpg`);
   });
 });

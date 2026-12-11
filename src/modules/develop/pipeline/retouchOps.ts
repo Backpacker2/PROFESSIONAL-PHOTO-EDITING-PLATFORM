@@ -255,25 +255,27 @@ export function applyRetouch(orig: FloatImage, spots: readonly RetouchSpot[]): F
 const spotKey = (s: RetouchSpot) =>
   `${s.kind}|${s.x}|${s.y}|${s.radius}|${s.feather}|${s.opacity}|${s.sx}|${s.sy}|${s.darken}`;
 
+/** Edge of the tiles patches are cut into, so a patch never grows much beyond what changed. */
+export const PATCH_TILE = 256;
+
 /**
- * Merges overlapping rectangles until none overlap, so each pixel is redrawn once while spots
- * far apart stay separate patches (no union rectangle spanning the whole photo).
+ * Cuts dirty rectangles into PATCH_TILE tiles: one patch per touched tile, covering the dirty
+ * parts inside it. A chain of overlapping spots (a wire across the frame) then yields tiles
+ * along the chain, not one rectangle spanning the photo.
  */
-function mergeOverlapping(rects: Rect[]): Rect[] {
-  const out = rects.slice();
-  for (let merged = true; merged; ) {
-    merged = false;
-    for (let i = 0; i < out.length && !merged; i++) {
-      for (let j = i + 1; j < out.length; j++) {
-        if (!intersect(out[i], out[j])) continue;
-        out[i] = union(out[i], out[j]);
-        out.splice(j, 1);
-        merged = true;
-        break;
+function tilePatches(rects: Rect[]): Rect[] {
+  const tiles = new Map<string, Rect>();
+  for (const r of rects) {
+    for (let ty = Math.floor(r.y0 / PATCH_TILE); ty * PATCH_TILE < r.y1; ty++) {
+      for (let tx = Math.floor(r.x0 / PATCH_TILE); tx * PATCH_TILE < r.x1; tx++) {
+        const part = intersect(r, { x0: tx * PATCH_TILE, y0: ty * PATCH_TILE, x1: (tx + 1) * PATCH_TILE, y1: (ty + 1) * PATCH_TILE });
+        if (!part) continue;
+        const key = `${tx},${ty}`;
+        tiles.set(key, union(tiles.get(key) ?? null, part));
       }
     }
   }
-  return out;
+  return [...tiles.values()];
 }
 
 /**
@@ -306,7 +308,7 @@ export class RetouchPatcher {
     for (let i = start; i < endNew; i++) dirty.push(spotRect(spots[i], width, height));
     this.applied = keys;
     this.appliedSpots = spots.map((s) => ({ ...s }));
-    return mergeOverlapping(dirty.filter((r) => r.x0 < r.x1 && r.y0 < r.y1)).map((rect) => {
+    return tilePatches(dirty.filter((r) => r.x0 < r.x1 && r.y0 < r.y1)).map((rect) => {
       const patch = copyPatch(this.original, rect);
       for (const spot of spots) renderSpot(this.original, patch, spot, rect);
       return patch;

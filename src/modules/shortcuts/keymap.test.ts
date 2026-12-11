@@ -64,6 +64,14 @@ describe("keymap", () => {
     expect(resolveKeymap(overrides)["flag.pick"]).toEqual(["P"]);
   });
 
+  it("a user's own assignment wins over a default added later", () => {
+    // Before the split view shortcut existed, the user gave Y to "rename".
+    const keymap = resolveKeymap({ "photo.rename": ["F2", "Y"] });
+    expect(commandFor(keymap, "Y")).toBe("photo.rename");
+    expect(keymap["develop.splitView"]).toEqual([]);
+    expect(commandFor(resolveKeymap(), "Y")).toBe("develop.splitView");
+  });
+
   it("drops unknown commands and bad values from stored data", () => {
     expect(sanitizeOverrides({ "flag.pick": ["K", "K", 3], nope: ["X"], toString: ["Y"] })).toEqual({ "flag.pick": ["K"] });
     expect(sanitizeOverrides("junk")).toEqual({});

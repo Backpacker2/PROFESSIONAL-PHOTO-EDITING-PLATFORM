@@ -1,4 +1,4 @@
-import { applyNamingTemplate, uniqueNames } from "@/lib/naming";
+import { expandTokens, sanitizeFileName, uniqueNames } from "@/lib/naming";
 import type { Photo } from "./types";
 
 /** Preset templates offered by the rename dialog (tokens: see src/lib/naming.ts). */
@@ -23,7 +23,7 @@ export interface RenamePlan {
  */
 export function planRename(photos: readonly Photo[], template: string, start = 1): RenamePlan[] {
   const names = photos.map((photo, i) => {
-    const named = applyNamingTemplate(template, {
+    const expanded = expandTokens(template, {
       fileName: photo.fileName,
       sequence: start + i,
       captureDate: photo.metadata.captureDate,
@@ -33,9 +33,10 @@ export function planRename(photos: readonly Photo[], template: string, start = 1
     });
     const dot = photo.fileName.lastIndexOf(".");
     const ext = dot > 0 ? photo.fileName.slice(dot + 1).toLowerCase() : "";
-    if (!ext) return named;
-    const base = named.toLowerCase().endsWith(`.${ext}`) ? named.slice(0, -ext.length - 1) : named;
-    return `${base}.${ext}`;
+    if (!ext) return sanitizeFileName(expanded);
+    // The extension is removed before the length limit, so a long name never loses it.
+    const bare = expanded.toLowerCase().endsWith(`.${ext}`) ? expanded.slice(0, -ext.length - 1) : expanded;
+    return `${sanitizeFileName(bare)}.${ext}`;
   });
   return uniqueNames(names).map((to, i) => ({ id: photos[i].id, from: photos[i].fileName, to }));
 }

@@ -22,8 +22,22 @@ export interface NamingContext {
 
 /** Widest {seq:N} padding: wider makes no sense and huge widths would freeze or crash. */
 export const MAX_SEQUENCE_WIDTH = 10;
-/** Longest generated file name (common file systems allow 255 bytes, extension included). */
-export const MAX_NAME_LENGTH = 200;
+/** Longest generated file name in UTF-8 bytes (file systems allow 255, leaving room for an extension). */
+export const MAX_NAME_BYTES = 200;
+
+/** Cuts `text` to at most `maxBytes` of UTF-8, never inside a character. */
+export function truncateUtf8(text: string, maxBytes: number): string {
+  let bytes = 0;
+  let out = "";
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!;
+    const size = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    out += ch;
+  }
+  return out;
+}
 
 function pad(n: number, width: number): string {
   return String(n).padStart(width, "0");
@@ -45,10 +59,8 @@ export function sanitizeFileName(name: string): string {
   const cleaned = name
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_NAME_LENGTH)
     .trim();
-  return cleaned.replace(/^\.+/, "") || "untitled";
+  return truncateUtf8(cleaned, MAX_NAME_BYTES).trim().replace(/^\.+/, "") || "untitled";
 }
 
 /** Replaces the template tokens without any file-name cleaning (used for folder paths). */

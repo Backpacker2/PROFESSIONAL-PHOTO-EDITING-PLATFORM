@@ -110,6 +110,20 @@ test("before/after toggle and split view show the unedited photo with the same c
   await page.keyboard.press("ArrowLeft");
   await expect(divider).toHaveAttribute("aria-valuenow", "78");
 
+  // While the framing is dragged, the before side is hidden instead of being re-rendered every
+  // frame; it comes back with the new framing once the drag is committed.
+  const straighten = page.getByRole("slider", { name: /^Straighten/ });
+  await straighten.scrollIntoViewIfNeeded();
+  const sb = (await straighten.boundingBox())!;
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + sb.width * 0.6, sb.y + sb.height / 2, { steps: 4 });
+  await expect(page.getByTestId("before-canvas")).toBeHidden();
+  await page.mouse.up();
+  await expect(history.locator('[aria-current="step"]')).toContainText("Straighten");
+  await expect(page.getByTestId("before-canvas")).toBeVisible();
+  await expect.poll(() => screenGrey(page, 0.5)).toBeLessThan(140);
+
   // An edit while split updates the after side only.
   await page.getByRole("slider", { name: /^Exposure/ }).focus();
   await page.keyboard.press("Home");

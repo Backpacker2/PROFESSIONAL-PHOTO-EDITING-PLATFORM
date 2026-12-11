@@ -90,9 +90,18 @@ export function formatCombo(combo: string, mac = false): string {
     .join(mac ? "" : "+");
 }
 
+/**
+ * The combinations of every command. A user's own assignment wins over a default: a default
+ * combination that the user gave to another command is dropped (this matters when a new version
+ * adds a default the user had already taken).
+ */
 export function resolveKeymap(overrides: KeymapOverrides = {}): Keymap {
+  const claimed = new Set(SHORTCUT_IDS.flatMap((id) => (Array.isArray(overrides[id]) ? overrides[id]! : [])));
   return Object.fromEntries(
-    SHORTCUT_IDS.map((id) => [id, Array.isArray(overrides[id]) ? [...overrides[id]!] : [...SHORTCUT_ACTIONS[id].defaults]]),
+    SHORTCUT_IDS.map((id) => [
+      id,
+      Array.isArray(overrides[id]) ? [...overrides[id]!] : SHORTCUT_ACTIONS[id].defaults.filter((combo) => !claimed.has(combo)),
+    ]),
   ) as Keymap;
 }
 

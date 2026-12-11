@@ -4,7 +4,7 @@ import { renderCpu } from "./pipeline/cpuRenderer";
 import type { FloatImage } from "./pipeline/image";
 import { buildRenderParams } from "./pipeline/params";
 import { defaultSettings, PHOTO_SPECIFIC_GROUPS, sanitizeSettingsPatch, SETTINGS_GROUPS } from "./settings";
-import { applyRetouch, findSpotSource, RetouchPatcher, retouchStats, type Patch } from "./pipeline/retouchOps";
+import { applyRetouch, findSpotSource, PATCH_TILE, RetouchPatcher, retouchStats, type Patch } from "./pipeline/retouchOps";
 import { MAX_RETOUCH_AREA, newSpot, retouchArea, sanitizeRetouch, type RetouchSpot } from "./retouch";
 
 const W = 200;
@@ -102,13 +102,15 @@ describe("retouch spots", () => {
     expect(patch.data.length).toBe((patch.x1 - patch.x0) * (patch.y1 - patch.y0) * 4);
   });
 
-  it("spots far apart become separate small patches; overlapping ones are merged", () => {
-    const patcher = new RetouchPatcher(blemished);
-    const spot = (id: string, x: number, y: number) => newSpot("clone", id, x / W, y / H, 4 / W, (x + 12) / W, y / H);
-    const patches = patcher.update([spot("a", 10, 10), spot("b", 180, 100), spot("c", 14, 12)]);
-    expect(patches).toHaveLength(2);
+  it("patches cover only the changed areas, even for a chain of overlapping spots across the photo", () => {
+    const big: FloatImage = { width: 2560, height: 1700, data: new Float32Array(2560 * 1700 * 4).fill(0.4) };
+    const patcher = new RetouchPatcher(big);
+    // A diagonal chain of 200 overlapping spots (removing a wire), radius 10 px.
+    const chain = Array.from({ length: 200 }, (_, i) => newSpot("clone", `w${i}`, (20 + i * 12.5) / 2560, (20 + i * 8) / 1700, 10 / 2560, (40 + i * 12.5) / 2560, (20 + i * 8) / 1700));
+    const patches = patcher.update(chain);
     const area = patches.reduce((sum, p) => sum + (p.x1 - p.x0) * (p.y1 - p.y0), 0);
-    expect(area).toBeLessThan(200); // a union rectangle would span 180 × 100 pixels
+    expect(area).toBeLessThan(0.15 * 2560 * 1700); // one bounding patch would be the whole image
+    for (const p of patches) expect(Math.max(p.x1 - p.x0, p.y1 - p.y0)).toBeLessThanOrEqual(PATCH_TILE);
   });
 
   it("heals a large spot from a coarse correction grid, not a kernel sum per pixel", () => {

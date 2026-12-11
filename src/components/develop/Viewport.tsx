@@ -73,6 +73,15 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const setSplitPosition = useView((s) => s.setSplitPosition);
   /** The split view is set aside while a preset preview is shown. */
   const splitShown = splitView && !preview;
+  /**
+   * The before side follows the committed crop and geometry: while one of them is being dragged
+   * it is hidden instead of being rendered again every frame (which would also make the shared
+   * renderer redo every healing spot twice per frame).
+   */
+  const committed = useDevelop((s) => s.doc?.settings ?? null);
+  const framingCommitted =
+    !!settings && !!committed && deepEqual(settings.crop, committed.crop) && deepEqual(settings.geometry, committed.geometry);
+  const [beforeReady, setBeforeReady] = useState(false);
 
   // Create the renderer for the canvas React owns.
   useEffect(() => {
@@ -150,7 +159,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       const ctx = useDevelop.getState().renderContext(r.sourceSize[0], r.sourceSize[1]);
       if (!ctx) return;
       try {
-        if (splitShown) renderBefore(r, ctx);
+        if (splitShown && framingCommitted) renderBefore(r, ctx);
         const shown = showBefore ? beforeSettings(settings, source.isRaw) : (preview?.settings ?? settings);
         const editing = shown === settings;
         const params = buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx);
@@ -190,6 +199,10 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       const before = beforeSettings(settings, source.isRaw);
       const key = { image: source.image, settings: JSON.stringify(before) };
       if (beforeKey.current?.image === key.image && beforeKey.current.settings === key.settings) return;
+      // Nothing stale may stay visible if this render fails (it could even be another photo).
+      beforeKey.current = null;
+      setBeforeReady(false);
+      canvas.width = 0;
       r.render(buildRenderParams(before, ctx));
       const pixels = r.readPixels();
       const context = canvas.getContext("2d");
@@ -198,8 +211,9 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       canvas.height = pixels.height;
       context.putImageData(new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height), 0, 0);
       beforeKey.current = key;
+      setBeforeReady(true);
     }
-  }, [source, settings, preview, showBefore, splitShown, setHistogram, captureRequest, overlayMaskId, readCleanPixels]);
+  }, [source, settings, preview, showBefore, splitShown, framingCommitted, setHistogram, captureRequest, overlayMaskId, readCleanPixels]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
   // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
@@ -334,7 +348,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         <canvas
           ref={beforeCanvasRef}
           data-testid="before-canvas"
-          className={`pointer-events-none absolute left-0 top-0 origin-top-left ${splitShown && status === "ready" && !message ? "" : "hidden"}`}
+          className={`pointer-events-none absolute left-0 top-0 origin-top-left ${splitShown && framingCommitted && beforeReady && status === "ready" && !message ? "" : "hidden"}`}
           style={{
             width,
             height,
