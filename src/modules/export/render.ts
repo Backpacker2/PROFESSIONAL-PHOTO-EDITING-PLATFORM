@@ -1,0 +1,99 @@
+import { analyzeImage } from "@/modules/develop/auto";
+import { GlRenderer } from "@/modules/develop/gl/glRenderer";
+import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
+import { downscaleImage } from "@/modules/develop/pipeline/convert";
+import type { FloatImage } from "@/modules/develop/pipeline/image";
+import { buildRenderParams, type RenderContext } from "@/modules/develop/pipeline/params";
+import type { DevelopSettings } from "@/modules/develop/settings";
+import type { Photo } from "@/modules/catalog/types";
+import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
+import { encodedWorkingToLinear } from "./output";
+import { resample, targetSize, type ResizeOptions } from "./resize";
+
+/**
+ * Renders a photo with its develop settings for export (browser only).
+ *
+ * The source is decoded at the resolution the export needs (full size, or twice the target
+ * size when downsizing, so the final Lanczos step still has detail to work with). The develop
+ * pipeline runs on the GPU when it can and on the CPU otherwise; both produce the same result
+ * (see tests/browser/engine.spec.ts). The result is resampled in linear light.
+ */
+
+export interface RenderedForExport {
+  /** Linear Rec.2020 working-space image at the final export size. */
+  image: FloatImage;
+  renderer: "webgl" | "cpu";
+}
+
+/** Long side of the source needed to render an output of `scale` × the full-size output. */
+export function sourceSizeForScale(fullLongSide: number, scale: number): number {
+  // Render at twice the target (but never above full size) and finish with Lanczos.
+  const renderScale = Math.min(1, scale * 2);
+  return renderScale >= 1 ? Infinity : Math.ceil(fullLongSide * renderScale);
+}
+
+function renderOnGpu(source: FloatImage, proxy: FloatImage, params: ReturnType<typeof buildRenderParams>): FloatImage {
+  const renderer = new GlRenderer(new OffscreenCanvas(1, 1));
+  try {
+    renderer.setSource(source, proxy);
+    renderer.render(params);
+    return renderer.readEncodedWorking();
+  } finally {
+    renderer.dispose();
+  }
+}
+
+export async function renderForExport(
+  photo: Photo,
+  original: Blob,
+  settings: DevelopSettings,
+  resize: ResizeOptions,
+  options: { allowGpu?: boolean; signal?: AbortSignal } = {},
+): Promise<RenderedForExport> {
+  const isRaw = photo.kind === "raw";
+  const sizeKnown = photo.width > 0 && photo.height > 0;
+
+  // Downsizing exports decode a smaller source; that needs the final size before decoding.
+  let scale = 1;
+  if (sizeKnown) {
+    const full = buildRenderParams(settings, { isRaw, srcWidth: photo.width, srcHeight: photo.height, fullWidth: photo.width, fullHeight: photo.height });
+    scale = targetSize(full.outWidth, full.outHeight, resize)[0] / full.outWidth;
+  }
+  const decoded = await decodeForDevelop(original, photo.kind, sourceSizeForScale(Math.max(photo.width, photo.height), scale));
+  options.signal?.throwIfAborted();
+  const source = decoded.image;
+  const fullWidth = sizeKnown ? photo.width : decoded.fullWidth;
+  const fullHeight = sizeKnown ? photo.height : decoded.fullHeight;
+  const full = buildRenderParams(settings, { isRaw, srcWidth: fullWidth, srcHeight: fullHeight, fullWidth, fullHeight });
+  const [width, height] = targetSize(full.outWidth, full.outHeight, resize);
+  const proxy = downscaleImage(source, DEVELOP_PREVIEW_SIZE);
+  const analysis = analyzeImage(proxy);
+  const ctx: RenderContext = {
+    isRaw,
+    srcWidth: source.width,
+    srcHeight: source.height,
+    fullWidth,
+    fullHeight,
+    autoWhiteBalance: analysis.whiteBalance,
+    autoCa: analysis.lateralCa,
+  };
+  const params = buildRenderParams(settings, ctx);
+  options.signal?.throwIfAborted();
+
+  let encoded: FloatImage | null = null;
+  let renderer: RenderedForExport["renderer"] = "cpu";
+  if (options.allowGpu !== false && typeof OffscreenCanvas !== "undefined") {
+    try {
+      encoded = renderOnGpu(source, proxy, params);
+      renderer = "webgl";
+    } catch (error) {
+      // No WebGL2/float support, or the image exceeds the GPU limits: the CPU path is exact too.
+      console.warn("Export falls back to the CPU renderer:", error);
+    }
+  }
+  encoded ??= renderCpu({ source, params, proxy });
+  options.signal?.throwIfAborted();
+
+  const linear = encodedWorkingToLinear(encoded);
+  return { image: resample(linear, width, height), renderer };
+}

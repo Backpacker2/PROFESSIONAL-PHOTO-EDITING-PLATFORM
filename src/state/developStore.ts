@@ -18,14 +18,11 @@ import {
 } from "@/modules/develop/settings";
 import { getEdit, getOriginal, putEdit } from "@/modules/catalog/repository";
 import type { Photo } from "@/modules/catalog/types";
-import { decodeForDevelop } from "@/modules/import/decode";
+import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
 import { applyPreset } from "@/modules/presets/apply";
 import type { Preset } from "@/modules/presets/types";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
-
-/** Long-side size of the image decoded for on-screen editing. */
-export const DEVELOP_PREVIEW_SIZE = 2560;
 
 export interface DevelopSource {
   image: FloatImage;

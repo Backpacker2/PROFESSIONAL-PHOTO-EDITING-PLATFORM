@@ -4,6 +4,7 @@ import { canRedo, canUndo } from "@/modules/develop/editDocument";
 import { useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
 import { Button, IconButton } from "../ui/Button";
+import { exportSelection } from "./photoActions";
 
 /** Application bar: module switch, import, undo/redo and panel toggles. */
 export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void }) {
@@ -38,6 +39,9 @@ export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void 
       </nav>
       <Button icon="import" onClick={onImport} data-testid="open-import">
         Import
+      </Button>
+      <Button icon="export" onClick={exportSelection} disabled={!activeId} data-testid="open-export" title="Export (Ctrl+Shift+E)">
+        Export
       </Button>
       <div className="ml-auto flex items-center gap-0.5">
         {activeModule === "develop" && (

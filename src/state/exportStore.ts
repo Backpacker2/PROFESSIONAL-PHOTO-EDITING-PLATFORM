@@ -1,0 +1,224 @@
+"use client";
+
+import { zipSync } from "fflate";
+import { create } from "zustand";
+import { createId } from "@/lib/id";
+import { uniqueNames } from "@/lib/naming";
+import { getEdit, getOriginal, getValue, setValue } from "@/modules/catalog/repository";
+import type { Photo } from "@/modules/catalog/types";
+import { defaultSettingsFor } from "@/modules/develop/settings";
+import { exportFileName, exportPhoto } from "@/modules/export/exportPhoto";
+import { normalizeExportSettings, type ExportPreset, type ExportSettings } from "@/modules/export/settings";
+import { downloadBlob } from "@/lib/download";
+import { useCatalog } from "./catalogStore";
+import { getDb } from "./db";
+
+/**
+ * Export queue. Jobs run one at a time, photo by photo, and can be cancelled. Files go to a
+ * folder chosen with the File System Access API where the browser supports it, otherwise
+ * to a download (one file, or a ZIP for several).
+ */
+
+const PRESETS_KEY = "export.presets";
+const LAST_SETTINGS_KEY = "export.lastSettings";
+
+export type ExportDestination = { kind: "download" } | { kind: "folder"; handle: FileSystemDirectoryHandle };
+
+export interface ExportFailure {
+  photoId: string;
+  fileName: string;
+  error: string;
+}
+
+export interface ExportJob {
+  id: string;
+  photoIds: string[];
+  settings: ExportSettings;
+  destinationLabel: string;
+  status: "queued" | "running" | "done" | "cancelled" | "failed";
+  done: number;
+  failures: ExportFailure[];
+  /** Set when the whole job failed (e.g. the ZIP could not be written). */
+  error?: string;
+}
+
+interface ExportState {
+  /** Photos the export dialog is open for, or null when it is closed. */
+  dialogPhotoIds: string[] | null;
+  jobs: ExportJob[];
+  userPresets: ExportPreset[];
+  lastSettings: ExportSettings | null;
+  loaded: boolean;
+
+  openDialog(photoIds: string[]): void;
+  closeDialog(): void;
+  load(): Promise<void>;
+  savePreset(name: string, settings: ExportSettings): Promise<ExportPreset>;
+  deletePreset(id: string): Promise<void>;
+  start(photoIds: string[], settings: ExportSettings, destination: ExportDestination): string;
+  cancel(jobId: string): void;
+  dismiss(jobId: string): void;
+}
+
+const controllers = new Map<string, AbortController>();
+const destinations = new Map<string, ExportDestination>();
+/** Promise of the job running now; the next job waits for it. */
+let queueTail: Promise<void> = Promise.resolve();
+
+/** True when the browser can write into a folder the user picks (Chromium desktop). */
+export function canExportToFolder(): boolean {
+  return typeof window !== "undefined" && "showDirectoryPicker" in window;
+}
+
+/** A file name not yet used in the folder: "name.jpg", then "name-2.jpg", … */
+async function freeName(dir: FileSystemDirectoryHandle, name: string): Promise<string> {
+  const dot = name.lastIndexOf(".");
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? name : `${base}-${n}${ext}`;
+    try {
+      await dir.getFileHandle(candidate);
+    } catch {
+      return candidate;
+    }
+  }
+}
+
+async function writeToFolder(dir: FileSystemDirectoryHandle, name: string, blob: Blob): Promise<void> {
+  const handle = await dir.getFileHandle(await freeName(dir, name), { create: true });
+  const writable = await handle.createWritable();
+  await writable.write(blob);
+  await writable.close();
+}
+
+export const useExport = create<ExportState>((set, get) => {
+  const update = (id: string, change: Partial<ExportJob> | ((job: ExportJob) => Partial<ExportJob>)) =>
+    set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...(typeof change === "function" ? change(j) : change) } : j)) }));
+
+  async function run(jobId: string): Promise<void> {
+    const job = get().jobs.find((j) => j.id === jobId);
+    const controller = controllers.get(jobId);
+    const destination = destinations.get(jobId);
+    if (!job || !controller || !destination || controller.signal.aborted) return;
+    update(jobId, { status: "running" });
+
+    const db = await getDb();
+    const byId = new Map(useCatalog.getState().photos.map((p) => [p.id, p]));
+    const photos = job.photoIds.map((id) => byId.get(id)).filter((p): p is Photo => p !== undefined);
+    const names = uniqueNames(photos.map((p, i) => exportFileName(p, job.settings, i + 1)));
+    const files: Record<string, Uint8Array> = {};
+    let written = 0;
+
+    for (const [i, photo] of photos.entries()) {
+      if (controller.signal.aborted) break;
+      try {
+        const original = await getOriginal(db, photo);
+        if (!original) throw new Error("The original file is missing from the catalog.");
+        const develop = (await getEdit(db, photo.id))?.settings ?? defaultSettingsFor(photo.kind === "raw");
+        const file = await exportPhoto(photo, original, develop, job.settings, i + 1, { signal: controller.signal });
+        if (destination.kind === "folder") await writeToFolder(destination.handle, names[i], file.blob);
+        else if (photos.length === 1) downloadBlob(file.blob, names[i]);
+        else files[names[i]] = new Uint8Array(await file.blob.arrayBuffer());
+        written++;
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        const message = (error as Error).message || String(error);
+        update(jobId, (j) => ({ failures: [...j.failures, { photoId: photo.id, fileName: photo.fileName, error: message }] }));
+      }
+      update(jobId, { done: i + 1 });
+    }
+
+    if (controller.signal.aborted) {
+      update(jobId, { status: "cancelled" });
+      return;
+    }
+    if (destination.kind === "download" && photos.length > 1 && written > 0) {
+      try {
+        // Images are already compressed: store them without deflating again.
+        const zip = zipSync(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, [bytes, { level: 0 }]])));
+        downloadBlob(new Blob([zip as Uint8Array<ArrayBuffer>], { type: "application/zip" }), `export-${new Date().toISOString().slice(0, 10)}.zip`);
+      } catch (error) {
+        update(jobId, { status: "failed", error: (error as Error).message || String(error) });
+        return;
+      }
+    }
+    update(jobId, (j) => ({ status: written === 0 && j.failures.length > 0 ? "failed" : "done" }));
+  }
+
+  return {
+    dialogPhotoIds: null,
+    jobs: [],
+    userPresets: [],
+    lastSettings: null,
+    loaded: false,
+
+    openDialog(photoIds) {
+      if (photoIds.length === 0) return;
+      // The dialog starts from the last used settings, so they must be loaded first.
+      const loading = get().loaded ? Promise.resolve() : get().load();
+      void loading.catch(() => undefined).then(() => set({ dialogPhotoIds: photoIds }));
+    },
+    closeDialog: () => set({ dialogPhotoIds: null }),
+
+    async load() {
+      const db = await getDb();
+      const presets = (await getValue<ExportPreset[]>(db, PRESETS_KEY)) ?? [];
+      const last = await getValue<Partial<ExportSettings>>(db, LAST_SETTINGS_KEY);
+      set({
+        userPresets: presets.map((p) => ({ ...p, builtIn: false, settings: normalizeExportSettings(p.settings) })),
+        lastSettings: last ? normalizeExportSettings(last) : null,
+        loaded: true,
+      });
+    },
+
+    async savePreset(name, settings) {
+      const preset: ExportPreset = { id: createId(), name, settings: normalizeExportSettings(settings) };
+      const userPresets = [...get().userPresets, preset];
+      await setValue(await getDb(), PRESETS_KEY, userPresets);
+      set({ userPresets });
+      return preset;
+    },
+
+    async deletePreset(id) {
+      const userPresets = get().userPresets.filter((p) => p.id !== id);
+      await setValue(await getDb(), PRESETS_KEY, userPresets);
+      set({ userPresets });
+    },
+
+    start(photoIds, settings, destination) {
+      const id = createId();
+      const job: ExportJob = {
+        id,
+        photoIds,
+        settings: normalizeExportSettings(settings),
+        destinationLabel: destination.kind === "folder" ? destination.handle.name : "Downloads",
+        status: "queued",
+        done: 0,
+        failures: [],
+      };
+      controllers.set(id, new AbortController());
+      destinations.set(id, destination);
+      set((s) => ({ jobs: [...s.jobs, job], lastSettings: job.settings }));
+      void getDb().then((db) => setValue(db, LAST_SETTINGS_KEY, job.settings)).catch(() => undefined);
+      queueTail = queueTail
+        .then(() => run(id))
+        .catch((error) => update(id, { status: "failed", error: (error as Error).message || String(error) }))
+        .finally(() => {
+          controllers.delete(id);
+          destinations.delete(id);
+        });
+      return id;
+    },
+
+    cancel(jobId) {
+      controllers.get(jobId)?.abort();
+      const job = get().jobs.find((j) => j.id === jobId);
+      if (job?.status === "queued") update(jobId, { status: "cancelled" });
+    },
+
+    dismiss(jobId) {
+      set((s) => ({ jobs: s.jobs.filter((j) => j.id !== jobId || j.status === "running" || j.status === "queued") }));
+    },
+  };
+});

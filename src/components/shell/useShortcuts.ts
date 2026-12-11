@@ -5,16 +5,24 @@ import type { Photo } from "@/modules/catalog/types";
 import { SETTINGS_GROUPS } from "@/modules/develop/settings";
 import { pasteSettings, useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
-import { setFlag, setLabel, setRating, trashOrRestore, virtualCopy } from "./photoActions";
+import { exportSelection, setFlag, setLabel, setRating, trashOrRestore, virtualCopy } from "./photoActions";
 
 const LABEL_KEYS = { "6": "red", "7": "yellow", "8": "green", "9": "blue" } as const;
 
 /** Groups copied by Ctrl+Shift+C: everything except the photo-specific crop and geometry. */
 const QUICK_COPY_GROUPS = SETTINGS_GROUPS.map((g) => g.id).filter((id) => id !== "crop" && id !== "geometry");
 
-function isTyping(target: EventTarget | null): boolean {
+const NON_TEXT_INPUTS = new Set(["range", "checkbox", "radio", "button", "color", "file"]);
+
+/**
+ * True when the focused control handles this key itself. Text fields own every key; sliders
+ * and checkboxes own plain keys (arrows, digits) but leave Ctrl/Cmd shortcuts to the app.
+ */
+function controlOwnsKey(target: EventTarget | null, e: KeyboardEvent): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+  if (target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
+  if (target instanceof HTMLInputElement) return !NON_TEXT_INPUTS.has(target.type) || !(e.ctrlKey || e.metaKey);
+  return false;
 }
 
 /** The keyboard shortcuts, as listed in the shortcuts dialog. Keep in sync with the handler below. */
@@ -34,6 +42,7 @@ export const SHORTCUTS: ReadonlyArray<[string, string]> = [
   ["Ctrl+Z / Ctrl+Shift+Z", "Undo / redo (Develop)"],
   ["\\", "Before / after (Develop)"],
   ["Ctrl+Shift+C / Ctrl+Shift+V", "Copy settings (Develop) / paste onto the selection"],
+  ["Ctrl+Shift+E", "Export the selection"],
   ["?", "Show this list"],
 ];
 
@@ -47,7 +56,7 @@ export function useShortcuts(photos: Photo[], onOpen: (photo: Photo) => void, on
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTyping(e.target)) return;
+      if (e.defaultPrevented || controlOwnsKey(e.target, e)) return;
       // Modal dialogs own the keyboard.
       if (document.querySelector('[role="dialog"]')) return;
       const { photos, onOpen, onHelp } = latest.current;
@@ -67,6 +76,8 @@ export function useShortcuts(photos: Photo[], onOpen: (photo: Photo) => void, on
         if (view.module === "develop") develop.copySettings(QUICK_COPY_GROUPS);
       } else if (mod && e.shiftKey && key === "v") {
         pasteSettings(view.selection).catch((error) => console.error("Pasting settings failed:", error));
+      } else if (mod && e.shiftKey && key === "e") {
+        exportSelection();
       } else if (mod && key === "a") {
         view.selectAll(photos.map((p) => p.id));
       } else if (mod && key === "'") {

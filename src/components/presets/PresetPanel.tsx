@@ -11,7 +11,7 @@ import { useCatalog } from "@/state/catalogStore";
 import { getDb } from "@/state/db";
 import { useDevelop } from "@/state/developStore";
 import { useSection } from "@/state/panelStore";
-import { downloadBlob } from "../download";
+import { downloadBlob } from "@/lib/download";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";

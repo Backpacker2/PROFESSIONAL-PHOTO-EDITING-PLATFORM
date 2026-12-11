@@ -11,6 +11,11 @@ import { decodeRaw, readRawPreview } from "@/modules/raw/rawDecoder";
 
 export const THUMBNAIL_SIZE = 360;
 export const PREVIEW_SIZE = 1600;
+/**
+ * Long-side size of the image decoded for on-screen editing. Image statistics for the Auto
+ * functions are always measured at this size, so export matches what Develop shows.
+ */
+export const DEVELOP_PREVIEW_SIZE = 2560;
 
 type Canvas2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 

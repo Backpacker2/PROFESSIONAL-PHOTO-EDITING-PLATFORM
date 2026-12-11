@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import type { Photo } from "@/modules/catalog/types";
+import { exportFileName } from "./exportPhoto";
+import { sourceSizeForScale } from "./render";
+import { BUILT_IN_EXPORT_PRESETS, DEFAULT_EXPORT_SETTINGS, effectiveBitDepth, normalizeExportSettings } from "./settings";
+import { watermarkLayout } from "./watermark";
+
+describe("normalizeExportSettings", () => {
+  it("fills missing fields from the defaults", () => {
+    expect(normalizeExportSettings(undefined)).toEqual(DEFAULT_EXPORT_SETTINGS);
+    expect(normalizeExportSettings({ format: "png" }).quality).toBe(DEFAULT_EXPORT_SETTINGS.quality);
+  });
+
+  it("repairs out-of-range and unknown values", () => {
+    const s = normalizeExportSettings({
+      format: "bmp" as never,
+      quality: 500,
+      bitDepth: 12 as never,
+      colorSpace: "prophoto" as never,
+      resize: { mode: "longEdge", value: -5, dontEnlarge: false },
+      watermark: { enabled: true, text: "x", size: 90, opacity: -1, position: "nowhere" as never, color: "red" as never },
+      fileName: "  ",
+    });
+    expect(s.format).toBe("jpeg");
+    expect(s.quality).toBe(100);
+    expect(s.bitDepth).toBe(8);
+    expect(s.colorSpace).toBe("srgb");
+    expect(s.resize).toEqual({ mode: "longEdge", value: 0.01, dontEnlarge: false });
+    expect(s.watermark).toMatchObject({ size: 25, opacity: 0, position: "bottomRight", color: "white" });
+    expect(s.fileName).toBe("{name}");
+  });
+
+  it("keeps every built-in preset valid", () => {
+    for (const p of BUILT_IN_EXPORT_PRESETS) expect(normalizeExportSettings(p.settings)).toEqual(p.settings);
+  });
+});
+
+describe("effectiveBitDepth", () => {
+  it("writes 16 bits only where the format supports it", () => {
+    expect(effectiveBitDepth({ ...DEFAULT_EXPORT_SETTINGS, format: "jpeg", bitDepth: 16 })).toBe(8);
+    expect(effectiveBitDepth({ ...DEFAULT_EXPORT_SETTINGS, format: "tiff", bitDepth: 16 })).toBe(16);
+  });
+});
+
+describe("exportFileName", () => {
+  const photo = {
+    fileName: "IMG_0042.CR2",
+    folder: "2024/Trip",
+    metadata: { model: "EOS R5", captureDate: Date.UTC(2024, 5, 15, 14, 30) },
+  } as Photo;
+
+  it("applies the template and the format's extension", () => {
+    expect(exportFileName(photo, { ...DEFAULT_EXPORT_SETTINGS, fileName: "{date:YYYY-MM-DD}_{seq:3}" }, 7)).toBe("2024-06-15_007.jpg");
+    expect(exportFileName(photo, { ...DEFAULT_EXPORT_SETTINGS, format: "tiff" }, 1)).toBe("IMG_0042.tif");
+  });
+
+  it("keeps the original extension for original files", () => {
+    expect(exportFileName(photo, { ...DEFAULT_EXPORT_SETTINGS, format: "original", fileName: "{camera}-{folder}" }, 1)).toBe("EOS R5-Trip.cr2");
+  });
+});
+
+describe("watermarkLayout", () => {
+  it("places the text with a margin of half its height", () => {
+    expect(watermarkLayout(1000, 500, 200, { size: 10, position: "bottomRight" })).toEqual({ x: 775, y: 425, fontSize: 50 });
+    expect(watermarkLayout(1000, 500, 200, { size: 10, position: "topLeft" })).toEqual({ x: 25, y: 25, fontSize: 50 });
+    expect(watermarkLayout(1000, 500, 200, { size: 10, position: "center" })).toEqual({ x: 400, y: 225, fontSize: 50 });
+  });
+});
+
+describe("sourceSizeForScale", () => {
+  it("decodes at twice the target size when downsizing, and at full size otherwise", () => {
+    expect(sourceSizeForScale(6000, 1)).toBe(Infinity);
+    expect(sourceSizeForScale(6000, 0.6)).toBe(Infinity);
+    expect(sourceSizeForScale(6000, 0.25)).toBe(3000);
+  });
+});

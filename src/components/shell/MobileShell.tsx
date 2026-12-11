@@ -13,6 +13,7 @@ import { PhotoGrid } from "../library/PhotoGrid";
 import { SourcesPanel } from "../library/SourcesPanel";
 import { PresetPanel } from "../presets/PresetPanel";
 import { IconButton } from "../ui/Button";
+import { exportSelection } from "./photoActions";
 import { Icon, type IconName } from "../ui/Icon";
 import type { ShellProps } from "./AppShell";
 
@@ -59,6 +60,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
             <IconButton icon="chevronRight" label="Next photo" onClick={() => onStep(1)} />
             <IconButton icon="undo" label="Undo" disabled={!doc || !canUndo(doc)} onClick={() => void undo()} />
             <IconButton icon="redo" label="Redo" disabled={!doc || !canRedo(doc)} onClick={() => void redo()} />
+            <IconButton icon="export" label="Export" onClick={exportSelection} />
           </>
         ) : (
           <>
@@ -66,6 +68,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
             <span className="text-xs text-faint" data-testid="photo-count">
               {photos.length} photo{photos.length === 1 ? "" : "s"}
             </span>
+            <IconButton icon="export" label="Export" disabled={!activeId} onClick={exportSelection} />
           </>
         )}
       </header>

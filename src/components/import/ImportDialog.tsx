@@ -5,6 +5,7 @@ import type { ImportOptions } from "@/modules/import/importPhotos";
 import { useCatalog } from "@/state/catalogStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { Field } from "../ui/Field";
 import { Icon } from "../ui/Icon";
 import { collectFromDataTransfer, collectFromFileList, type CollectedFiles } from "./collectFiles";
 
@@ -207,16 +208,6 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
         </div>
       )}
     </Dialog>
-  );
-}
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <label className="block space-y-1">
-      <span className="text-dim">{label}</span>
-      {children}
-      {hint && <span className="block text-[10px] text-faint">{hint}</span>}
-    </label>
   );
 }
 

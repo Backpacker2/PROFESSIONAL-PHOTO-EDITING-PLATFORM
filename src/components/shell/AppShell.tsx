@@ -12,6 +12,9 @@ import { MOBILE_QUERY, useMediaQuery } from "../useMediaQuery";
 import { DesktopShell } from "./DesktopShell";
 import { MobileShell } from "./MobileShell";
 import { ShortcutsDialog } from "./ShortcutsDialog";
+import { ExportDialog } from "../export/ExportDialog";
+import { ExportQueue } from "../export/ExportQueue";
+import { useExport } from "@/state/exportStore";
 import { useShortcuts } from "./useShortcuts";
 
 export interface ShellProps {
@@ -38,6 +41,8 @@ export function AppShell() {
   const mobile = useMediaQuery(MOBILE_QUERY);
   const { photos, stackSizes } = useVisiblePhotos();
   /** `undefined` = closed; otherwise the dialog is open (optionally pre-filled by a drop). */
+  const exportIds = useExport((s) => s.dialogPhotoIds);
+  const closeExport = useExport((s) => s.closeDialog);
   const [importing, setImporting] = useState<CollectedFiles | null | undefined>(undefined);
   const [dropping, setDropping] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -75,8 +80,8 @@ export function AppShell() {
   useShortcuts(photos, onOpen, onHelp);
 
   const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
-  /** Drops inside a dialog (e.g. the preset import drop zone) belong to that dialog. */
-  const inDialog = (e: DragEvent) => e.target instanceof Element && e.target.closest('[role="dialog"]') !== null;
+  /** While a modal dialog is open (its backdrop covers the app), drops belong to that dialog. */
+  const inDialog = () => document.querySelector('[aria-modal="true"]') !== null;
   // dragenter/dragleave fire for every child element; a counter tells when the drag left the app.
   const dragDepth = useRef(0);
   const onDrop = async (e: DragEvent) => {
@@ -85,7 +90,7 @@ export function AppShell() {
     e.preventDefault();
     dragDepth.current = 0;
     setDropping(false);
-    if (importing !== undefined || inDialog(e)) return; // dialogs handle drops on their own drop zones
+    if (importing !== undefined || inDialog()) return; // dialogs handle drops on their own drop zones
     setImporting(await collectFromDataTransfer(e.dataTransfer));
   };
 
@@ -109,7 +114,7 @@ export function AppShell() {
       onDragEnter={(e) => {
         if (!hasFiles(e)) return;
         dragDepth.current++;
-        setDropping(importing === undefined && !inDialog(e));
+        setDropping(importing === undefined && !inDialog());
       }}
       onDragOver={(e) => {
         if (hasFiles(e)) e.preventDefault();
@@ -118,6 +123,11 @@ export function AppShell() {
         if (!hasFiles(e)) return;
         dragDepth.current = Math.max(0, dragDepth.current - 1);
         if (dragDepth.current === 0) setDropping(false);
+      }}
+      onDropCapture={() => {
+        // A drop ends the drag even when a dialog's drop zone stops it from bubbling here.
+        dragDepth.current = 0;
+        setDropping(false);
       }}
       onDrop={onDrop}
     >
@@ -129,6 +139,8 @@ export function AppShell() {
       )}
       {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
       {importing !== undefined && <ImportDialog initial={importing ?? undefined} onClose={() => setImporting(undefined)} />}
+      {exportIds && <ExportDialog photoIds={exportIds} onClose={closeExport} />}
+      <ExportQueue />
     </div>
   );
 }

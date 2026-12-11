@@ -1,5 +1,6 @@
 import type { ColorLabel, PickFlag } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
+import { useExport } from "@/state/exportStore";
 import { useView } from "@/state/viewStore";
 
 /**
@@ -18,6 +19,9 @@ export const setFlag = (flag: PickFlag) => useCatalog.getState().update(targetId
 export const setLabel = (label: ColorLabel) =>
   // Pressing the key of the label a photo already has removes it (as in Lightroom).
   useCatalog.getState().update(targetIds(), (p) => ({ colorLabel: p.colorLabel === label ? null : label }));
+
+/** Opens Export Studio for the selection. */
+export const exportSelection = () => useExport.getState().openDialog(targetIds());
 
 /** Moves the selection to the trash, or (inside the trash view) restores it. */
 export async function trashOrRestore(): Promise<void> {
