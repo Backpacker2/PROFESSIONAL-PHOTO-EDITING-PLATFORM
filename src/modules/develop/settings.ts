@@ -7,6 +7,7 @@
  */
 
 import { sanitizeMasks, type Mask } from "./masks";
+import { sanitizeRetouch, type RetouchSpot } from "./retouch";
 
 export const COLOR_BANDS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"] as const;
 export type ColorBand = (typeof COLOR_BANDS)[number];
@@ -209,6 +210,9 @@ export interface DevelopSettings {
 
   /** Local adjustments (see masks.ts), applied in order. */
   masks: Mask[];
+
+  /** Spot healing, cloning and red-eye correction (see retouch.ts), applied in order. */
+  retouch: RetouchSpot[];
 }
 
 /** Identity curve, as Lightroom writes it ("0, 0", "255, 255"). */
@@ -290,6 +294,7 @@ export function defaultSettings(): DevelopSettings {
     geometry: { vertical: 0, horizontal: 0, rotate: 0, scale: 100, aspect: 0, offsetX: 0, offsetY: 0 },
     crop: { left: 0, top: 0, right: 1, bottom: 1, angle: 0, aspect: "original" },
     masks: [],
+    retouch: [],
   };
 }
 
@@ -482,9 +487,11 @@ export const MAX_CURVE_POINTS = 1024;
  */
 export function sanitizeSettingsPatch(input: unknown): DeepPartial<DevelopSettings> {
   const out = (sanitizeAgainst(input, defaultSettings()) as DeepPartial<DevelopSettings> | undefined) ?? {};
-  // Masks are lists of objects, not curves: they have their own validation.
+  // Masks and retouch spots are lists of objects, not curves: they have their own validation.
   delete out.masks;
+  delete out.retouch;
   if (input && typeof input === "object" && Object.hasOwn(input, "masks")) out.masks = sanitizeMasks((input as { masks: unknown }).masks);
+  if (input && typeof input === "object" && Object.hasOwn(input, "retouch")) out.retouch = sanitizeRetouch((input as { retouch: unknown }).retouch);
   return out;
 }
 
@@ -556,13 +563,14 @@ export const SETTINGS_GROUPS = [
   { id: "geometry", label: "Geometry", paths: ["geometry"] },
   { id: "crop", label: "Crop", paths: ["crop"] },
   { id: "masks", label: "Masks", paths: ["masks"] },
+  { id: "retouch", label: "Spot removal", paths: ["retouch"] },
 ] as const;
 
 /**
- * Groups tied to one photo's composition (crop, geometry, mask shapes): left out of presets and
- * quick copy unless the user ticks them.
+ * Groups tied to one photo's composition (crop, geometry, mask shapes, spot positions): left out
+ * of presets and quick copy unless the user ticks them.
  */
-export const PHOTO_SPECIFIC_GROUPS: readonly string[] = ["crop", "geometry", "masks"];
+export const PHOTO_SPECIFIC_GROUPS: readonly string[] = ["crop", "geometry", "masks", "retouch"];
 
 export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
 

@@ -4,6 +4,7 @@ import { lensVignetteGain, mapOutputToSource } from "./geometry";
 import { createImage, createPlane, sampleDownsampled, type FloatImage, type Plane } from "./image";
 import type { RenderParams } from "./params";
 import { combineWeight, componentWeight, localAdjust, maskWeight } from "./maskOps";
+import { applyRetouch } from "./retouchOps";
 import { colorStage, finalStage, linearStage, toneStage } from "./pixelOps";
 
 /**
@@ -227,7 +228,8 @@ export interface CpuRenderInput {
 }
 
 /** Renders the full pipeline on the CPU. */
-export function renderCpu({ source, params: p, proxy }: CpuRenderInput): FloatImage {
+export function renderCpu({ source: original, params: p, proxy }: CpuRenderInput): FloatImage {
+  const source = applyRetouch(original, p.retouch);
   const base = geometryAndLinearPass(source, p);
   const denoised = noiseReductionPass(base, p);
 

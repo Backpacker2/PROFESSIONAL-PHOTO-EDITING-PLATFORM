@@ -38,7 +38,7 @@ npm run test:e2e     # end-to-end tests against a production build
 | `src/components` | User interface: `shell` (desktop/mobile layout, shortcuts), `library`, `develop`, `presets`, `import`, `export`, `workspace`, `workflow`, `ui` (buttons, sliders, dialogs) |
 | `src/state` | UI state (zustand): catalog mirror, develop session, view, panels, workspaces, shortcuts, workflows (library and runner), thumbnails, export queue |
 | `src/lib` | Small shared helpers (ids, TIFF reader and writer, file naming templates, downloads) |
-| `src/modules/develop` | Edit settings, colour science, auto adjustments, local adjustment masks, CPU reference pipeline, WebGL renderer, edit history |
+| `src/modules/develop` | Edit settings, colour science, auto adjustments, local adjustment masks, spot healing/cloning/red-eye, CPU reference pipeline, WebGL renderer, edit history |
 | `src/modules/presets` | Lightroom XMP / DNG / LRTemplate / ZIP import, conversion, compatibility report, own `.pepreset` format |
 | `src/modules/catalog` | Photo library stored in IndexedDB: photos, originals, previews, edits, albums, presets, search |
 | `src/modules/import` | File type detection, metadata (EXIF, CR3), duplicate detection, previews, import orchestration |
@@ -52,5 +52,5 @@ npm run test:e2e     # end-to-end tests against a production build
 | `tests/e2e` | End-to-end tests of the app (desktop and Pixel 7) |
 | `scripts` | Fixture download, copying of runtime files to `public/vendor` |
 
-Modules that are still to come (healing, AI, sync,
+Modules that are still to come (content-aware removal, HDR, panorama, AI, sync,
 billing, Supabase migrations) are listed with their status in [docs/TODO.md](docs/TODO.md).

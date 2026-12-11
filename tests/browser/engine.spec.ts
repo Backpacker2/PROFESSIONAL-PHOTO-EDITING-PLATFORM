@@ -42,6 +42,22 @@ const VARIANTS = {
     geometry: { vertical: 30, horizontal: -20, rotate: 2, scale: 110, aspect: 15, offsetX: 5, offsetY: -5 },
     optics: { distortion: 40, vignetting: 30, caRedCyan: 50, caBlueYellow: -50 },
   },
+  // The GL renderer is reused across variants: these two update its retouched source in place,
+  // and the mask variants after them check that the original comes back.
+  retouch: {
+    retouch: [
+      { id: "s1", kind: "heal", x: 0.3, y: 0.5, radius: 0.06, feather: 30, opacity: 100, sx: 0.6, sy: 0.5, darken: 50 },
+      { id: "s2", kind: "clone", x: 0.7, y: 0.2, radius: 0.05, feather: 50, opacity: 80, sx: 0.2, sy: 0.8, darken: 50 },
+      { id: "s3", kind: "redEye", x: 0.1, y: 0.5, radius: 0.08, feather: 20, opacity: 100, sx: 0.1, sy: 0.5, darken: 70 },
+    ],
+  },
+  retouchMoved: {
+    geometry: { rotate: 3, scale: 105 },
+    retouch: [
+      { id: "s1", kind: "heal", x: 0.35, y: 0.45, radius: 0.06, feather: 30, opacity: 100, sx: 0.6, sy: 0.5, darken: 50 },
+      { id: "s3", kind: "redEye", x: 0.1, y: 0.5, radius: 0.08, feather: 20, opacity: 100, sx: 0.1, sy: 0.5, darken: 70 },
+    ],
+  },
   masks: {
     masks: [
       {
@@ -92,7 +108,7 @@ const VARIANTS = {
 };
 
 /** Variants whose filters downsample at larger sizes (blur pyramid, dark channel). */
-const LARGE_VARIANTS = ["rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
+const LARGE_VARIANTS = ["retouch", "retouchMoved", "rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
 
 async function runCheck(page: import("@playwright/test").Page, variants: object, width: number, height: number) {
   const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));

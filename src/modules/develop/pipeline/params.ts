@@ -11,6 +11,7 @@ import {
 import { resolveEffectiveSettings } from "../profiles";
 import { COLOR_BANDS, type DevelopSettings, type GradeWheel } from "../settings";
 import { buildToneLut } from "../toneLut";
+import type { RetouchSpot } from "../retouch";
 import { buildMaskParams, type MaskRenderParams } from "./maskOps";
 
 /**
@@ -126,6 +127,9 @@ export interface RenderParams {
   masks: MaskRenderParams[];
   /** Source width and height divided by its long side (mask distances use this space). */
   maskAspect: [number, number];
+
+  /** Retouch spots, applied to the source before every other stage (see retouchOps.ts). */
+  retouch: RetouchSpot[];
 }
 
 /** Hue centres of the eight colour bands, in degrees. */
@@ -316,5 +320,6 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
 
     masks: buildMaskParams(s.masks, maskAspect, ctx.overlayMaskId),
     maskAspect,
+    retouch: s.retouch,
   };
 }

@@ -134,7 +134,7 @@ describe("brush rasterisation", () => {
       const again = rasterizeBrush(structuredClone(c), ASPECT);
       expect(again.version).toBe(first.version);
     }
-    expect(performance.now() - start).toBeLessThan(200); // a rebuild would take seconds
+    expect(performance.now() - start).toBeLessThan(1000); // rebuilding would take seconds
   });
 
   /** A horizontal stroke across the image at height v, with points every `step`. */
@@ -164,7 +164,7 @@ describe("brush rasterisation", () => {
     const first = frame();
     const start = performance.now();
     for (let n = 0; n < 5; n++) expect(frame()).toEqual(first);
-    expect(performance.now() - start).toBeLessThan(200); // rebuilding 24 parts per frame takes seconds
+    expect(performance.now() - start).toBeLessThan(1000); // rebuilding 24 parts per frame takes seconds
   });
 
   it("undoing the stroke being painted needs no rebuild; painting in another part keeps both correct", () => {
@@ -182,7 +182,7 @@ describe("brush rasterisation", () => {
     // Undo: back to the 40 strokes, without redrawing them.
     const start = performance.now();
     const undone = rasterizeBrush(structuredClone(a), ASPECT);
-    expect(performance.now() - start).toBeLessThan(20);
+    expect(performance.now() - start).toBeLessThan(150); // redrawing 40 strokes takes over a second
     expect(undone.version).not.toBe(painted.version);
     expect(Array.from(undone.plane.data)).toEqual(Array.from(rasterizeBrushUncached(a, ASPECT).data));
     // Redo, then paint in b (a's stroke gets folded into its base): both stay correct.

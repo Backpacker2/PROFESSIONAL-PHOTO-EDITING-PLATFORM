@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+import { createEditDocument, migrateEditDocument } from "./editDocument";
+import { renderCpu } from "./pipeline/cpuRenderer";
+import type { FloatImage } from "./pipeline/image";
+import { buildRenderParams } from "./pipeline/params";
+import { defaultSettings, PHOTO_SPECIFIC_GROUPS, sanitizeSettingsPatch, SETTINGS_GROUPS } from "./settings";
+import { applyRetouch, findSpotSource, RetouchCanvas } from "./pipeline/retouchOps";
+import { newSpot, sanitizeRetouch, type RetouchSpot } from "./retouch";
+
+const W = 200;
+const H = 120;
+
+function image(fn: (x: number, y: number) => [number, number, number]): FloatImage {
+  const data = new Float32Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const [r, g, b] = fn(x, y);
+      data.set([r, g, b, 1], (y * W + x) * 4);
+    }
+  }
+  return { width: W, height: H, data };
+}
+
+const px = (img: FloatImage, x: number, y: number) => Array.from(img.data.subarray((y * W + x) * 4, (y * W + x) * 4 + 3));
+
+/** Smooth horizontal gradient with a dark blemish of radius 6 px at (60, 60). */
+const background = (x: number) => 0.1 + (x / W) * 0.5;
+const blemished = image((x, y) => {
+  const v = Math.hypot(x + 0.5 - 60, y + 0.5 - 60) < 6 ? 0.02 : background(x);
+  return [v, v * 0.9, v * 0.8];
+});
+
+/** Spot over the blemish (radius 10 px of the 200 px long side), copying from 50 px to the right. */
+const spotAt = (kind: RetouchSpot["kind"], extra: Partial<RetouchSpot> = {}): RetouchSpot => ({
+  ...newSpot(kind, kind, 60 / W, 60 / H, 10 / W, 110 / W, 60 / H),
+  ...extra,
+});
+
+describe("retouch spots", () => {
+  it("clone copies the source area unchanged at full strength", () => {
+    const out = applyRetouch(blemished, [spotAt("clone", { feather: 0 })]);
+    expect(px(out, 60, 60)).toEqual(px(blemished, 110, 60)); // copied from 50 px to the right…
+    expect(px(out, 60, 60)[0]).toBeGreaterThan(background(60) + 0.1); // …so it is too bright here
+    expect(px(out, 60, 75)).toEqual(px(blemished, 60, 75)); // outside the spot: untouched
+  });
+
+  it("heal takes the source texture but matches the brightness of the target's surroundings", () => {
+    const out = applyRetouch(blemished, [spotAt("heal")]);
+    for (const [x, y] of [[60, 60], [55, 58], [66, 63]]) {
+      const [r, g, b] = px(out, x, y);
+      expect(Math.abs(r - background(x))).toBeLessThan(0.01);
+      expect(Math.abs(g - background(x) * 0.9)).toBeLessThan(0.01);
+      expect(Math.abs(b - background(x) * 0.8)).toBeLessThan(0.01);
+    }
+  });
+
+  it("opacity blends with the original", () => {
+    const half = applyRetouch(blemished, [spotAt("clone", { feather: 0, opacity: 50 })]);
+    expect(px(half, 60, 60)[0]).toBeCloseTo((px(blemished, 60, 60)[0] + px(blemished, 110, 60)[0]) / 2, 5);
+  });
+
+  it("red eye neutralises strongly red pixels and leaves skin tones alone", () => {
+    const eye = image((x, y) => (Math.hypot(x + 0.5 - 100, y + 0.5 - 60) < 5 ? [0.6, 0.05, 0.05] : [0.5, 0.35, 0.3]));
+    const out = applyRetouch(eye, [{ ...newSpot("redEye", "r", 100 / W, 60 / H, 12 / W), feather: 0, darken: 0 }]);
+    const [r, g, b] = px(out, 100, 60);
+    expect(r).toBeCloseTo(0.05, 5);
+    expect(g).toBeCloseTo(0.05, 5);
+    expect(b).toBeCloseTo(0.05, 5);
+    expect(px(out, 108, 60)).toEqual(px(eye, 108, 60)); // skin inside the spot: redness too low
+    const dark = applyRetouch(eye, [{ ...newSpot("redEye", "r", 100 / W, 60 / H, 12 / W), feather: 0, darken: 100 }]);
+    expect(px(dark, 100, 60)[1]).toBeCloseTo(0.05 * 0.15, 5);
+  });
+
+  it("updating spots incrementally gives the same image as applying them from scratch", () => {
+    const canvas = new RetouchCanvas(blemished);
+    const a = spotAt("heal");
+    const b = { ...spotAt("clone"), id: "b", x: 70 / W, y: 65 / H };
+    const c = { ...newSpot("redEye", "c", 150 / W, 30 / H, 8 / W) };
+    const steps: RetouchSpot[][] = [[a], [a, b], [a, b, c], [a, { ...b, x: 140 / W }, c], [b, a, c], [a, c], [c], []];
+    expect(canvas.update([])).toBeNull();
+    for (const spots of steps) {
+      canvas.update(spots);
+      expect(Array.from(canvas.image.data)).toEqual(Array.from(applyRetouch(blemished, spots).data));
+    }
+    expect(canvas.image).toBe(blemished);
+    expect(canvas.update([])).toBeNull();
+  });
+
+  it("only redraws the area of the spot that changed", () => {
+    const canvas = new RetouchCanvas(blemished);
+    const a = spotAt("heal");
+    const far = { ...newSpot("clone", "far", 170 / W, 90 / H, 5 / W, 150 / W, 90 / H) };
+    canvas.update([a]);
+    const rect = canvas.update([a, far])!;
+    expect(rect.x0).toBeGreaterThanOrEqual(160);
+    expect(rect.y0).toBeGreaterThanOrEqual(80);
+  });
+
+  it("finds a plain source area next to the spot, avoiding busy areas", () => {
+    // Plain grey with a noisy band below the spot and a blemish at (100, 40).
+    const busy = image((x, y) => {
+      if (Math.hypot(x + 0.5 - 100, y + 0.5 - 40) < 5) return [0.9, 0.9, 0.9];
+      const v = y > 60 ? ((x * 7 + y * 13) % 5) / 5 : 0.3;
+      return [v, v, v];
+    });
+    const { sx, sy } = findSpotSource(busy, 100 / W, 40 / H, 8 / W);
+    const dx = sx * W - 100;
+    const dy = sy * H - 40;
+    expect(Math.hypot(dx, dy)).toBeGreaterThan(16); // does not overlap the spot
+    expect(sy * H + 1.3 * 8).toBeLessThan(60); // stays out of the noisy band
+  });
+
+  it("validates spot lists from untrusted data", () => {
+    const spots = sanitizeRetouch([
+      { id: "a", kind: "heal", x: 5, y: -1, radius: 9, feather: 500, opacity: "x", sx: 0.2 },
+      { id: "a", kind: "clone", x: 0.5, y: 0.5 },
+      { kind: "magic" },
+      null,
+      "spot",
+    ]);
+    expect(spots).toHaveLength(2);
+    expect(spots[0]).toMatchObject({ id: "a", x: 1, y: 0, radius: 0.25, feather: 100, opacity: 100, sx: 0.2, sy: 0 });
+    expect(spots[1].id).not.toBe("a");
+    expect(sanitizeRetouch({ length: 3 })).toEqual([]);
+  });
+
+  it("is part of the settings, the pipeline, settings files and old edit documents", () => {
+    // The pipeline applies the spots to the source: same result as rendering a retouched source.
+    const s = defaultSettings();
+    s.retouch = [spotAt("heal")];
+    const ctx = { isRaw: false, srcWidth: W, srcHeight: H, fullWidth: W, fullHeight: H };
+    const withSpots = renderCpu({ source: blemished, params: buildRenderParams(s, ctx) });
+    const reference = renderCpu({ source: applyRetouch(blemished, s.retouch), params: buildRenderParams(defaultSettings(), ctx) });
+    expect(Array.from(withSpots.data)).toEqual(Array.from(reference.data));
+    expect(Array.from(withSpots.data)).not.toEqual(Array.from(renderCpu({ source: blemished, params: buildRenderParams(defaultSettings(), ctx) }).data));
+
+    expect(sanitizeSettingsPatch({ retouch: [{ kind: "clone", x: 0.1, y: 0.2 }, { kind: "x" }] }).retouch).toHaveLength(1);
+    expect(SETTINGS_GROUPS.some((g) => g.id === "retouch")).toBe(true);
+    expect(PHOTO_SPECIFIC_GROUPS).toContain("retouch"); // not copied into presets by default
+
+    const old = createEditDocument("p1", false) as unknown as { settings: Record<string, unknown> };
+    delete old.settings.retouch;
+    expect(migrateEditDocument(old).settings.retouch).toEqual([]);
+  });
+});

@@ -26,6 +26,7 @@ export const PANELS = {
   geometry: { title: "Geometry", module: "develop" },
   crop: { title: "Crop", module: "develop" },
   masking: { title: "Masking", module: "develop" },
+  healing: { title: "Healing", module: "develop" },
   calibration: { title: "Calibration", module: "develop" },
 } as const satisfies Record<string, { title: string; module: AppModule }>;
 
@@ -66,7 +67,7 @@ export interface Workspace {
   rightWidth: number;
 }
 
-const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "optics", "geometry", "crop", "masking", "calibration"];
+const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "optics", "geometry", "crop", "masking", "healing", "calibration"];
 
 function builtIn(id: string, name: string, w: Partial<Workspace> & Pick<Workspace, "right">): Workspace {
   return {
@@ -103,16 +104,16 @@ export const BUILT_IN_WORKSPACES: Workspace[] = [
     expanded: ["info"],
   }),
   builtIn("portrait", "Portrait", {
-    right: ["info", "histogram", "basic", "masking", "colorMixer", "colorGrading", "detail", "effects", "crop"],
+    right: ["info", "histogram", "basic", "masking", "healing", "colorMixer", "colorGrading", "detail", "effects", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "colorMixer"],
   }),
   builtIn("landscape", "Landscape", {
-    right: ["info", "histogram", "basic", "toneCurve", "masking", "colorMixer", "effects", "detail", "optics", "geometry", "crop"],
+    right: ["info", "histogram", "basic", "toneCurve", "masking", "healing", "colorMixer", "effects", "detail", "optics", "geometry", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "toneCurve"],
   }),
   builtIn("wedding", "Wedding & events", {
     left: ["sources", "presets", "history"],
-    right: ["info", "copyPaste", "histogram", "basic", "colorGrading", "colorMixer", "masking", "crop"],
+    right: ["info", "copyPaste", "histogram", "basic", "colorGrading", "colorMixer", "masking", "healing", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic"],
   }),
   builtIn("blackWhite", "Black & white", {

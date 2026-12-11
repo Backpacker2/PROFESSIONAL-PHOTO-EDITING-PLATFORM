@@ -1,6 +1,7 @@
 import { createId } from "@/lib/id";
 import { deepEqual } from "@/lib/deepEqual";
 import { sanitizeMasks } from "./masks";
+import { sanitizeRetouch } from "./retouch";
 import { cloneSettings, defaultSettingsFor, type DevelopSettings } from "./settings";
 
 /**
@@ -108,9 +109,11 @@ export function migrateEditDocument(data: unknown): EditDocument {
     throw new Error("Not a pep-edit document.");
   }
   if (doc.version > EDIT_VERSION) throw new Error(`Edit document version ${doc.version} is newer than this app.`);
-  // Documents saved before masks existed have no mask list; stored masks are validated.
+  // Documents saved before masks and spot removal existed have no lists; stored lists are validated.
   const withMasks = (s: DevelopSettings | undefined) => {
-    if (s) s.masks = sanitizeMasks(s.masks);
+    if (!s) return;
+    s.masks = sanitizeMasks(s.masks);
+    s.retouch = sanitizeRetouch(s.retouch);
   };
   withMasks(doc.settings);
   doc.history?.forEach((h) => withMasks(h.settings));

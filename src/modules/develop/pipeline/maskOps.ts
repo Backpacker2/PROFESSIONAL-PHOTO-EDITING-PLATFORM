@@ -68,6 +68,8 @@ export function componentParams(c: MaskComponent, aspect: [number, number], firs
       return { ...base, p0: [c.cx * aspect[0], c.cy * aspect[1], c.rx, c.ry], p1: [Math.cos(a), Math.sin(a), Math.max(0.001, c.feather / 100), 0] };
     }
     case "brush": {
+      // A brush part without strokes covers nothing: share one tiny empty plane instead of a full one.
+      if (c.strokes.length === 0) return { ...base, p0: [0, 0, 0, 0], brush: EMPTY_PLANE, brushVersion: "empty" };
       const raster = rasterizeBrush(c, aspect);
       return { ...base, p0: [0, 0, 0, 0], brush: raster.plane, brushVersion: raster.version };
     }
@@ -77,6 +79,8 @@ export function componentParams(c: MaskComponent, aspect: [number, number], firs
       return { ...base, p0: [c.low / 100, c.high / 100, (c.smoothness / 100) * 0.3 + 0.001, 0] };
   }
 }
+
+const EMPTY_PLANE: Plane = { width: 1, height: 1, data: new Float32Array(1) };
 
 export function localParams(mask: Mask): LocalParams {
   const a = mask.adjust;

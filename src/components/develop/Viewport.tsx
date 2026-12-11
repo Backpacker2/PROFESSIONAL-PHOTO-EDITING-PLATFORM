@@ -12,6 +12,8 @@ import { useMaskEdit } from "@/state/maskEditStore";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
 import { MaskOverlay } from "./MaskOverlay";
+import { RetouchOverlay } from "./RetouchOverlay";
+import { useRetouchEdit } from "@/state/retouchEditStore";
 
 /** Delay after the last edit before the histogram is recomputed. */
 const HISTOGRAM_DELAY_MS = 120;
@@ -56,6 +58,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const overlayMaskId = useMaskEdit((s) => (s.overlay ? s.maskId : null));
   /** Parameters of the frame on screen (mask handles are drawn in its coordinates). */
   const [frame, setFrame] = useState<{ params: RenderParams; srcSize: [number, number] } | null>(null);
+  const spotTool = useRetouchEdit((s) => s.active);
   const showBefore = useView((s) => s.showBefore);
   const setShowBefore = useView((s) => s.setShowBefore);
 
@@ -297,7 +300,10 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             imageRendering: scale >= 2 ? "pixelated" : "auto",
           }}
         />
-        {status === "ready" && !message && frame && (
+        {status === "ready" && !message && frame && spotTool && (
+          <RetouchOverlay params={frame.params} srcSize={frame.srcSize} rect={{ left, top, width, height }} />
+        )}
+        {status === "ready" && !message && frame && !spotTool && (
           <MaskOverlay
             params={frame.params}
             srcSize={frame.srcSize}
