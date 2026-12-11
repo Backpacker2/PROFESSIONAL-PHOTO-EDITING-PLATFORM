@@ -3,6 +3,10 @@
 import { canRedo, canUndo } from "@/modules/develop/editDocument";
 import { useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
+import { useState } from "react";
+import { BUILT_IN_WORKSPACES } from "@/modules/workspace/workspaces";
+import { useWorkspaces } from "@/state/workspaceStore";
+import { WorkspaceDialog } from "../workspace/WorkspaceDialog";
 import { Button, IconButton } from "../ui/Button";
 import { exportSelection } from "./photoActions";
 
@@ -18,6 +22,10 @@ export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void 
   const doc = useDevelop((s) => s.doc);
   const undo = useDevelop((s) => s.undo);
   const redo = useDevelop((s) => s.redo);
+  const workspaceId = useWorkspaces((s) => s.activeId);
+  const customWorkspaces = useWorkspaces((s) => s.custom);
+  const applyWorkspace = useWorkspaces((s) => s.apply);
+  const [customizing, setCustomizing] = useState(false);
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
@@ -51,11 +59,38 @@ export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void 
             <span className="mx-1 h-4 w-px bg-line" />
           </>
         )}
+        <select
+          className="input mr-1 h-7 w-40 py-0"
+          aria-label="Workspace"
+          value={workspaceId}
+          // Choosing the active workspace again restores its layout.
+          onChange={(e) => applyWorkspace(e.target.value)}
+          data-testid="workspace-select"
+        >
+          <optgroup label="Workspaces">
+            {BUILT_IN_WORKSPACES.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </optgroup>
+          {customWorkspaces.length > 0 && (
+            <optgroup label="My workspaces">
+              {customWorkspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+        <IconButton icon="settings" label="Customize workspace" onClick={() => setCustomizing(true)} />
         <IconButton icon="info" label="Keyboard shortcuts (?)" onClick={onHelp} />
         <IconButton icon="panelLeft" label="Left panel" active={leftOpen} onClick={() => togglePanel("left")} />
         <IconButton icon="filmstrip" label="Filmstrip" active={filmstripOpen} onClick={() => togglePanel("filmstrip")} />
         <IconButton icon="panelRight" label="Right panel" active={rightOpen} onClick={() => togglePanel("right")} />
       </div>
+      {customizing && <WorkspaceDialog onClose={() => setCustomizing(false)} />}
     </header>
   );
 }

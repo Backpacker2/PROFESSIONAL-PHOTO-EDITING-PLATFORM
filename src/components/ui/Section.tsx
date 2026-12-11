@@ -1,35 +1,41 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useSection } from "@/state/panelStore";
 import { Icon } from "./Icon";
 
-/** Collapsible panel section with a header row (Lightroom-style). */
+/**
+ * Collapsible panel section with a header row (Lightroom-style). Its expanded state is kept
+ * per `id` in the panel store; sections pinned by the workspace cannot be collapsed.
+ */
 export function Section({
+  id,
   title,
-  open,
-  onToggle,
   actions,
   children,
   testId,
 }: {
+  id: string;
   title: string;
-  open: boolean;
-  onToggle(): void;
   actions?: ReactNode;
   children: ReactNode;
   testId?: string;
 }) {
+  const [open, toggle, pinned] = useSection(id);
   return (
-    <section className="border-b border-line" data-testid={testId}>
+    <section className="border-b border-line" data-testid={testId} data-section={id}>
       <div className="flex h-8 items-center gap-1 pl-2 pr-1">
         <button
           type="button"
-          className="flex flex-1 items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wider text-dim hover:text-text"
-          onClick={onToggle}
+          className="flex flex-1 items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wider text-dim hover:text-text disabled:hover:text-dim"
+          onClick={toggle}
           aria-expanded={open}
+          disabled={pinned}
+          title={pinned ? "Pinned by the workspace" : undefined}
         >
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           {title}
+          {pinned && <span className="ml-1 rounded bg-panel-3 px-1 text-[9px] font-normal normal-case tracking-normal text-faint">pinned</span>}
         </button>
         {actions}
       </div>

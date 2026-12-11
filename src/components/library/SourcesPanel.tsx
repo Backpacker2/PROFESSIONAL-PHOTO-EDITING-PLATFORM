@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { createId } from "@/lib/id";
 import type { Album, SmartRule } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
-import { useSection } from "@/state/panelStore";
 import { useView, type Source } from "@/state/viewStore";
 import { folderTree, RECENT_WINDOW_MS } from "@/state/visiblePhotos";
 import { IconButton } from "../ui/Button";
@@ -47,9 +46,6 @@ export function SourcesPanel() {
   const source = useView((s) => s.source);
   const setSource = useView((s) => s.setSource);
   const selection = useView((s) => s.selection);
-  const [sourcesOpen, toggleSources] = useSection("sources");
-  const [foldersOpen, toggleFolders] = useSection("folders");
-  const [albumsOpen, toggleAlbums] = useSection("albums");
   const [smartDialog, setSmartDialog] = useState<Album | null>(null);
 
   const live = useMemo(() => photos.filter((p) => !p.deletedAt), [photos]);
@@ -75,7 +71,7 @@ export function SourcesPanel() {
 
   return (
     <>
-      <Section title="Catalog" open={sourcesOpen} onToggle={toggleSources}>
+      <Section title="Catalog" id="sources">
         <Row icon="image" label="All Photos" count={live.length} active={sameSource(source, { kind: "all" })} onClick={() => setSource({ kind: "all" })} />
         <Row
           icon="import"
@@ -87,7 +83,7 @@ export function SourcesPanel() {
         <Row icon="heart" label="Favorites" count={live.filter((p) => p.favorite).length} active={sameSource(source, { kind: "favorites" })} onClick={() => setSource({ kind: "favorites" })} />
         <Row icon="trash" label="Trash" count={photos.length - live.length} active={sameSource(source, { kind: "trash" })} onClick={() => setSource({ kind: "trash" })} />
       </Section>
-      <Section title="Folders" open={foldersOpen} onToggle={toggleFolders}>
+      <Section title="Folders" id="folders">
         {folders.length === 0 && <p className="px-2 text-xs text-faint">Folders appear after importing.</p>}
         {folders.map((folder) => {
           const depth = folder.split("/").length - 1;
@@ -107,8 +103,7 @@ export function SourcesPanel() {
       </Section>
       <Section
         title="Albums & Collections"
-        open={albumsOpen}
-        onToggle={toggleAlbums}
+        id="albums"
         actions={
           <>
             <IconButton icon="album" label="New album" onClick={() => void createAlbum("album")} />

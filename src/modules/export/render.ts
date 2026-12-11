@@ -80,7 +80,9 @@ export async function renderForExport(
   let proxy = downscaleImage(source, STATS_PROXY_SIZE);
   let analysis: ReturnType<typeof analyzeImage> | undefined;
   if (needsImageStatistics(settings)) {
-    const developImage = (await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image;
+    // A non-RAW image no larger than the Develop decode was just decoded the same way.
+    const sameDecode = photo.kind !== "raw" && source.width === decoded.fullWidth && Math.max(source.width, source.height) <= DEVELOP_PREVIEW_SIZE;
+    const developImage = sameDecode ? source : (await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image;
     options.signal?.throwIfAborted();
     analysis = analyzeImage(developImage);
     proxy = downscaleImage(developImage, STATS_PROXY_SIZE);

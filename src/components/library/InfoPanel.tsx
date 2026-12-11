@@ -5,7 +5,6 @@ import { cameraName } from "@/modules/catalog/query";
 import { applyKeywordChange, parseKeywords } from "@/modules/catalog/keywords";
 import type { ColorLabel, Photo } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
-import { useSection } from "@/state/panelStore";
 import { exposureSummary, formatBytes, formatCaptureDate } from "../format";
 import { IconButton } from "../ui/Button";
 import { Section } from "../ui/Section";
@@ -14,8 +13,6 @@ import { LABEL_COLORS, RatingInput } from "./PhotoBadges";
 /** Library right panel: rating, flags, labels, keywords and metadata of the active photo. */
 export function InfoPanel({ photo, selection }: { photo: Photo | undefined; selection: string[] }) {
   const update = useCatalog((s) => s.update);
-  const [openInfo, toggleInfo] = useSection("info");
-  const [openMeta, toggleMeta] = useSection("metadata");
   if (!photo) return <p className="p-4 text-xs text-dim">Select a photo to see its details.</p>;
   // Quick edits apply to the whole selection, like Lightroom's Library module.
   const targets = selection.includes(photo.id) ? selection : [photo.id];
@@ -23,7 +20,7 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
 
   return (
     <div data-testid="info-panel">
-      <Section title="Quick tags" open={openInfo} onToggle={toggleInfo}>
+      <Section title="Quick tags" id="info">
         <div className="space-y-2 text-xs">
           {targets.length > 1 && <p className="text-faint">Changes apply to {targets.length} selected photos.</p>}
           <div className="flex items-center justify-between">
@@ -63,7 +60,7 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
           />
         </div>
       </Section>
-      <Section title="Metadata" open={openMeta} onToggle={toggleMeta}>
+      <Section title="Metadata" id="metadata">
         <dl className="grid grid-cols-[88px_1fr] gap-x-2 gap-y-1 text-xs">
           <Item label="File" value={photo.copyName ? `${photo.fileName} (${photo.copyName})` : photo.fileName} />
           <Item label="Folder" value={photo.folder} />

@@ -70,7 +70,7 @@ test("rates, flags, labels, filters, makes virtual copies and trashes", async ({
   await expect(tiles).toHaveCount(0);
 
   await page.keyboard.press("?");
-  await expect(page.getByTestId("shortcuts")).toContainText("Pick / reject / unflag");
+  await expect(page.getByTestId("shortcuts")).toContainText("Reject");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("shortcuts")).toHaveCount(0);
 });

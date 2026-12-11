@@ -131,9 +131,11 @@ export const useExport = create<ExportState>((set, get) => {
         if (destination.kind === "folder") await writeToFolder(destination.handle, names[i], file.blob);
         else if (!zip) downloadBlob(file.blob, names[i]);
         else {
+          // Read first: an entry added to the ZIP must be completed before the next one.
+          const bytes = new Uint8Array(await file.blob.arrayBuffer());
           const entry = new ZipPassThrough(names[i]);
           zip.add(entry);
-          entry.push(new Uint8Array(await file.blob.arrayBuffer()), true);
+          entry.push(bytes, true);
         }
         written++;
       } catch (error) {

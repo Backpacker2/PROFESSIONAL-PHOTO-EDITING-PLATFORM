@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { SETTINGS_GROUPS, type SettingsGroupId } from "@/modules/develop/settings";
 import { pasteSettings, useDevelop } from "@/state/developStore";
-import { useSection } from "@/state/panelStore";
 import { useView } from "@/state/viewStore";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -20,8 +19,6 @@ export function HistoryPanel() {
   const addSnapshot = useDevelop((s) => s.addSnapshot);
   const restoreSnapshot = useDevelop((s) => s.restoreSnapshot);
   const deleteSnapshot = useDevelop((s) => s.deleteSnapshot);
-  const [historyOpen, toggleHistory] = useSection("history");
-  const [snapshotsOpen, toggleSnapshots] = useSection("snapshots");
 
   if (!doc) return null;
   const newSnapshot = () => {
@@ -33,8 +30,7 @@ export function HistoryPanel() {
     <>
       <Section
         title="Snapshots"
-        open={snapshotsOpen}
-        onToggle={toggleSnapshots}
+        id="snapshots"
         actions={<IconButton icon="plus" label="New snapshot" onClick={newSnapshot} />}
         testId="snapshots-panel"
       >
@@ -52,7 +48,7 @@ export function HistoryPanel() {
           ))}
         </ul>
       </Section>
-      <Section title="History" open={historyOpen} onToggle={toggleHistory} testId="history-panel">
+      <Section title="History" id="history" testId="history-panel">
         <ol className="max-h-72 overflow-y-auto" data-testid="history-list">
           {doc.history
             .map((entry, index) => ({ entry, index }))
@@ -97,7 +93,7 @@ export function CopyPasteSettings() {
         Copy settings…
       </Button>
       <Button
-       
+
         disabled={!clipboard || targets.length === 0}
         title={targets.length === 0 ? "Copy settings, then select other photos (Ctrl/Shift-click in the filmstrip)" : undefined}
         onClick={async () => {

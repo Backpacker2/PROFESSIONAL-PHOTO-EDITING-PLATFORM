@@ -5,7 +5,6 @@ import { CROP_ASPECTS, cropToAspect } from "@/modules/develop/crop";
 import { PROFILES } from "@/modules/develop/profiles";
 import { COLOR_BANDS, cloneSettings, type ColorBand, type CropAspect, type WhiteBalanceMode } from "@/modules/develop/settings";
 import { useDevelop } from "@/state/developStore";
-import { useSection } from "@/state/panelStore";
 import { Button } from "../ui/Button";
 import { Section } from "../ui/Section";
 import { Segmented } from "../ui/Segmented";
@@ -14,17 +13,13 @@ import { Histogram } from "./Histogram";
 import { SettingSlider, TRACKS } from "./SettingSlider";
 import { ToneCurveEditor } from "./ToneCurveEditor";
 
-/** Right-hand develop panel: histogram and every adjustment group, top to bottom. */
+/** All develop sections, top to bottom (the mobile Adjust sheet). */
 export function DevelopPanel() {
   const ready = useDevelop((s) => s.settings !== null);
-  const histogram = useDevelop((s) => s.histogram);
-  const [histOpen, toggleHist] = useSection("histogram");
-  if (!ready) return <p className="p-4 text-xs text-dim">Select a photo to edit.</p>;
+  if (!ready) return <NoPhotoToEdit />;
   return (
     <div data-testid="develop-panel">
-      <Section title="Histogram" open={histOpen} onToggle={toggleHist}>
-        <Histogram data={histogram} />
-      </Section>
+      <HistogramSection />
       <BasicSection />
       <ToneCurveSection />
       <ColorMixerSection />
@@ -39,6 +34,19 @@ export function DevelopPanel() {
   );
 }
 
+export function NoPhotoToEdit() {
+  return <p className="p-4 text-xs text-dim">Select a photo to edit.</p>;
+}
+
+export function HistogramSection() {
+  const histogram = useDevelop((s) => s.histogram);
+  return (
+    <Section title="Histogram" id="histogram">
+      <Histogram data={histogram} />
+    </Section>
+  );
+}
+
 function Sub({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="pt-2">
@@ -48,8 +56,7 @@ function Sub({ title, children }: { title: string; children: React.ReactNode }) 
   );
 }
 
-function BasicSection() {
-  const [open, toggle] = useSection("basic");
+export function BasicSection() {
   const settings = useDevelop((s) => s.settings!);
   const apply = useDevelop((s) => s.apply);
   const autoTone = useDevelop((s) => s.autoTone);
@@ -71,7 +78,7 @@ function BasicSection() {
   };
 
   return (
-    <Section title="Basic" open={open} onToggle={toggle} testId="section-basic">
+    <Section title="Basic" id="basic" testId="section-basic">
       <Sub title="Profile">
         <select className="input" value={settings.profile} onChange={(e) => setProfile(e.target.value)} aria-label="Profile">
           {PROFILES.map((p) => (
@@ -118,10 +125,9 @@ function BasicSection() {
   );
 }
 
-function ToneCurveSection() {
-  const [open, toggle] = useSection("toneCurve");
+export function ToneCurveSection() {
   return (
-    <Section title="Tone Curve" open={open} onToggle={toggle}>
+    <Section title="Tone Curve" id="toneCurve">
       <ToneCurveEditor />
       <Sub title="Regions">
         <SettingSlider path="toneCurve.highlights" label="Highlights" />
@@ -140,8 +146,7 @@ function ToneCurveSection() {
 
 const BAND_LABEL = (b: ColorBand) => b.charAt(0).toUpperCase() + b.slice(1);
 
-function ColorMixerSection() {
-  const [open, toggle] = useSection("colorMixer");
+export function ColorMixerSection() {
   const [mode, setMode] = useState<"hue" | "saturation" | "luminance">("hue");
   const bw = useDevelop((s) => s.settings!.blackAndWhite.enabled);
   const settings = useDevelop((s) => s.settings!);
@@ -152,7 +157,7 @@ function ColorMixerSection() {
     void apply(next, enabled ? "Black & white" : "Color");
   };
   return (
-    <Section title="Color Mixer" open={open} onToggle={toggle}>
+    <Section title="Color Mixer" id="colorMixer">
       <div className="flex items-center justify-between pb-2">
         <Segmented
           label="Treatment"
@@ -190,14 +195,13 @@ function ColorMixerSection() {
   );
 }
 
-function ColorGradingSection() {
-  const [open, toggle] = useSection("colorGrading");
+export function ColorGradingSection() {
   const [wheel, setWheel] = useState<"shadows" | "midtones" | "highlights" | "global">("midtones");
   const grade = useDevelop((s) => s.settings!.colorGrading[wheel]);
   const change = useDevelop((s) => s.change);
   const commit = useDevelop((s) => s.commit);
   return (
-    <Section title="Color Grading" open={open} onToggle={toggle}>
+    <Section title="Color Grading" id="colorGrading">
       <Segmented
         label="Grading range"
         options={[
@@ -232,10 +236,9 @@ function ColorGradingSection() {
   );
 }
 
-function DetailSection() {
-  const [open, toggle] = useSection("detail");
+export function DetailSection() {
   return (
-    <Section title="Detail" open={open} onToggle={toggle}>
+    <Section title="Detail" id="detail">
       <Sub title="Sharpening">
         <SettingSlider path="detail.sharpening.amount" label="Amount" />
         <SettingSlider path="detail.sharpening.radius" label="Radius" />
@@ -254,10 +257,9 @@ function DetailSection() {
   );
 }
 
-function EffectsSection() {
-  const [open, toggle] = useSection("effects");
+export function EffectsSection() {
   return (
-    <Section title="Effects" open={open} onToggle={toggle}>
+    <Section title="Effects" id="effects">
       <Sub title="Post-crop vignetting">
         <SettingSlider path="effects.vignette.amount" label="Amount" />
         <SettingSlider path="effects.vignette.midpoint" label="Midpoint" />
@@ -274,14 +276,13 @@ function EffectsSection() {
   );
 }
 
-function OpticsSection() {
-  const [open, toggle] = useSection("optics");
+export function OpticsSection() {
   const ca = useDevelop((s) => s.settings!.optics.chromaticAberration);
   const settings = useDevelop((s) => s.settings!);
   const apply = useDevelop((s) => s.apply);
   const hasAnalysis = useDevelop((s) => s.analysis !== null);
   return (
-    <Section title="Optics" open={open} onToggle={toggle}>
+    <Section title="Optics" id="optics">
       <label className="flex items-center gap-2 py-1 text-xs">
         <input
           type="checkbox"
@@ -305,10 +306,9 @@ function OpticsSection() {
   );
 }
 
-function GeometrySection() {
-  const [open, toggle] = useSection("geometry");
+export function GeometrySection() {
   return (
-    <Section title="Geometry" open={open} onToggle={toggle}>
+    <Section title="Geometry" id="geometry">
       <SettingSlider path="geometry.vertical" label="Vertical" />
       <SettingSlider path="geometry.horizontal" label="Horizontal" />
       <SettingSlider path="geometry.rotate" label="Rotate" unit="°" />
@@ -320,8 +320,7 @@ function GeometrySection() {
   );
 }
 
-function CropSection() {
-  const [open, toggle] = useSection("crop");
+export function CropSection() {
   const settings = useDevelop((s) => s.settings!);
   const source = useDevelop((s) => s.source);
   const apply = useDevelop((s) => s.apply);
@@ -339,7 +338,7 @@ function CropSection() {
     void apply(next, "Reset crop");
   };
   return (
-    <Section title="Crop & Straighten" open={open} onToggle={toggle}>
+    <Section title="Crop & Straighten" id="crop">
       <div className="flex items-center gap-2 pb-1">
         <select className="input" value={settings.crop.aspect} onChange={(e) => setAspect(e.target.value as CropAspect)} aria-label="Crop aspect" disabled={!source}>
           {CROP_ASPECTS.map((a) => (
@@ -361,10 +360,9 @@ function CropSection() {
   );
 }
 
-function CalibrationSection() {
-  const [open, toggle] = useSection("calibration");
+export function CalibrationSection() {
   return (
-    <Section title="Calibration" open={open} onToggle={toggle}>
+    <Section title="Calibration" id="calibration">
       <SettingSlider path="calibration.shadowTint" label="Shadows tint" track={TRACKS.tint} />
       {(["red", "green", "blue"] as const).map((c) => (
         <Sub key={c} title={`${c} primary`}>

@@ -10,7 +10,6 @@ import { PRESET_CATEGORIES, type Preset } from "@/modules/presets/types";
 import { useCatalog } from "@/state/catalogStore";
 import { getDb } from "@/state/db";
 import { useDevelop } from "@/state/developStore";
-import { useSection } from "@/state/panelStore";
 import { downloadBlob } from "@/lib/download";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -33,7 +32,6 @@ export function PresetPanel() {
   const doc = useDevelop((s) => s.doc);
   const analysis = useDevelop((s) => s.analysis);
   const apply = useDevelop((s) => s.apply);
-  const [open, toggle] = useSection("presets");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -97,8 +95,7 @@ export function PresetPanel() {
   return (
     <Section
       title="Presets"
-      open={open}
-      onToggle={toggle}
+      id="presets"
       actions={
         <>
           <IconButton icon="plus" label="Create preset from current settings" disabled={!doc} onClick={() => setCreating(true)} />

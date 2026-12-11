@@ -1,21 +1,21 @@
 "use client";
 
-import { useCatalog } from "@/state/catalogStore";
+import { visiblePanels } from "@/modules/workspace/workspaces";
 import { useView } from "@/state/viewStore";
-import { DevelopPanel } from "../develop/DevelopPanel";
-import { CopyPasteSettings, HistoryPanel } from "../develop/HistoryPanel";
+import { useActiveWorkspace } from "@/state/workspaceStore";
 import { Viewport } from "../develop/Viewport";
-import { InfoPanel } from "../library/InfoPanel";
 import { LibraryView } from "../library/LibraryView";
-import { SourcesPanel } from "../library/SourcesPanel";
-import { PresetPanel } from "../presets/PresetPanel";
 import type { ShellProps } from "./AppShell";
 import { Filmstrip } from "./Filmstrip";
+import { PanelColumn } from "./panelRegistry";
 import { PhotoContextMenu } from "./PhotoContextMenu";
 import { ResizeHandle } from "./ResizeHandle";
 import { TopBar } from "./TopBar";
 
-/** Lightroom-style desktop layout: top bar, left panel, centre view, right panel, filmstrip. */
+/**
+ * Lightroom-style desktop layout: top bar, left panel, centre view, right panel, filmstrip.
+ * Which panels the columns hold comes from the active workspace.
+ */
 export function DesktopShell({ photos, stackSizes, onOpen, onImport, onHelp }: ShellProps) {
   const activeModule = useView((s) => s.module);
   const leftOpen = useView((s) => s.leftOpen);
@@ -24,26 +24,18 @@ export function DesktopShell({ photos, stackSizes, onOpen, onImport, onHelp }: S
   const leftWidth = useView((s) => s.leftWidth);
   const rightWidth = useView((s) => s.rightWidth);
   const setPanelWidth = useView((s) => s.setPanelWidth);
-  const activeId = useView((s) => s.activeId);
-  const selection = useView((s) => s.selection);
-  // From the whole catalog: the active photo may be hidden by a filter but is still shown.
-  const active = useCatalog((s) => s.photos.find((p) => p.id === activeId));
+  const workspace = useActiveWorkspace();
+  const left = visiblePanels(workspace, "left", activeModule);
+  const right = visiblePanels(workspace, "right", activeModule);
 
   return (
     <div className="flex h-full flex-col" data-testid="desktop-shell">
       <TopBar onImport={onImport} onHelp={onHelp} />
       <div className="flex min-h-0 flex-1">
-        {leftOpen && (
+        {leftOpen && left.length > 0 && (
           <>
             <aside className="shrink-0 overflow-y-auto border-r border-line bg-panel" style={{ width: leftWidth }} data-testid="left-panel">
-              {activeModule === "library" ? (
-                <SourcesPanel />
-              ) : (
-                <>
-                  <PresetPanel />
-                  <HistoryPanel />
-                </>
-              )}
+              <PanelColumn panels={left} />
             </aside>
             <ResizeHandle side="left" width={leftWidth} onResize={(w) => setPanelWidth("left", w)} />
           </>
@@ -51,18 +43,13 @@ export function DesktopShell({ photos, stackSizes, onOpen, onImport, onHelp }: S
         <main className="min-w-0 flex-1">
           {activeModule === "library" ? <LibraryView photos={photos} stackSizes={stackSizes} onOpen={onOpen} onImport={onImport} /> : <Viewport />}
         </main>
-        {rightOpen && (
+        {rightOpen && right.length > 0 && (
           <>
             <ResizeHandle side="right" width={rightWidth} onResize={(w) => setPanelWidth("right", w)} />
             <aside className="shrink-0 overflow-y-auto border-l border-line bg-panel" style={{ width: rightWidth }} data-testid="right-panel">
-              {activeModule === "library" ? (
-                <InfoPanel photo={active} selection={selection} />
-              ) : (
-                <>
-                  <CopyPasteSettings />
-                  <DevelopPanel />
-                </>
-              )}
+              <div data-testid={activeModule === "develop" ? "develop-panel" : undefined}>
+                <PanelColumn panels={right} />
+              </div>
             </aside>
           </>
         )}

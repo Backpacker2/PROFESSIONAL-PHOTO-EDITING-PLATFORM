@@ -58,9 +58,9 @@ Only tick a box when the feature works and has a test.
 - [~] Originals retained — stored with the preset; "Download original file" action built, not covered by e2e
 
 ## Phase 5 — Workspaces & workflows
-- [ ] 10 default workspaces
-- [ ] Custom workspaces: add/remove/move/collapse/pin panels, widths, save/duplicate/rename/delete
-- [ ] Configurable keyboard shortcuts
+- [x] 10 default workspaces (desktop) — layout model unit tested; switching e2e tested
+- [~] Custom workspaces: add/remove/move/collapse/pin panels, widths, save/duplicate/rename/delete — e2e tested (pin, hide, move, rename, reload, delete); panel order is changed with buttons, not drag-and-drop; workspaces apply to the desktop layout only (mobile uses its own sheets)
+- [x] Configurable keyboard shortcuts — keymap unit tested; reassign with conflict handling, persistence and reset e2e tested
 - [ ] Workflow builder (visual step list, drag to reorder)
 - [ ] Workflow runner with automatic/manual steps
 - [ ] Workflow library: import/export/duplicate/reset
@@ -83,7 +83,7 @@ Only tick a box when the feature works and has a test.
 - [ ] Creative Studio: light leaks, flares, bloom, halation, film burn, soft focus, blur, overlays, duotone
 
 ## Phase 8 — Export, cloud, billing
-- [~] Export JPEG/PNG/WebP/TIFF (8/16-bit) and original files — PNG (within rounding of the exact expected sRGB/P3 values), JPEG (ZIP batch) and 16-bit TIFF e2e tested; all four containers unit tested; WebP export and "original files" not covered by e2e
+- [~] Export JPEG/PNG/WebP/TIFF (8/16-bit) and original files — PNG (within a few code values of the exact expected sRGB/P3 values), JPEG (ZIP batch) and 16-bit TIFF e2e tested; all four containers unit tested; WebP export and "original files" not covered by e2e
 - [x] ICC profiles: sRGB, Display P3, Adobe RGB (1998)-compatible — generated v2 profiles, unit tested and read back with exifr in e2e
 - [~] Resize (Lanczos in linear light), quality, output sharpening, metadata modes, text watermark, file name templates — unit tested; resize, metadata modes, naming and watermark placement e2e tested; quality and sharpening are only unit tested
 - [~] Batch export queue (cancel, per-photo errors, ZIP or folder via File System Access) + built-in and user export presets — queue, ZIP and built-in presets e2e tested; saving user presets, cancel and the folder destination are not covered by e2e
