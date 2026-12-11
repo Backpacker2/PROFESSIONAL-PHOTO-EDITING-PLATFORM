@@ -9,41 +9,44 @@ import { readCr3Metadata } from "./cr3";
  * RAW decoding (LibRaw) can complete missing fields later (see raw/rawDecoder.ts).
  */
 
-interface ExifrOutput {
-  Make?: string;
-  Model?: string;
-  LensModel?: string;
-  Lens?: string;
-  ISO?: number;
-  FNumber?: number;
-  ExposureTime?: number;
-  FocalLength?: number;
-  DateTimeOriginal?: Date | string;
-  CreateDate?: Date | string;
-  Orientation?: number;
-  Software?: string;
-  Artist?: string;
-  Copyright?: string;
-  latitude?: number;
-  longitude?: number;
-  ExifImageWidth?: number;
-  ExifImageHeight?: number;
-  ImageWidth?: number;
-  ImageHeight?: number;
-  subject?: string[] | string;
-  title?: string | { value?: string };
-  description?: string | { value?: string };
+/**
+ * exifr output is untyped: malformed or unusual files can store numbers as arrays, text as
+ * numbers, and so on. Every field is therefore validated before it enters the catalog.
+ */
+type ExifrOutput = Record<string, unknown>;
+
+/** A finite number, or a [numerator, denominator] pair as some writers store rationals. */
+export function exifNumber(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if ((Array.isArray(value) || ArrayBuffer.isView(value)) && (value as ArrayLike<number>).length === 2) {
+    const [n, d] = Array.from(value as ArrayLike<number>);
+    if (typeof n === "number" && typeof d === "number" && d !== 0 && Number.isFinite(n / d)) return n / d;
+  }
+  return undefined;
+}
+
+/** A positive number (ISO, aperture, shutter, focal length, dimensions). */
+function positive(value: unknown): number | undefined {
+  const n = exifNumber(value);
+  return n !== undefined && n > 0 ? n : undefined;
+}
+
+export function exifText(value: unknown): string | undefined {
+  if (typeof value === "string") return value.replace(/\0+$/, "").trim() || undefined;
+  // XMP language alternatives: { lang: "x-default", value: "…" }
+  if (value && typeof value === "object" && "value" in value) return exifText((value as { value: unknown }).value);
+  return undefined;
+}
+
+function textList(value: unknown): string[] | undefined {
+  const list = (Array.isArray(value) ? value : [value]).map(exifText).filter((v): v is string => v !== undefined);
+  return list.length > 0 ? list : undefined;
 }
 
 /** See src/lib/time.ts for how capture times are encoded. */
-function toTime(value: Date | string | undefined): number | undefined {
-  if (value instanceof Date) return localFieldsAsUtc(value);
+function toTime(value: unknown): number | undefined {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : localFieldsAsUtc(value);
   return typeof value === "string" ? parseWallClock(value) : undefined;
-}
-
-function langText(value: ExifrOutput["title"]): string | undefined {
-  if (!value) return undefined;
-  return typeof value === "string" ? value : value.value;
 }
 
 /** Removes undefined fields so stored metadata stays compact. */
@@ -74,26 +77,31 @@ export async function readMetadata(bytes: Uint8Array, kind: FileKind, rawFormat?
     return {};
   }
   if (!m) return {};
-  const subject = Array.isArray(m.subject) ? m.subject : m.subject ? [m.subject] : undefined;
+  const latitude = exifNumber(m.latitude);
+  const longitude = exifNumber(m.longitude);
+  const orientation = exifNumber(m.Orientation);
   return compact({
-    make: m.Make?.trim(),
-    model: m.Model?.trim(),
-    lens: (m.LensModel ?? m.Lens)?.trim(),
-    iso: m.ISO,
-    aperture: m.FNumber,
-    shutter: m.ExposureTime,
-    focalLength: m.FocalLength,
+    make: exifText(m.Make),
+    model: exifText(m.Model),
+    lens: exifText(m.LensModel) ?? exifText(m.Lens),
+    iso: positive(Array.isArray(m.ISO) ? m.ISO[0] : m.ISO),
+    aperture: positive(m.FNumber),
+    shutter: positive(m.ExposureTime),
+    focalLength: positive(m.FocalLength),
     captureDate: toTime(m.DateTimeOriginal) ?? toTime(m.CreateDate),
-    orientation: typeof m.Orientation === "number" ? m.Orientation : undefined,
-    software: m.Software,
-    artist: m.Artist,
-    copyright: m.Copyright,
-    gps: m.latitude !== undefined && m.longitude !== undefined ? { latitude: m.latitude, longitude: m.longitude } : undefined,
-    keywords: subject,
-    title: langText(m.title),
-    caption: langText(m.description),
-    width: kind === "raw" ? undefined : (m.ExifImageWidth ?? m.ImageWidth),
-    height: kind === "raw" ? undefined : (m.ExifImageHeight ?? m.ImageHeight),
+    orientation: orientation !== undefined && Number.isInteger(orientation) && orientation >= 1 && orientation <= 8 ? orientation : undefined,
+    software: exifText(m.Software),
+    artist: exifText(m.Artist),
+    copyright: exifText(m.Copyright),
+    gps:
+      latitude !== undefined && longitude !== undefined && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+        ? { latitude, longitude }
+        : undefined,
+    keywords: textList(m.subject),
+    title: exifText(m.title),
+    caption: exifText(m.description),
+    width: kind === "raw" ? undefined : positive(m.ExifImageWidth ?? m.ImageWidth),
+    height: kind === "raw" ? undefined : positive(m.ExifImageHeight ?? m.ImageHeight),
   });
 }
 

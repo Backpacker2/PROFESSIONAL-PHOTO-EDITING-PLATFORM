@@ -10,23 +10,23 @@ Only tick a box when the feature works and has a test.
 - [x] README with setup instructions
 
 ## Phase 1 — Interface & library
-- [ ] Dark design system (colours, typography, slider, panel, buttons, icons)
-- [ ] Desktop shell: top bar, left panel, centre view, right panel, filmstrip, collapsible panels
-- [ ] Mobile shell: full-screen preview, bottom nav, slide-up panels, swipe, pinch-zoom
-- [~] Catalog in IndexedDB (photos, albums, folders, collections, smart collections) — data layer + tests done, UI pending
-- [~] Ratings, colour labels, pick/reject, favourites, stacks — data layer + tests done, UI pending
-- [ ] Grid, list, loupe, compare, full-screen views
-- [~] Search/sort/filter on filename, date, camera, lens, ISO, aperture, shutter, focal length, type, rating, album — query logic + tests done, UI pending
+- [x] Dark design system (colours, typography, slider, panel, buttons, icons)
+- [x] Desktop shell: top bar, left panel, centre view, right panel, filmstrip, collapsible + resizable panels
+- [~] Mobile shell: full-screen preview, bottom nav, slide-up panels, swipe — e2e tested on Pixel 7; pinch-zoom implemented but not covered by a test
+- [~] Catalog in IndexedDB (photos, albums, folders, collections, smart collections) — data layer tested; folders/trash UI e2e tested; album and smart-collection UI built but not covered by e2e
+- [~] Ratings, colour labels, pick/reject, favourites, stacks — all in the UI; ratings/flags/labels e2e tested, stacks (context menu) not yet
+- [x] Grid, list, loupe, compare views (e2e) and browser full-screen (F)
+- [x] Search/sort/filter on filename, date, camera, lens, ISO, aperture, shutter, focal length, type, rating, album — query logic unit tested, search + rating filter e2e tested
 
 ## Phase 2 — Import & RAW
-- [ ] Import via file picker, drag-and-drop, folders, multiple files
+- [~] Import via file picker, drag-and-drop, folders, multiple files — picker e2e tested; drag-and-drop and folder walk built but not covered by e2e
 - [x] File type validation (magic bytes)
-- [~] Duplicate detection (content hash) — hashing tested; import-level test comes with the end-to-end tests
-- [~] Metadata extraction (EXIF) for JPEG/PNG/TIFF/WebP/RAW — tested on real CR2, CR3, NEF, ARW
-- [~] RAW decoding in a Web Worker (LibRaw WASM) — wrapper written, browser test pending
-- [~] Preview + thumbnail generation, progress, recoverable errors — written, browser test pending
+- [x] Duplicate detection (content hash) — unit + e2e tested
+- [x] Metadata extraction (EXIF) for JPEG/PNG/TIFF/WebP/RAW — every value is type-checked; tested on real CR2, CR3, NEF, ARW and a JPEG with non-standard rationals
+- [x] RAW decoding in a Web Worker (LibRaw WASM, served from /vendor/libraw) — CR2 imported and developed in the e2e suite (needs `npm run fixtures`)
+- [x] Preview + thumbnail generation, progress, recoverable errors — thumbnails re-render after edits (e2e)
 - [~] Import presets (auto rename, auto album, metadata, develop preset) — naming templates tested
-- [~] Real-file tests: CR2, NEF, CR3, ARW — metadata done (needs `npm run fixtures`, files are not committed), decoding through the UI pending
+- [~] Real-file tests: CR2, NEF, CR3, ARW — metadata for all four; decoding through the UI tested for CR2 only (needs `npm run fixtures`, files are not committed)
 
 ## Phase 3 — Develop engine
 - [x] Settings schema with Lightroom PV2012 ranges
@@ -35,15 +35,15 @@ Only tick a box when the feature works and has a test.
 - [x] Light: exposure, contrast, highlights, shadows, whites, blacks
 - [x] Tone curve: parametric + point curve (RGB, R, G, B)
 - [x] Colour: white balance (temp/tint), vibrance, saturation
-- [~] Auto white balance, auto tone, auto lateral CA — algorithms + tests done; used at import (Auto Tone presets) and in the develop view (UI pending)
+- [x] Auto white balance, auto tone, auto lateral CA — algorithms unit tested; Auto button, Auto WB mode and auto CA toggle in the develop panel
 - [~] Colour mixer (HSL, 8 bands), B&W mix, point colour — point colour pending
 - [x] Colour grading (shadows/midtones/highlights/global, blending, balance)
 - [x] Effects: texture, clarity, dehaze, vignette, grain
 - [x] Detail: sharpening (amount, radius, detail, masking), luminance & colour NR
 - [x] Optics: distortion, vignetting, chromatic aberration
 - [x] Geometry: vertical, horizontal, rotate, scale, aspect, offset
-- [~] Crop with aspect presets, straighten — rendering done, crop tool UI pending
-- [ ] Histogram (RGB + luminance, clipping indicators)
+- [~] Crop with aspect presets, straighten — rendering + panel controls done; on-canvas crop handles pending
+- [x] Histogram (RGB + luminance, clipping indicators)
 - [x] GL vs CPU consistency test
 
 ## Phase 4 — Lightroom preset compatibility
@@ -53,9 +53,9 @@ Only tick a box when the feature works and has a test.
 - [x] DNG preset import (TIFF XMP packet)
 - [x] LRTemplate (Lua table) import
 - [x] ZIP import (nested folders, multiple presets)
-- [ ] Preset library UI: categories, favourites, search, sort, amount slider, folders, duplicate, rename, delete, export
-- [ ] Hover/preview before apply
-- [~] Originals retained — stored with the preset in the catalog; UI pending
+- [~] Preset library UI: categories, favourites, search, sort, amount slider, duplicate, rename, delete, export, create from current settings — import/apply/amount e2e tested; presets are grouped by their source group, user-made folders pending
+- [x] Hover/preview before apply (e2e)
+- [~] Originals retained — stored with the preset; "Download original file" action built, not covered by e2e
 
 ## Phase 5 — Workspaces & workflows
 - [ ] 10 default workspaces
@@ -68,8 +68,8 @@ Only tick a box when the feature works and has a test.
 ## Phase 6 — Professional tools
 - [ ] Masks: brush, linear, radial, colour range, luminance range; add/subtract/intersect/invert, feather, density, opacity
 - [ ] Healing: spot heal, clone, content-aware removal, red-eye
-- [ ] Batch: copy/paste/sync settings with selectable groups, batch rename/metadata/rating
-- [ ] History, snapshots, virtual copies, before/after, split view, reset
+- [~] Batch: copy/paste settings with selectable groups (e2e), rating/flag/label/keywords on the selection — batch rename pending; pasted photos get new thumbnails only when opened
+- [~] History, snapshots, virtual copies, before/after, reset — e2e tested (before/after manually); split view pending
 - [ ] HDR merge (alignment, exposure fusion, deghosting)
 - [ ] Panorama (feature matching, homography, projection, blending, auto-crop)
 

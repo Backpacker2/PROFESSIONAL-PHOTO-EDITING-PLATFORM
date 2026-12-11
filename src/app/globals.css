@@ -55,45 +55,47 @@ body {
 }
 
 /* Range input: compact professional slider. Track colour is set inline for gradient tracks. */
-input[type="range"].pro-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 18px;
-  background: transparent;
-  cursor: pointer;
-  touch-action: none;
-}
-input[type="range"].pro-slider::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 2px;
-  background: var(--track, var(--color-line-strong));
-}
-input[type="range"].pro-slider::-moz-range-track {
-  height: 3px;
-  border-radius: 2px;
-  background: var(--track, var(--color-line-strong));
-}
-input[type="range"].pro-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 11px;
-  height: 11px;
-  margin-top: -4px;
-  border-radius: 50%;
-  background: #e8e8ea;
-  border: 1px solid #111;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
-}
-input[type="range"].pro-slider::-moz-range-thumb {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: #e8e8ea;
-  border: 1px solid #111;
-}
-input[type="range"].pro-slider:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: 2px;
+@layer components {
+  input[type="range"].pro-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 18px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+  }
+  input[type="range"].pro-slider::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--track, var(--color-line-strong));
+  }
+  input[type="range"].pro-slider::-moz-range-track {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--track, var(--color-line-strong));
+  }
+  input[type="range"].pro-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 11px;
+    height: 11px;
+    margin-top: -4px;
+    border-radius: 50%;
+    background: #e8e8ea;
+    border: 1px solid #111;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+  }
+  input[type="range"].pro-slider::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #e8e8ea;
+    border: 1px solid #111;
+  }
+  input[type="range"].pro-slider:focus-visible {
+    outline: 1px solid var(--color-accent);
+    outline-offset: 2px;
+  }
 }
 @media (pointer: coarse) {
   input[type="range"].pro-slider {
@@ -111,4 +113,32 @@ input[type="range"].pro-slider:focus-visible {
     linear-gradient(45deg, transparent 75%, #2a2a2a 75%), linear-gradient(-45deg, transparent 75%, #2a2a2a 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* Form controls used in dialogs and panels. In the components layer so utilities (w-28, pl-7) can override it. */
+@layer components {
+  .input {
+    width: 100%;
+    height: 28px;
+    border-radius: 4px;
+    border: 1px solid var(--color-line);
+    background: var(--color-panel-2);
+    padding: 0 8px;
+    font-size: 12px;
+    color: var(--color-text);
+    outline: none;
+  }
+  .input:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+/* Mobile slide-up panels. */
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
 }

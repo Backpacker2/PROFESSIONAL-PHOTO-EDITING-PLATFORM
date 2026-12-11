@@ -1,0 +1,162 @@
+import { existsSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { CR2, FIXTURES, importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await openApp(page);
+});
+
+test("imports JPEGs, reads metadata and organises them by date", async ({ page }) => {
+  await expect(page.getByText("Your catalog is empty.")).toBeVisible();
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  const grid = page.getByTestId("photo-grid");
+  await expect(grid.locator("[data-photo-id]")).toHaveCount(2);
+  await expect(page.getByTestId("photo-count")).toHaveText("2 photos");
+  // Folder template {date:YYYY}/{date:YYYY-MM-DD} uses the EXIF capture date.
+  await expect(page.getByRole("button", { name: /2024-06-15/ })).toBeVisible();
+
+  await grid.locator("[data-photo-id]").first().click();
+  await page.getByRole("button", { name: "Metadata" }).click();
+  await expect(page.getByTestId("info-panel")).toContainText("TestCam");
+  await expect(page.getByTestId("info-panel")).toContainText("f/2.8");
+
+  // Re-importing the same files skips duplicates.
+  await page.getByTestId("open-import").click();
+  await page.locator('input[type=file]:not([webkitdirectory])').setInputFiles([JPEG_A]);
+  await page.getByRole("button", { name: "Import 1 photo" }).click();
+  await expect(page.getByTestId("import-report")).toContainText("0 imported");
+  await expect(page.getByTestId("import-report")).toContainText(/duplicate/i);
+});
+
+test("rates, flags, labels, filters, makes virtual copies and trashes", async ({ page }) => {
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  const tiles = page.getByTestId("photo-grid").locator("[data-photo-id]");
+  await tiles.first().click();
+  await page.keyboard.press("4");
+  await page.keyboard.press("p");
+  await page.keyboard.press("6");
+
+  await page.getByLabel("Search photos").fill("gradient-b");
+  await expect(tiles).toHaveCount(1);
+  await page.getByLabel("Search photos").fill("");
+
+  // Views: compare (C with two selected), loupe (E), list, back to grid (G).
+  await tiles.nth(1).click({ modifiers: ["Control"] });
+  await page.keyboard.press("c");
+  await expect(page.getByTestId("compare-view")).toBeVisible();
+  await page.keyboard.press("e");
+  await expect(page.getByTestId("loupe")).toBeVisible();
+  await page.getByRole("radio", { name: "List" }).click();
+  await expect(page.getByTestId("library-view").getByRole("row")).toHaveCount(3); // header + 2
+  await page.keyboard.press("g");
+  await tiles.first().click();
+
+  await page.getByLabel("Minimum rating").selectOption("4");
+  await expect(tiles).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(tiles).toHaveCount(2);
+
+  await tiles.first().click({ button: "right" });
+  await page.getByTestId("menu-virtual-copy").click();
+  await expect(tiles).toHaveCount(3);
+  await expect(page.getByTestId("photo-grid")).toContainText("Copy 1");
+
+  await page.keyboard.press("Delete");
+  await expect(tiles).toHaveCount(2);
+  await page.getByRole("button", { name: /^Trash/ }).click();
+  await expect(tiles).toHaveCount(1);
+  await tiles.first().click();
+  await page.keyboard.press("Delete"); // restores inside the trash
+  await expect(tiles).toHaveCount(0);
+
+  await page.keyboard.press("?");
+  await expect(page.getByTestId("shortcuts")).toContainText("Pick / reject / unflag");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("shortcuts")).toHaveCount(0);
+});
+
+test("develops a photo with history, undo, snapshots and copy/paste", async ({ page }) => {
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  const tiles = page.getByTestId("photo-grid").locator("[data-photo-id]");
+  await tiles.first().dblclick();
+  await expect(page.getByTestId("develop-panel")).toBeVisible();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+
+  const history = page.getByTestId("history-list");
+  const exposure = page.getByRole("slider", { name: /^Exposure/ });
+  await exposure.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(history.locator("li")).toHaveCount(2);
+  await expect(history.locator('[aria-current="step"]')).toContainText("Exposure");
+
+  await page.getByTestId("viewport").click();
+  await page.keyboard.press("Control+z");
+  await expect(history.locator('[aria-current="step"]')).toContainText("Import");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(history.locator('[aria-current="step"]')).toContainText("Exposure");
+
+  page.once("dialog", (d) => d.accept("Brighter"));
+  await page.getByRole("button", { name: "New snapshot" }).click();
+  await expect(page.getByTestId("snapshots-panel")).toContainText("Brighter");
+
+  // Copy settings and paste them onto the other photo (selected with ctrl-click in the filmstrip).
+  await page.getByTestId("copy-settings").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Copy" }).click();
+  await page.getByTestId("filmstrip").locator("[data-photo-id]").nth(1).click({ modifiers: ["Control"] });
+  await page.getByTestId("paste-settings").click();
+  await expect(page.getByText("Pasted onto 1 photo.")).toBeVisible();
+
+  // Both photos now count as edited.
+  await page.getByTestId("module-library").click();
+  await expect(page.getByTestId("photo-grid").getByLabel("Edited")).toHaveCount(2);
+});
+
+test("imports Lightroom presets with a compatibility report and applies them", async ({ page }) => {
+  await importFiles(page, [JPEG_A]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+
+  await page.getByRole("button", { name: "Import presets" }).click();
+  await page.getByTestId("preset-file-input").setInputFiles([
+    `${FIXTURES}/presets/lightroom-classic-warm-film.xmp`,
+    `${FIXTURES}/presets/legacy-matte.lrtemplate`,
+  ]);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Warm Film 01");
+  await dialog.getByRole("button", { name: "Report" }).first().click();
+  await expect(dialog).toContainText(/settings/i);
+  await page.getByTestId("save-presets").click();
+
+  const items = page.getByTestId("preset-item");
+  await expect(items).toHaveCount(2);
+  // Hovering a preset previews it; leaving restores the photo's own settings.
+  const exposureValue = page.getByRole("button", { name: "Edit Exposure value" });
+  await expect(exposureValue).toHaveText("0.00");
+  await items.filter({ hasText: "Warm Film 01" }).hover();
+  await expect(exposureValue).toHaveText("+0.35");
+  await page.getByTestId("viewport").hover();
+  await expect(exposureValue).toHaveText("0.00");
+
+  const thumbnail = page.getByTestId("filmstrip").locator("img").first();
+  const before = await thumbnail.getAttribute("src");
+  await items.filter({ hasText: "Warm Film 01" }).click();
+  // The catalog thumbnail is re-rendered from the edit shortly after it is committed.
+  await expect(thumbnail).not.toHaveAttribute("src", before ?? "", { timeout: 15_000 });
+  await expect(page.getByTestId("history-list").locator('[aria-current="step"]')).toContainText("Preset: Warm Film 01");
+  // The amount slider re-applies the preset at a different strength as one new step.
+  const amount = page.getByRole("slider", { name: /^Amount · Warm Film 01/ });
+  await amount.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId("history-list").locator('[aria-current="step"]')).toContainText("(99 %)");
+});
+
+test.describe("RAW", () => {
+  test.skip(!existsSync(CR2), "run `npm run fixtures` to download the RAW samples");
+
+  test("imports and develops a Canon CR2", async ({ page }) => {
+    await importFiles(page, [CR2]);
+    await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+    await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByText(/Shadows clipped/)).toBeVisible();
+  });
+});

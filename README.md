@@ -14,9 +14,12 @@ the user's device (WebGL2 + WebAssembly).
 ## Getting started
 
 ```bash
-npm install
+npm install          # also copies the LibRaw WebAssembly files to public/vendor
 npm run dev          # http://localhost:3000
 ```
+
+The catalog (photos, edits, presets) is stored in the browser (IndexedDB); originals are never
+modified. Press `?` in the app for the keyboard shortcuts.
 
 ## Quality checks
 
@@ -32,15 +35,18 @@ npm run test:e2e     # end-to-end tests against a production build
 | Path | Contents |
 | ---- | -------- |
 | `src/app` | Next.js app entry (layout, page, PWA manifest) |
+| `src/components` | User interface: `shell` (desktop/mobile layout, shortcuts), `library`, `develop`, `presets`, `import`, `ui` (buttons, sliders, dialogs) |
+| `src/state` | UI state (zustand): catalog mirror, develop session, view, panels, thumbnails |
 | `src/lib` | Small shared helpers (ids, TIFF reader, file naming templates) |
 | `src/modules/develop` | Edit settings, colour science, auto adjustments, CPU reference pipeline, WebGL renderer, edit history |
 | `src/modules/presets` | Lightroom XMP / DNG / LRTemplate / ZIP import, conversion, compatibility report, own `.pepreset` format |
 | `src/modules/catalog` | Photo library stored in IndexedDB: photos, originals, previews, edits, albums, presets, search |
 | `src/modules/import` | File type detection, metadata (EXIF, CR3), duplicate detection, previews, import orchestration |
 | `src/modules/raw` | LibRaw (WebAssembly) RAW decoding |
-| `tests/fixtures` | Preset fixtures; RAW samples are downloaded by `npm run fixtures` |
+| `tests/fixtures` | Preset and JPEG fixtures; RAW samples are downloaded by `npm run fixtures` |
 | `tests/browser` | WebGL-vs-CPU engine tests in headless Chromium |
+| `tests/e2e` | End-to-end tests of the app (desktop and Pixel 7) |
+| `scripts` | Fixture download, copying of runtime files to `public/vendor` |
 
-Modules that are still to come (UI components, workflows, masking, AI, export, sync,
-billing, Supabase migrations, end-to-end tests) are listed with their status in
-[docs/TODO.md](docs/TODO.md).
+Modules that are still to come (workspaces, workflows, masking, AI, export, sync,
+billing, Supabase migrations) are listed with their status in [docs/TODO.md](docs/TODO.md).

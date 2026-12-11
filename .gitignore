@@ -45,3 +45,6 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 !.env.example
+
+# runtime files copied from node_modules by scripts/copy-vendor.mjs
+/public/vendor/

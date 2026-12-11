@@ -28,10 +28,18 @@ export function parseWallClock(value?: string): number | undefined {
   const m = /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?/.exec(value.trim());
   if (!m) return undefined;
   const [y, mo, d, h = "0", mi = "0", s = "0", ms = "0"] = m.slice(1);
-  const month = Number(mo);
-  const day = Number(d);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
-  return Date.UTC(Number(y), month - 1, day, Number(h), Number(mi), Number(s), Number(ms.padEnd(3, "0")));
+  const [year, month, day, hour, minute, second] = [y, mo, d, h, mi, s].map(Number);
+  const time = Date.UTC(year, month - 1, day, hour, minute, second, Number(ms.padEnd(3, "0")));
+  // Reject impossible fields (month 13, 31 February, 25:61…) instead of letting Date roll them over.
+  const check = new Date(time);
+  const valid =
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day &&
+    check.getUTCHours() === hour &&
+    check.getUTCMinutes() === minute &&
+    check.getUTCSeconds() === second;
+  return valid ? time : undefined;
 }
 
 /** The current local time in the same encoding (for photos without a capture date). */

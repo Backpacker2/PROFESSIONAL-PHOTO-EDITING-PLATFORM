@@ -12,6 +12,9 @@ describe("wall-clock capture times", () => {
     expect(parseWallClock("2024-06-09")).toBe(Date.UTC(2024, 5, 9));
     expect(parseWallClock("0000:00:00 00:00:00")).toBeUndefined();
     expect(parseWallClock("garbage")).toBeUndefined();
+    expect(parseWallClock("2024:02:31 12:00:00")).toBeUndefined();
+    expect(parseWallClock("2024:06:09 25:61:00")).toBeUndefined();
+    expect(parseWallClock("2024:02:29 23:59:59")).toBe(Date.UTC(2024, 1, 29, 23, 59, 59));
   });
 
   it("re-encodes local Date fields as UTC whatever the time zone", () => {

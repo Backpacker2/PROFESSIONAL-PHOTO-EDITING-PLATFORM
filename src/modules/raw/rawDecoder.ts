@@ -36,9 +36,17 @@ type LibRawInstance = {
   dispose(): void;
 };
 
+/**
+ * LibRaw is served as static files (copied by scripts/copy-vendor.mjs) and loaded without
+ * the bundler: its Emscripten worker spawns workers of itself, which the bundler cannot chunk.
+ */
+const LIBRAW_URL = "/vendor/libraw/index.js";
+
 async function createLibRaw(): Promise<LibRawInstance> {
-  const { default: LibRaw } = await import("libraw-wasm");
-  return new LibRaw() as unknown as LibRawInstance;
+  const { default: LibRaw } = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ LIBRAW_URL)) as {
+    default: new () => LibRawInstance;
+  };
+  return new LibRaw();
 }
 
 function metadataFromLibRaw(m: Record<string, unknown> | undefined): PhotoMetadata {

@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectFileType } from "./fileTypes";
 import { expandFolder } from "./importPhotos";
-import { readMetadata, sha256Hex } from "./metadata";
+import { exifNumber, exifText, readMetadata, sha256Hex } from "./metadata";
 
 const RAW_DIR = path.resolve(__dirname, "../../../tests/fixtures/raw");
 const hasFixtures = existsSync(path.join(RAW_DIR, "canon-eos-m50.cr3"));
@@ -87,5 +87,39 @@ describe.skipIf(!hasFixtures)("real RAW files (run `npm run fixtures` first)", (
     } finally {
       process.env.TZ = original;
     }
+  });
+});
+
+describe("JPEG metadata (committed fixtures)", () => {
+  const dir = path.resolve(__dirname, "../../../tests/fixtures/images");
+
+  it("reads rationals stored as [numerator, denominator] pairs as numbers", async () => {
+    // This fixture stores FNumber/ExposureTime as SHORT pairs, as some writers do.
+    const m = await readMetadata(new Uint8Array(readFileSync(path.join(dir, "gradient-a.jpg"))), "jpeg");
+    expect(m.make).toBe("TestCam");
+    expect(m.model).toBe("Model A");
+    expect(m.iso).toBe(200);
+    expect(m.aperture).toBeCloseTo(2.8);
+    expect(m.shutter).toBeCloseTo(1 / 250);
+    expect(m.captureDate).toBe(Date.UTC(2024, 5, 15, 14, 30, 0));
+  });
+});
+
+describe("metadata value validation", () => {
+  it("accepts numbers and rational pairs and rejects everything else", () => {
+    expect(exifNumber(2.8)).toBe(2.8);
+    expect(exifNumber([28, 10])).toBeCloseTo(2.8);
+    expect(exifNumber(new Uint16Array([1, 250]))).toBeCloseTo(0.004);
+    expect(exifNumber([1, 0])).toBeUndefined();
+    expect(exifNumber("2.8")).toBeUndefined();
+    expect(exifNumber(NaN)).toBeUndefined();
+    expect(exifNumber({ valueOf: () => 3 })).toBeUndefined();
+  });
+
+  it("keeps only real text", () => {
+    expect(exifText("  Canon\0\0")).toBe("Canon");
+    expect(exifText({ lang: "x-default", value: "Title" })).toBe("Title");
+    expect(exifText(42)).toBeUndefined();
+    expect(exifText("   ")).toBeUndefined();
   });
 });

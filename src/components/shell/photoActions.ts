@@ -1,0 +1,63 @@
+import type { ColorLabel, PickFlag } from "@/modules/catalog/types";
+import { useCatalog } from "@/state/catalogStore";
+import { useView } from "@/state/viewStore";
+
+/**
+ * Photo commands shared by keyboard shortcuts, menus and the mobile UI.
+ * They act on the current selection (or the active photo when nothing is selected).
+ */
+
+export function targetIds(): string[] {
+  const { selection, activeId } = useView.getState();
+  if (selection.length > 0) return selection;
+  return activeId ? [activeId] : [];
+}
+
+export const setRating = (rating: number) => useCatalog.getState().update(targetIds(), () => ({ rating }));
+export const setFlag = (flag: PickFlag) => useCatalog.getState().update(targetIds(), () => ({ flag }));
+export const setLabel = (label: ColorLabel) =>
+  // Pressing the key of the label a photo already has removes it (as in Lightroom).
+  useCatalog.getState().update(targetIds(), (p) => ({ colorLabel: p.colorLabel === label ? null : label }));
+
+/** Moves the selection to the trash, or (inside the trash view) restores it. */
+export async function trashOrRestore(): Promise<void> {
+  const ids = targetIds();
+  if (ids.length === 0) return;
+  const inTrash = useView.getState().source.kind === "trash";
+  if (inTrash) await useCatalog.getState().restore(ids);
+  else await useCatalog.getState().trash(ids);
+  useView.setState({ selection: [], activeId: null });
+}
+
+export async function deletePermanently(): Promise<void> {
+  const ids = targetIds();
+  if (ids.length === 0) return;
+  const ok = window.confirm(`Permanently delete ${ids.length} photo${ids.length === 1 ? "" : "s"}? The originals and edits are removed from the catalog. This cannot be undone.`);
+  if (!ok) return;
+  await useCatalog.getState().deletePermanently(ids);
+  useView.setState({ selection: [], activeId: null });
+}
+
+export async function virtualCopy(): Promise<void> {
+  const id = useView.getState().activeId;
+  if (!id) return;
+  const copy = await useCatalog.getState().createVirtualCopy(id);
+  useView.getState().select(copy.id, "replace");
+}
+
+export async function duplicate(): Promise<void> {
+  const id = useView.getState().activeId;
+  if (!id) return;
+  const copy = await useCatalog.getState().duplicate(id);
+  useView.getState().select(copy.id, "replace");
+}
+
+export async function stackSelection(): Promise<void> {
+  const ids = targetIds();
+  if (ids.length >= 2) await useCatalog.getState().stack(ids);
+}
+
+export async function unstackSelection(): Promise<void> {
+  const ids = targetIds();
+  if (ids.length > 0) await useCatalog.getState().unstack(ids);
+}

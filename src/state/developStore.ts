@@ -1,0 +1,257 @@
+"use client";
+
+import { create } from "zustand";
+import { analyzeImage, type AutoAnalysis } from "@/modules/develop/auto";
+import * as edits from "@/modules/develop/editDocument";
+import type { EditDocument } from "@/modules/develop/editDocument";
+import type { Histogram } from "@/modules/develop/histogram";
+import type { FloatImage } from "@/modules/develop/pipeline/image";
+import type { RenderContext } from "@/modules/develop/pipeline/params";
+import {
+  cloneSettings,
+  copyGroups,
+  defaultSettingsFor,
+  setPath,
+  type DevelopSettings,
+  type SettingsGroupId,
+} from "@/modules/develop/settings";
+import { getEdit, getOriginal, putEdit } from "@/modules/catalog/repository";
+import type { Photo } from "@/modules/catalog/types";
+import { decodeForDevelop } from "@/modules/import/decode";
+import { applyPreset } from "@/modules/presets/apply";
+import type { Preset } from "@/modules/presets/types";
+import { useCatalog } from "./catalogStore";
+import { getDb } from "./db";
+
+/** Long-side size of the image decoded for on-screen editing. */
+export const DEVELOP_PREVIEW_SIZE = 2560;
+
+export interface DevelopSource {
+  image: FloatImage;
+  fullWidth: number;
+  fullHeight: number;
+  isRaw: boolean;
+}
+
+/**
+ * The photo currently open in Develop. `settings` is the live state (it changes while a
+ * slider is dragged); `doc` holds the committed history. `commit` turns the live state into
+ * a history step and saves it.
+ */
+interface DevelopState {
+  photo: Photo | null;
+  status: "idle" | "loading" | "ready" | "error";
+  error?: string;
+  doc: EditDocument | null;
+  settings: DevelopSettings | null;
+  source: DevelopSource | null;
+  analysis: AutoAnalysis | null;
+  histogram: Histogram | null;
+  /** Settings copied with "Copy settings", for paste/sync; `sourceId` is the photo they came from. */
+  clipboard: { settings: DevelopSettings; groups: SettingsGroupId[]; sourceId: string } | null;
+
+  open(photo: Photo): Promise<void>;
+  close(): void;
+  /** Live change (no history entry yet). */
+  change(path: string, value: unknown): void;
+  /** Records the live state as a history step. */
+  commit(label: string): Promise<void>;
+  /** Replaces the settings and records a history step in one go. */
+  apply(settings: DevelopSettings, label: string): Promise<void>;
+  undo(): Promise<void>;
+  redo(): Promise<void>;
+  goToHistory(index: number): Promise<void>;
+  reset(): Promise<void>;
+  applyPreset(preset: Preset, amount?: number): Promise<void>;
+  autoTone(): Promise<void>;
+  addSnapshot(name: string): Promise<void>;
+  restoreSnapshot(id: string): Promise<void>;
+  deleteSnapshot(id: string): Promise<void>;
+  copySettings(groups: SettingsGroupId[]): void;
+  setHistogram(histogram: Histogram | null): void;
+  renderContext(srcWidth: number, srcHeight: number): RenderContext | null;
+}
+
+/** Guards against a slow decode of photo A finishing after photo B was opened. */
+let openToken = 0;
+
+async function save(doc: EditDocument, photo: Photo): Promise<void> {
+  await putEdit(await getDb(), doc);
+  useCatalog.getState().markEdited(photo.id, edits.isEdited(doc, photo.kind === "raw"));
+}
+
+export const useDevelop = create<DevelopState>((set, get) => {
+  /** Saves a new document state and mirrors it into the live settings. */
+  async function store(doc: EditDocument): Promise<void> {
+    const photo = get().photo;
+    if (!photo) return;
+    set({ doc, settings: cloneSettings(doc.settings) });
+    await save(doc, photo);
+  }
+
+  return {
+    photo: null,
+    status: "idle",
+    doc: null,
+    settings: null,
+    source: null,
+    analysis: null,
+    histogram: null,
+    clipboard: null,
+
+    async open(photo) {
+      if (get().photo?.id === photo.id && get().status !== "error") return;
+      const token = ++openToken;
+      set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null });
+      try {
+        const db = await getDb();
+        const doc = (await getEdit(db, photo.id)) ?? edits.createEditDocument(photo.id, photo.kind === "raw");
+        if (token !== openToken) return;
+        set({ doc, settings: cloneSettings(doc.settings) });
+
+        const original = await getOriginal(db, photo);
+        if (!original) throw new Error("The original file of this photo is missing from the catalog.");
+        const decoded = await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE);
+        if (token !== openToken) return;
+        const analysis = analyzeImage(decoded.image);
+        if (token !== openToken) return;
+        set({
+          status: "ready",
+          analysis,
+          source: {
+            image: decoded.image,
+            // The catalog stores the exact developed size; the decoder's value is a fallback.
+            fullWidth: photo.width || decoded.fullWidth,
+            fullHeight: photo.height || decoded.fullHeight,
+            isRaw: photo.kind === "raw",
+          },
+        });
+      } catch (error) {
+        if (token === openToken) set({ status: "error", error: (error as Error).message || String(error) });
+      }
+    },
+
+    close() {
+      openToken++;
+      set({ photo: null, status: "idle", doc: null, settings: null, source: null, analysis: null, histogram: null });
+    },
+
+    change(path, value) {
+      const settings = get().settings;
+      if (!settings) return;
+      const next = cloneSettings(settings);
+      setPath(next, path, value);
+      set({ settings: next });
+    },
+
+    async commit(label) {
+      const { doc, settings } = get();
+      if (!doc || !settings) return;
+      await store(edits.commitEdit(doc, settings, label));
+    },
+
+    async apply(settings, label) {
+      const doc = get().doc;
+      if (!doc) return;
+      await store(edits.commitEdit(doc, settings, label));
+    },
+
+    async undo() {
+      const doc = get().doc;
+      if (doc && edits.canUndo(doc)) await store(edits.undo(doc));
+    },
+
+    async redo() {
+      const doc = get().doc;
+      if (doc && edits.canRedo(doc)) await store(edits.redo(doc));
+    },
+
+    async goToHistory(index) {
+      const doc = get().doc;
+      if (doc) await store(edits.goToHistory(doc, index));
+    },
+
+    async reset() {
+      const photo = get().photo;
+      if (photo) await get().apply(defaultSettingsFor(photo.kind === "raw"), "Reset");
+    },
+
+    async applyPreset(preset, amount = 1) {
+      const { settings, analysis } = get();
+      if (!settings) return;
+      const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
+      await get().apply(applyPreset(settings, preset, amount, analysis ?? undefined), label);
+    },
+
+    async autoTone() {
+      const { settings, analysis } = get();
+      if (!settings || !analysis) return;
+      const next = cloneSettings(settings);
+      Object.assign(next.light, analysis.tone);
+      await get().apply(next, "Auto tone");
+    },
+
+    async addSnapshot(name) {
+      const doc = get().doc;
+      if (doc) await store(edits.addSnapshot(doc, name));
+    },
+
+    async restoreSnapshot(id) {
+      const doc = get().doc;
+      if (doc) await store(edits.restoreSnapshot(doc, id));
+    },
+
+    async deleteSnapshot(id) {
+      const doc = get().doc;
+      if (doc) await store(edits.deleteSnapshot(doc, id));
+    },
+
+    copySettings(groups) {
+      const { settings, photo } = get();
+      if (settings && photo) set({ clipboard: { settings: cloneSettings(settings), groups, sourceId: photo.id } });
+    },
+
+    setHistogram(histogram) {
+      set({ histogram });
+    },
+
+    renderContext(srcWidth, srcHeight) {
+      const { source, analysis } = get();
+      if (!source) return null;
+      return {
+        isRaw: source.isRaw,
+        srcWidth,
+        srcHeight,
+        fullWidth: source.fullWidth,
+        fullHeight: source.fullHeight,
+        autoWhiteBalance: analysis?.whiteBalance,
+        autoCa: analysis?.lateralCa,
+      };
+    },
+  };
+});
+
+/**
+ * Pastes copied settings onto other photos (batch sync). Works directly on the catalog, so it
+ * does not need the photos to be open. Returns the number of photos changed.
+ */
+export async function pasteSettings(photoIds: string[]): Promise<number> {
+  const clipboard = useDevelop.getState().clipboard;
+  if (!clipboard) return 0;
+  // Pasting onto the photo the settings came from would only add a no-op history step.
+  photoIds = photoIds.filter((id) => id !== clipboard.sourceId);
+  const db = await getDb();
+  const photos = useCatalog.getState().photos;
+  let changed = 0;
+  for (const id of photoIds) {
+    const photo = photos.find((p) => p.id === id);
+    if (!photo) continue;
+    const doc = (await getEdit(db, id)) ?? edits.createEditDocument(id, photo.kind === "raw");
+    const next = edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings");
+    await save(next, photo);
+    changed++;
+    // Keep the open photo in sync when it is one of the targets.
+    if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings) });
+  }
+  return changed;
+}
