@@ -9,6 +9,8 @@ test.beforeEach(async ({ page }) => {
 test("Quick cull: the user picks in the loupe, then the picks are labelled and collected in an album", async ({ page }) => {
   await importFiles(page, [JPEG_A, JPEG_B]);
   const tiles = page.getByTestId("photo-grid").locator("[data-photo-id]");
+  // Library filters do not apply during a workflow step (a pick would vanish from "Unflagged").
+  await page.getByLabel("Flag").selectOption("unflagged");
 
   await page.getByTestId("open-workflows").click();
   const dialog = page.getByRole("dialog", { name: "Workflows" });
@@ -20,7 +22,15 @@ test("Quick cull: the user picks in the loupe, then the picks are labelled and c
   const runner = page.getByTestId("workflow-runner");
   await expect(runner).toHaveAttribute("data-status", "waiting");
   await expect(page.getByTestId("loupe")).toBeVisible();
+  await expect(page.getByTestId("workflow-source")).toContainText("Workflow: Quick cull");
+  const shown = page.getByTestId("loupe").locator("img");
+  const before = await shown.getAttribute("alt");
   await page.keyboard.press("p");
+  // The picked photo stays in the filmstrip (with its badge) and in the loupe.
+  await expect(page.getByTestId("filmstrip").getByRole("img", { name: "Picked" })).toHaveCount(1);
+  await expect(page.getByTestId("filmstrip").locator("[data-photo-id]")).toHaveCount(2);
+  await expect(shown).toHaveAttribute("alt", before!);
+  await expect(page.getByTestId("workflow-source")).toContainText("2");
   await runner.getByTestId("workflow-continue").click();
 
   await expect(runner).toHaveAttribute("data-status", "done");
@@ -31,6 +41,7 @@ test("Quick cull: the user picks in the loupe, then the picks are labelled and c
 
   // The album holds the pick, and the pick carries the green label.
   await page.keyboard.press("g");
+  await page.getByRole("button", { name: "Clear filters" }).click();
   await page.getByRole("button", { name: /^Selects/ }).click();
   await expect(tiles).toHaveCount(1);
   await page.getByRole("radio", { name: "green label" }).click();

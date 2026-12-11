@@ -73,7 +73,11 @@ export function SourcesPanel() {
     <>
       <Section title="Catalog" id="sources">
         {source.kind === "workflow" && (
-          <Row icon="wand" label={`Workflow: ${source.name}`} count={source.photoIds.length} active onClick={() => undefined} />
+          <p className="flex items-center gap-2 bg-panel-3 px-3 py-1 text-xs text-text" data-testid="workflow-source">
+            <Icon name="wand" size={14} />
+            <span className="truncate">Workflow: {source.name}</span>
+            <span className="ml-auto text-[10px] text-faint">{source.photoIds.length}</span>
+          </p>
         )}
         <Row icon="image" label="All Photos" count={live.length} active={sameSource(source, { kind: "all" })} onClick={() => setSource({ kind: "all" })} />
         <Row

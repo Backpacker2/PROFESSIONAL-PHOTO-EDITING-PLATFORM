@@ -19,7 +19,9 @@ export interface VisibleQuery {
 export function visiblePhotos(photos: Photo[], q: VisibleQuery): Photo[] {
   const now = q.now ?? Date.now();
   const inTrash = q.source.kind === "trash";
-  const filter: PhotoFilter = { ...q.filter, trash: inTrash };
+  // A workflow step shows exactly its photos: library filters would hide some of them (or hide a
+  // photo the moment it is flagged during culling).
+  const filter: PhotoFilter = q.source.kind === "workflow" ? { trash: false } : { ...q.filter, trash: inTrash };
   let list = photos.filter((p) => matchesFilter(p, filter));
 
   switch (q.source.kind) {
