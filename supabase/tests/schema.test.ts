@@ -1,0 +1,220 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createTestDb, type TestDb } from "./db";
+
+/**
+ * The cloud schema in a real Postgres engine (PGlite): Row Level Security, privileges, sync
+ * revisions, plans and their limits, and original-file storage.
+ */
+
+const HASH = "a".repeat(64);
+const MB = 1024 * 1024;
+
+let t: TestDb;
+let alice: string;
+let bob: string;
+
+beforeEach(async () => {
+  t = await createTestDb();
+  alice = await t.createUser("alice@example.test");
+  bob = await t.createUser("bob@example.test");
+});
+
+const addPhoto = (uid: string, id: string, extra: { fileSize?: number; original?: boolean; deleted?: boolean } = {}) =>
+  t.asUser(
+    uid,
+    `insert into public.photos (id, hash, file_size, original_path, deleted_at, record)
+     values ($1, $2, $3, $4, $5, $6) returning revision`,
+    [id, HASH, extra.fileSize ?? MB, extra.original ? `${uid}/${id}` : null, extra.deleted ? new Date().toISOString() : null, { id, fileName: `${id}.jpg` }],
+  );
+
+const subscribe = (uid: string, plan: string, status = "active") =>
+  t.asService(
+    `insert into public.subscriptions (user_id, plan_id, status) values ($1, $2, $3)
+     on conflict (user_id) do update set plan_id = excluded.plan_id, status = excluded.status`,
+    [uid, plan, status],
+  );
+
+describe("schema guards", () => {
+  it("every table in public has Row Level Security switched on", async () => {
+    const { rows } = await t.db.query<{ relname: string; relrowsecurity: boolean }>(
+      "select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'",
+    );
+    expect(rows.length).toBeGreaterThanOrEqual(8);
+    expect(rows.filter((r) => !r.relrowsecurity).map((r) => r.relname)).toEqual([]);
+  });
+
+  it("visitors who are not signed in can read the plans and nothing else", async () => {
+    await addPhoto(alice, "p1");
+    expect((await t.asAnon("select id from public.plans order by sort_order")).rows.map((r) => r.id)).toEqual(["free", "professional", "premium"]);
+    for (const table of ["photos", "edits", "albums", "presets", "user_settings", "profiles", "subscriptions"]) {
+      await expect(t.asAnon(`select * from public.${table}`), table).rejects.toThrow(/permission denied/);
+    }
+    await expect(t.asAnon("select public.my_plan()")).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("profiles", () => {
+  it("each new account gets a profile that only its owner sees and can rename", async () => {
+    expect((await t.asUser(alice, "select id from public.profiles")).rows).toEqual([{ id: alice }]);
+    await t.asUser(alice, "update public.profiles set display_name = 'Alice'");
+    await t.asUser(bob, "update public.profiles set display_name = 'Mallory'"); // only Bob's own row
+    const { rows } = await t.asService<{ id: string; display_name: string }>("select id, display_name from public.profiles order by display_name");
+    expect(rows).toEqual([
+      { id: alice, display_name: "Alice" },
+      { id: bob, display_name: "Mallory" },
+    ]);
+    await expect(t.asUser(alice, "update public.profiles set id = $1", [bob])).rejects.toThrow(/permission denied/);
+    await expect(t.asUser(alice, "delete from public.profiles")).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("synced catalog", () => {
+  it("users see and change only their own photos", async () => {
+    await addPhoto(alice, "p1");
+    await addPhoto(bob, "p1"); // the same local id on another account is a different row
+    expect((await t.asUser(alice, "select user_id from public.photos")).rows).toEqual([{ user_id: alice }]);
+    expect((await t.asUser(bob, "update public.photos set record = '{}' where user_id = $1", [alice])).affectedRows).toBe(0);
+    expect((await t.asUser(bob, "delete from public.photos where user_id = $1", [alice])).affectedRows).toBe(0);
+    // A row for someone else cannot be written, nor can a row be handed to someone else.
+    await expect(
+      t.asUser(bob, "insert into public.photos (id, user_id, hash, file_size, record) values ('x', $1, $2, 1, '{}')", [alice, HASH]),
+    ).rejects.toThrow(/row-level security/);
+    await expect(t.asUser(alice, "update public.photos set user_id = $1", [bob])).rejects.toThrow(/row-level security|owner/);
+    expect((await t.asService("select count(*)::int as n from public.photos")).rows).toEqual([{ n: 2 }]);
+  });
+
+  it("albums, presets and settings are private to their owner too", async () => {
+    const tables: Array<[string, string, string]> = [
+      ["albums", "id", "record"],
+      ["presets", "id", "record"],
+      ["user_settings", "key", "value"],
+    ];
+    for (const [table, key, value] of tables) {
+      await t.asUser(alice, `insert into public.${table} (${key}, ${value}) values ('k1', '{"a":1}')`);
+      expect((await t.asUser(bob, `select * from public.${table}`)).rows, table).toEqual([]);
+      expect((await t.asUser(bob, `update public.${table} set ${value} = '{}'`)).affectedRows, table).toBe(0);
+      expect((await t.asUser(alice, `select ${value} as v from public.${table}`)).rows, table).toEqual([{ v: { a: 1 } }]);
+    }
+  });
+
+  it("an edit belongs to one of the user's own photos and goes with it", async () => {
+    await addPhoto(alice, "p1");
+    await t.asUser(alice, "insert into public.edits (photo_id, document) values ('p1', '{\"v\":1}')");
+    // Bob has no photo p1: he cannot attach an edit to Alice's.
+    await expect(t.asUser(bob, "insert into public.edits (photo_id, document) values ('p1', '{}')")).rejects.toThrow(/foreign key/);
+    expect((await t.asUser(bob, "select * from public.edits")).rows).toEqual([]);
+    await t.asUser(alice, "delete from public.photos where id = 'p1'");
+    expect((await t.asService("select count(*)::int as n from public.edits")).rows).toEqual([{ n: 0 }]);
+  });
+
+  it("every change raises the revision, so a stale write matches nothing (conflict)", async () => {
+    expect((await addPhoto(alice, "p1")).rows).toEqual([{ revision: 1 }]);
+    const write = (seen: number) =>
+      t.asUser(alice, "update public.photos set record = '{\"rating\":5}' where id = 'p1' and revision = $1 returning revision", [seen]);
+    expect((await write(1)).rows).toEqual([{ revision: 2 }]);
+    // A second device that last saw revision 1 changes nothing and learns of the conflict.
+    expect((await write(1)).rows).toEqual([]);
+    // The client cannot set the revision itself.
+    await t.asUser(alice, "update public.photos set revision = 100 where id = 'p1'");
+    expect((await t.asUser(alice, "select revision from public.photos")).rows).toEqual([{ revision: 3 }]);
+    // Not even the server can move a row to another owner.
+    await expect(t.asService("update public.photos set user_id = $1", [bob])).rejects.toThrow(/owner of a row cannot change/);
+  });
+
+  it("an original's storage path must be the owner's folder and the photo's id", async () => {
+    await subscribe(alice, "professional");
+    await expect(
+      t.asUser(alice, "insert into public.photos (id, hash, file_size, original_path, record) values ('p1', $1, 1, $2, '{}')", [HASH, `${bob}/p1`]),
+    ).rejects.toThrow(/check constraint/);
+  });
+});
+
+describe("plans and subscriptions", () => {
+  it("users read their own subscription but cannot write it; the server can", async () => {
+    await subscribe(alice, "professional");
+    expect((await t.asUser(alice, "select plan_id from public.subscriptions")).rows).toEqual([{ plan_id: "professional" }]);
+    expect((await t.asUser(bob, "select * from public.subscriptions")).rows).toEqual([]);
+    await expect(
+      t.asUser(bob, "insert into public.subscriptions (user_id, plan_id, status) values ($1, 'premium', 'active')", [bob]),
+    ).rejects.toThrow(/permission denied/);
+    await expect(t.asUser(alice, "update public.subscriptions set plan_id = 'premium'")).rejects.toThrow(/permission denied/);
+    await expect(t.asUser(alice, "update public.plans set max_photos = null")).rejects.toThrow(/permission denied/);
+  });
+
+  it("the plan in force is the subscription's while it is active or trialing, otherwise free", async () => {
+    const plan = async (uid: string) => (await t.asUser<{ id: string }>(uid, "select (public.my_plan()).id")).rows[0].id;
+    expect(await plan(alice)).toBe("free");
+    await subscribe(alice, "premium", "trialing");
+    expect(await plan(alice)).toBe("premium");
+    await subscribe(alice, "premium", "past_due");
+    expect(await plan(alice)).toBe("free");
+    await subscribe(alice, "professional");
+    expect(await plan(alice)).toBe("professional");
+    expect(await plan(bob)).toBe("free");
+    // Other users' plans are private.
+    await expect(t.asUser(bob, "select public.plan_of($1)", [alice])).rejects.toThrow(/permission denied/);
+  });
+
+  it("the free plan's photo limit counts photos outside the trash", async () => {
+    await t.asService("update public.plans set max_photos = 2 where id = 'free'");
+    await addPhoto(alice, "p1");
+    await addPhoto(alice, "p2");
+    await expect(addPhoto(alice, "p3")).rejects.toThrow(/at most 2 photos/);
+    await addPhoto(bob, "p1"); // limits are per account
+    // A photo in the trash does not count; restoring it over the limit is refused.
+    await t.asUser(alice, "update public.photos set deleted_at = now() where id = 'p1'");
+    await addPhoto(alice, "p3");
+    await expect(t.asUser(alice, "update public.photos set deleted_at = null where id = 'p1'")).rejects.toThrow(/at most 2 photos/);
+    // Editing a photo that is already counted is fine at the limit.
+    await t.asUser(alice, "update public.photos set record = '{}' where id = 'p2'");
+    // A paid plan has no photo limit.
+    await subscribe(alice, "professional");
+    await t.asUser(alice, "update public.photos set deleted_at = null where id = 'p1'");
+    await addPhoto(alice, "p4");
+  });
+
+  it("original files are stored up to the plan's storage limit", async () => {
+    await expect(addPhoto(alice, "p1", { original: true })).rejects.toThrow(/stores at most 0 bytes/);
+    await addPhoto(alice, "p1"); // the catalog record alone is fine on the free plan
+    await subscribe(alice, "professional");
+    await t.asService("update public.plans set storage_bytes = $1 where id = 'professional'", [3 * MB]);
+    await t.asUser(alice, "update public.photos set original_path = $1 where id = 'p1'", [`${alice}/p1`]);
+    await addPhoto(alice, "p2", { original: true, fileSize: 2 * MB });
+    await expect(addPhoto(alice, "p3", { original: true })).rejects.toThrow(/stores at most 3145728 bytes/);
+    // Growing a stored original past the limit is refused as well.
+    await expect(t.asUser(alice, "update public.photos set file_size = $1 where id = 'p1'", [2 * MB])).rejects.toThrow(/stores at most/);
+  });
+});
+
+describe("original file storage", () => {
+  const upload = (uid: string, name: string, size: number) =>
+    t.asUser(uid, "insert into storage.objects (bucket_id, name, metadata) values ('originals', $1, $2)", [name, { size }]);
+
+  beforeEach(async () => {
+    await subscribe(alice, "professional");
+    await addPhoto(alice, "p1", { original: true, fileSize: 5 * MB });
+  });
+
+  it("an original can be uploaded only to the owner's folder for a photo that declares it", async () => {
+    await upload(alice, `${alice}/p1`, 5 * MB);
+    const refused = /row-level security|photo that declares it/;
+    await expect(upload(alice, `${alice}/p2`, MB)).rejects.toThrow(refused); // no photo row
+    await expect(upload(bob, `${alice}/p1-copy`, MB)).rejects.toThrow(refused);
+    await subscribe(bob, "professional");
+    await addPhoto(bob, "p1", { original: true });
+    await expect(upload(bob, `${alice}/p1`, MB)).rejects.toThrow(/row-level security/);
+  });
+
+  it("only the owner reads or deletes an original", async () => {
+    await upload(alice, `${alice}/p1`, 5 * MB);
+    expect((await t.asUser(bob, "select name from storage.objects")).rows).toEqual([]);
+    expect((await t.asUser(bob, "delete from storage.objects")).affectedRows).toBe(0);
+    expect((await t.asAnon("select name from storage.objects")).rows).toEqual([]);
+    expect((await t.asUser(alice, "select name from storage.objects")).rows).toEqual([{ name: `${alice}/p1` }]);
+    expect((await t.asUser(alice, "delete from storage.objects")).affectedRows).toBe(1);
+  });
+
+  it("a file larger than its photo declares is refused (the declared size is what the plan counts)", async () => {
+    await expect(upload(alice, `${alice}/p1`, 5 * MB + 1)).rejects.toThrow(/larger than its photo/);
+  });
+});
