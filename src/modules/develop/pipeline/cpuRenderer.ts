@@ -4,6 +4,7 @@ import { lensVignetteGain, mapOutputToSource } from "./geometry";
 import { createImage, createPlane, sampleDownsampled, type FloatImage, type Plane } from "./image";
 import type { RenderParams } from "./params";
 import { combineWeight, componentWeight, localAdjust, maskWeight } from "./maskOps";
+import { creativeActive, creativeStage, lightBuffers } from "./creative";
 import { applyRetouch } from "./retouchOps";
 import { colorStage, finalStage, linearStage, toneStage } from "./pixelOps";
 
@@ -250,7 +251,9 @@ export function renderCpu({ source: original, params: p, proxy }: CpuRenderInput
     ),
   );
 
-  const local = p.masks.length > 0 ? masksPass(colored, p, source.width, source.height) : colored;
+  const masked = p.masks.length > 0 ? masksPass(colored, p, source.width, source.height) : colored;
+  const buffers = creativeActive(p) ? lightBuffers(masked, p) : null;
+  const local = buffers ? mapPixels(masked, (rgb, x, y) => creativeStage(rgb, x, y, buffers, p)) : masked;
 
   const sharp = p.sharpenAmount > 0 ? blurredLuma(local, p.sharpenSigma) : null;
   return mapPixels(local, (rgb, x, y) =>

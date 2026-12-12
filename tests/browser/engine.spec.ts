@@ -37,6 +37,17 @@ const VARIANTS = {
   vignetteGrain: {
     effects: { vignette: { amount: -70, midpoint: 30, roundness: -40, feather: 60, highlights: 30 }, grain: { amount: 60, size: 40, roughness: 70 } },
   },
+  creativeLight: {
+    light: { exposure: 0.8 },
+    creative: { glow: { amount: 60, threshold: 50, size: 60 }, halation: { amount: 50, size: 30 }, softFocus: { amount: 40, size: 70 } },
+  },
+  creativeColor: {
+    creative: {
+      lightLeak: { amount: 70, hue: 20, angle: 135 },
+      flare: { amount: 50, x: 30, y: 40 },
+      duotone: { amount: 60, shadowHue: 210, highlightHue: 35 },
+    },
+  },
   geometry: {
     crop: { left: 0.1, top: 0.05, right: 0.85, bottom: 0.9, angle: 4 },
     geometry: { vertical: 30, horizontal: -20, rotate: 2, scale: 110, aspect: 15, offsetX: 5, offsetY: -5 },
@@ -49,6 +60,7 @@ const VARIANTS = {
       { id: "s1", kind: "heal", x: 0.3, y: 0.5, radius: 0.06, feather: 30, opacity: 100, sx: 0.6, sy: 0.5, darken: 50 },
       { id: "s2", kind: "clone", x: 0.7, y: 0.2, radius: 0.05, feather: 50, opacity: 80, sx: 0.2, sy: 0.8, darken: 50 },
       { id: "s3", kind: "redEye", x: 0.1, y: 0.5, radius: 0.08, feather: 20, opacity: 100, sx: 0.1, sy: 0.5, darken: 70 },
+      { id: "s4", kind: "remove", x: 0.5, y: 0.7, radius: 0.07, feather: 15, opacity: 100, sx: 0.5, sy: 0.7, darken: 50 },
     ],
   },
   retouchMoved: {
@@ -108,7 +120,7 @@ const VARIANTS = {
 };
 
 /** Variants whose filters downsample at larger sizes (blur pyramid, dark channel). */
-const LARGE_VARIANTS = ["retouch", "retouchMoved", "rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
+const LARGE_VARIANTS = ["creativeLight", "retouch", "retouchMoved", "rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
 
 async function runCheck(page: import("@playwright/test").Page, variants: object, width: number, height: number) {
   const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));

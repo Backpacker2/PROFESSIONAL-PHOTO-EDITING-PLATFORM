@@ -626,3 +626,123 @@ void main() {
   }
   outColor = vec4(c, 1.0);
 }`;
+
+// Creative looks (pipeline/creative.ts is the reference).
+
+/** Light buffer, step 1: the spread part of each pixel (linear light), averaged over factor × factor blocks. */
+export const LIGHT_DOWNSAMPLE_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform int u_factor;
+uniform int u_kind; // 0 glow, 1 halation, 2 all
+uniform float u_threshold;
+vec3 spread(vec3 lin) {
+  if (u_kind == 2) return lin;
+  float l = luma(lin);
+  float k = u_kind == 0 ? smoothstep1(u_threshold * 0.8, u_threshold * 1.25 + 0.01, l) : smoothstep1(0.45, 0.9, l);
+  return lin * k;
+}
+void main() {
+  ivec2 size = textureSize(u_img, 0);
+  ivec2 b = ivec2(gl_FragCoord.xy);
+  vec3 sum = vec3(0.0);
+  float n = 0.0;
+  for (int y = 0; y < 256; y++) {
+    if (y >= u_factor) break;
+    int yy = b.y * u_factor + y;
+    if (yy >= size.y) break;
+    for (int x = 0; x < 256; x++) {
+      if (x >= u_factor) break;
+      int xx = b.x * u_factor + x;
+      if (xx >= size.x) break;
+      sum += spread(decode3(texelFetch(u_img, ivec2(xx, yy), 0).rgb));
+      n += 1.0;
+    }
+  }
+  outColor = vec4(sum / n, 1.0);
+}`;
+
+/** Light buffer, step 2: separable Gaussian blur of an RGB texture, edge-clamped. */
+export const BLUR_RGB_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_plane;
+uniform ivec2 u_dir;
+uniform int u_radius;
+uniform float u_kernel[49];
+void main() {
+  ivec2 size = textureSize(u_plane, 0);
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 s = vec3(0.0);
+  for (int i = -24; i <= 24; i++) {
+    if (i < -u_radius || i > u_radius) continue;
+    s += texelFetch(u_plane, clampPx(p + u_dir * i, size), 0).rgb * u_kernel[i + u_radius];
+  }
+  outColor = vec4(s, 1.0);
+}`;
+
+export const CREATIVE_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform sampler2D u_glow;
+uniform sampler2D u_hal;
+uniform sampler2D u_soft;
+uniform float u_glowFactor;
+uniform float u_halFactor;
+uniform float u_softFactor;
+uniform vec2 u_outSize;
+uniform float u_glowAmount;
+uniform float u_halAmount;
+uniform float u_softAmount;
+uniform float u_leakAmount;
+uniform vec3 u_leakColor;
+uniform vec2 u_leakDir;
+uniform float u_flareAmount;
+uniform vec2 u_flareCenter;
+uniform float u_duoAmount;
+uniform vec3 u_duoShadow;
+uniform vec3 u_duoHighlight;
+const vec3 HALATION_COLOR = vec3(1.0, 0.35, 0.12);
+const vec3 FLARE_COLOR = vec3(1.0, 0.92, 0.8);
+// Bilinear RGB read of a downsampled buffer at full-resolution pixel px.
+vec3 sampleLight(sampler2D tex, float factor, vec2 px) {
+  ivec2 size = textureSize(tex, 0);
+  vec2 p = clamp((px + 0.5) / factor - 0.5, vec2(0.0), vec2(size - 1));
+  ivec2 i0 = ivec2(floor(p));
+  ivec2 i1 = min(i0 + 1, size - 1);
+  vec2 f = p - vec2(i0);
+  vec3 a = texelFetch(tex, i0, 0).rgb;
+  vec3 b = texelFetch(tex, ivec2(i1.x, i0.y), 0).rgb;
+  vec3 c = texelFetch(tex, ivec2(i0.x, i1.y), 0).rgb;
+  vec3 d = texelFetch(tex, i1, 0).rgb;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+void main() {
+  vec2 px = floor(gl_FragCoord.xy);
+  vec3 lin = decode3(texelFetch(u_img, ivec2(px), 0).rgb);
+  if (u_glowAmount > 0.0) lin += 2.0 * u_glowAmount * sampleLight(u_glow, u_glowFactor, px);
+  if (u_halAmount > 0.0) lin += 2.0 * u_halAmount * luma(sampleLight(u_hal, u_halFactor, px)) * HALATION_COLOR;
+  if (u_softAmount > 0.0) {
+    vec3 s = sampleLight(u_soft, u_softFactor, px);
+    lin += 0.8 * u_softAmount * (max(lin, s) - lin);
+  }
+  vec2 uv = (px + 0.5) / u_outSize - 0.5;
+  if (u_leakAmount > 0.0) {
+    float e = dot(uv, u_leakDir) + 0.5;
+    float w = u_leakAmount * smoothstep1(0.35, 1.15, e);
+    vec3 screened = 1.0 - (1.0 - lin) * (1.0 - w * u_leakColor);
+    lin = mix(screened, lin, step(1.0, lin));
+  }
+  if (u_flareAmount > 0.0) {
+    float longSide = max(u_outSize.x, u_outSize.y);
+    vec2 d = (px + 0.5 - u_flareCenter * u_outSize) / longSide;
+    float r2 = dot(d, d);
+    float ring = (sqrt(r2) - 0.22) / 0.012;
+    float f = 1.6 * exp(-r2 / (2.0 * 0.015 * 0.015)) + 0.35 * exp(-r2 / (2.0 * 0.12 * 0.12)) + 0.12 * exp(-ring * ring);
+    lin += u_flareAmount * f * FLARE_COLOR;
+  }
+  vec3 outc = encode3(lin);
+  if (u_duoAmount > 0.0) {
+    float t = clamp(luma(outc), 0.0, 1.0);
+    float k = 3.6 * t * (1.0 - t);
+    vec3 duo = vec3(t) + k * mix(u_duoShadow, u_duoHighlight, t);
+    outc = mix(outc, duo, u_duoAmount);
+  }
+  outColor = vec4(outc, 1.0);
+}`;

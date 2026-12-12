@@ -22,6 +22,7 @@ export const PANELS = {
   colorGrading: { title: "Color Grading", module: "develop" },
   detail: { title: "Detail", module: "develop" },
   effects: { title: "Effects", module: "develop" },
+  creative: { title: "Creative", module: "develop" },
   optics: { title: "Optics", module: "develop" },
   geometry: { title: "Geometry", module: "develop" },
   crop: { title: "Crop", module: "develop" },
@@ -67,7 +68,7 @@ export interface Workspace {
   rightWidth: number;
 }
 
-const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "optics", "geometry", "crop", "masking", "healing", "calibration"];
+const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "creative", "optics", "geometry", "crop", "masking", "healing", "calibration"];
 
 function builtIn(id: string, name: string, w: Partial<Workspace> & Pick<Workspace, "right">): Workspace {
   return {
@@ -104,7 +105,7 @@ export const BUILT_IN_WORKSPACES: Workspace[] = [
     expanded: ["info"],
   }),
   builtIn("portrait", "Portrait", {
-    right: ["info", "histogram", "basic", "masking", "healing", "colorMixer", "colorGrading", "detail", "effects", "crop"],
+    right: ["info", "histogram", "basic", "masking", "healing", "colorMixer", "colorGrading", "detail", "effects", "creative", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "colorMixer"],
   }),
   builtIn("landscape", "Landscape", {
@@ -121,7 +122,7 @@ export const BUILT_IN_WORKSPACES: Workspace[] = [
     expanded: ["sources", "info", "presets", "histogram", "basic", "colorMixer", "toneCurve"],
   }),
   builtIn("colorGrading", "Colour grading", {
-    right: ["info", "histogram", "colorGrading", "toneCurve", "colorMixer", "masking", "calibration", "basic"],
+    right: ["info", "histogram", "colorGrading", "toneCurve", "colorMixer", "creative", "masking", "calibration", "basic"],
     pinned: ["histogram"],
     expanded: ["sources", "info", "presets", "colorGrading", "toneCurve"],
     rightWidth: 360,

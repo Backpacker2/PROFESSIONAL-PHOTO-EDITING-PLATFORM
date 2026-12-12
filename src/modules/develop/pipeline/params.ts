@@ -1,4 +1,5 @@
 import {
+  decode,
   hsvToRgb,
   IDENTITY3,
   invertMat3,
@@ -12,6 +13,7 @@ import { resolveEffectiveSettings } from "../profiles";
 import { COLOR_BANDS, type DevelopSettings, type GradeWheel } from "../settings";
 import { buildToneLut } from "../toneLut";
 import type { RetouchSpot } from "../retouch";
+import { hueChroma, hueColor } from "./creative";
 import { buildMaskParams, type MaskRenderParams } from "./maskOps";
 
 /**
@@ -122,6 +124,28 @@ export interface RenderParams {
   grainAmount: number;
   grainSize: number;
   grainRoughness: number;
+
+  // Creative looks, see creative.ts (amounts 0..1, sigmas in output pixels)
+  glowAmount: number;
+  /** Linear luma where highlights start to glow. */
+  glowThreshold: number;
+  glowSigma: number;
+  halationAmount: number;
+  halationSigma: number;
+  softAmount: number;
+  softSigma: number;
+  leakAmount: number;
+  /** Linear working-space colour of the leaking light. */
+  leakColor: Vec3;
+  /** Unit vector (image axes, y down) pointing to the edge the light comes from. */
+  leakDir: [number, number];
+  flareAmount: number;
+  /** Flare centre as a fraction of the output frame. */
+  flareCenter: [number, number];
+  duoAmount: number;
+  /** Encoded chroma of the shadow and highlight hues. */
+  duoShadow: Vec3;
+  duoHighlight: Vec3;
 
   // Masks (local adjustments), see maskOps.ts
   masks: MaskRenderParams[];
@@ -255,6 +279,7 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
   const nr = s.detail.noiseReduction;
   const sh = s.detail.sharpening;
   const fx = s.effects;
+  const cr = s.creative;
 
   return {
     outWidth: Math.max(1, Math.round(crop.size[0])),
@@ -317,6 +342,22 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     grainAmount: fx.grain.amount / 100,
     grainSize: Math.max(1, (1 + (fx.grain.size / 100) * 4) * Math.max(scale, 0.25)),
     grainRoughness: fx.grain.roughness / 100,
+
+    glowAmount: cr.glow.amount / 100,
+    glowThreshold: decode(0.35 + (cr.glow.threshold / 100) * 0.6),
+    glowSigma: Math.max(1, longSide * scale * (0.004 + (cr.glow.size / 100) * 0.04)),
+    halationAmount: cr.halation.amount / 100,
+    halationSigma: Math.max(1, longSide * scale * (0.002 + (cr.halation.size / 100) * 0.02)),
+    softAmount: cr.softFocus.amount / 100,
+    softSigma: Math.max(1, longSide * scale * (0.002 + (cr.softFocus.size / 100) * 0.025)),
+    leakAmount: cr.lightLeak.amount / 100,
+    leakColor: hueColor(cr.lightLeak.hue, 0.85),
+    leakDir: [Math.cos((cr.lightLeak.angle * Math.PI) / 180), -Math.sin((cr.lightLeak.angle * Math.PI) / 180)],
+    flareAmount: cr.flare.amount / 100,
+    flareCenter: [cr.flare.x / 100, cr.flare.y / 100],
+    duoAmount: cr.duotone.amount / 100,
+    duoShadow: hueChroma(cr.duotone.shadowHue),
+    duoHighlight: hueChroma(cr.duotone.highlightHue),
 
     masks: buildMaskParams(s.masks, maskAspect, ctx.overlayMaskId),
     maskAspect,

@@ -1,5 +1,6 @@
 import { conversionMatrix, type ColorSpaceId, type Mat3, type Vec3 } from "../color";
 import { darkChannelFactor, estimateAtmosphere } from "../pipeline/cpuRenderer";
+import { creativeActive, Spread } from "../pipeline/creative";
 import { blurPlan, gaussianKernel } from "../pipeline/filters";
 import type { FloatImage, Plane } from "../pipeline/image";
 import { OVERLAY_COLOR, OVERLAY_STRENGTH } from "../pipeline/maskOps";
@@ -8,11 +9,14 @@ import { RetouchPatcher } from "../pipeline/retouchOps";
 import { LUT_SIZE } from "../toneLut";
 import {
   BLUR_PLANE_SHADER,
+  BLUR_RGB_SHADER,
   COLOR_SHADER,
+  CREATIVE_SHADER,
   DARK_DOWNSAMPLE_SHADER,
   DISPLAY_SHADER,
   FINAL_SHADER,
   GEOMETRY_LINEAR_SHADER,
+  LIGHT_DOWNSAMPLE_SHADER,
   LOCAL_ADJUST_SHADER,
   LUMA_DOWNSAMPLE_SHADER,
   MASK_COMPONENT_SHADER,
@@ -96,6 +100,9 @@ export class GlRenderer {
       localAdjust: LOCAL_ADJUST_SHADER,
       final: FINAL_SHADER,
       display: DISPLAY_SHADER,
+      lightDown: LIGHT_DOWNSAMPLE_SHADER,
+      blurRgb: BLUR_RGB_SHADER,
+      creative: CREATIVE_SHADER,
     };
     for (const [name, source] of Object.entries(shaders)) this.programs.set(name, this.compile(source));
   }
@@ -220,6 +227,7 @@ export class GlRenderer {
     let local = colored;
     if (p.masks.length > 0) local = this.masksPass(colored, p);
     else this.freeBrushesExcept(new Set());
+    if (creativeActive(p)) local = this.creativePass(local, p);
 
     const sharp = p.sharpenAmount > 0 ? this.blurredLuma(local, p.sharpenSigma) : null;
     const final = this.acquire(W, H);
@@ -394,6 +402,51 @@ export class GlRenderer {
       this.brushes.set(version, tex);
     }
     return tex;
+  }
+
+  /** Creative looks (creative.ts): light buffers for glow, halation and soft focus, then one combining pass. */
+  private creativePass(img: Target, p: RenderParams): Target {
+    const buffer = (kind: Spread, sigma: number, threshold: number) => {
+      const plan = blurPlan(sigma);
+      const small = this.acquire(Math.ceil(img.width / plan.factor), Math.ceil(img.height / plan.factor));
+      this.draw("lightDown", small, { u_img: img.texture }, { u_factor: plan.factor, u_kind: kind, u_threshold: threshold });
+      const kernel = gaussianKernel(plan.sigma);
+      const radius = (kernel.length - 1) / 2;
+      const padded = new Float32Array(49);
+      padded.set(kernel);
+      const tmp = this.acquire(small.width, small.height);
+      this.draw("blurRgb", tmp, { u_plane: small.texture }, { u_dir: [1, 0], u_radius: radius, u_kernel: padded });
+      const out = this.acquire(small.width, small.height);
+      this.draw("blurRgb", out, { u_plane: tmp.texture }, { u_dir: [0, 1], u_radius: radius, u_kernel: padded });
+      return { target: out, factor: plan.factor };
+    };
+    const glow = p.glowAmount > 0 ? buffer(Spread.Glow, p.glowSigma, p.glowThreshold) : null;
+    const hal = p.halationAmount > 0 ? buffer(Spread.Halation, p.halationSigma, 0) : null;
+    const soft = p.softAmount > 0 ? buffer(Spread.All, p.softSigma, 0) : null;
+    const out = this.acquire(img.width, img.height);
+    this.draw(
+      "creative",
+      out,
+      { u_img: img.texture, u_glow: (glow?.target ?? img).texture, u_hal: (hal?.target ?? img).texture, u_soft: (soft?.target ?? img).texture },
+      {
+        u_glowFactor: glow?.factor ?? 1,
+        u_halFactor: hal?.factor ?? 1,
+        u_softFactor: soft?.factor ?? 1,
+        u_outSize: [img.width, img.height],
+        u_glowAmount: p.glowAmount,
+        u_halAmount: p.halationAmount,
+        u_softAmount: p.softAmount,
+        u_leakAmount: p.leakAmount,
+        u_leakColor: p.leakColor,
+        u_leakDir: p.leakDir,
+        u_flareAmount: p.flareAmount,
+        u_flareCenter: p.flareCenter,
+        u_duoAmount: p.duoAmount,
+        u_duoShadow: p.duoShadow,
+        u_duoHighlight: p.duoHighlight,
+      },
+    );
+    return out;
   }
 
   private blurredLuma(img: Target, sigma: number): { target: Target; factor: number } {

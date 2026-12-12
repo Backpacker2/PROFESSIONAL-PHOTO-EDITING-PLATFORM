@@ -19,6 +19,7 @@ import {
   OpticsSection,
   ToneCurveSection,
 } from "../develop/DevelopPanel";
+import { CreativeSection } from "../develop/CreativePanel";
 import { CopyPasteSettings, HistoryPanel } from "../develop/HistoryPanel";
 import { HealingSection } from "../develop/HealingPanel";
 import { MaskingSection } from "../develop/MaskPanel";
@@ -43,6 +44,7 @@ const ADJUSTMENTS: Partial<Record<PanelId, () => ReactNode>> = {
   colorGrading: ColorGradingSection,
   detail: DetailSection,
   effects: EffectsSection,
+  creative: CreativeSection,
   optics: OpticsSection,
   geometry: GeometrySection,
   crop: CropSection,

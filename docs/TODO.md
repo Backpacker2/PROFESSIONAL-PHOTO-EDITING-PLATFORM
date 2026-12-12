@@ -80,7 +80,7 @@ Only tick a box when the feature works and has a test.
 - [ ] Background removal / replacement
 - [ ] Object detection labels for AI photo search
 - [ ] Cloud AI providers (opt-in, consent dialog, disabled without key)
-- [ ] Creative Studio: light leaks, flares, bloom, halation, film burn, soft focus, blur, overlays, duotone
+- [~] Creative Studio: glow (bloom), halation, soft focus, light leak, lens flare and duotone in a "Creative" develop panel (also in the Essentials, Portrait and Colour grading workspaces); applied after local adjustments and before sharpening, vignette and grain, in linear light, with sizes relative to the photo; CPU reference and WebGL match (browser test: max 1 code value) — unit tested (each look, threshold, direction, luma kept by duotone, preview vs full size, settings validation, old edit documents) and e2e tested (light leak direction, duotone, reload). Pending: film burn, lens/tilt-shift blur, texture overlays; flare is a simple core, halo and ring (no lens-specific ghosts)
 
 ## Phase 8 — Export, cloud, billing
 - [~] Export JPEG/PNG/WebP/TIFF (8/16-bit) and original files — PNG (within a few code values of the exact expected sRGB/P3 values), JPEG (ZIP batch) and 16-bit TIFF e2e tested; all four containers unit tested; WebP export and "original files" not covered by e2e

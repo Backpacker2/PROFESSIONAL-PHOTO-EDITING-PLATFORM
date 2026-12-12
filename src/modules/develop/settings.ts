@@ -134,6 +134,22 @@ export interface DevelopSettings {
     };
   };
 
+  /** Creative Studio looks, applied after local adjustments and before sharpening, vignette and grain. */
+  creative: {
+    /** Bloom: highlights spread a soft glow. 0..100 each. */
+    glow: { amount: number; threshold: number; size: number };
+    /** Red-orange fringe around bright areas, as from film's anti-halation layer missing. 0..100. */
+    halation: { amount: number; size: number };
+    /** Diffusion: a blurred copy lightens the image (dreamy, lower micro-contrast). 0..100. */
+    softFocus: { amount: number; size: number };
+    /** Coloured light washing in from one edge. Hue 0..360°, angle 0..360° (0: from the right). */
+    lightLeak: { amount: number; hue: number; angle: number };
+    /** Lens flare: a bright core, halo and ring at (x, y), 0..100 % of the frame. */
+    flare: { amount: number; x: number; y: number };
+    /** Two-colour toning: shadows toward one hue, highlights toward another. Hues 0..360°. */
+    duotone: { amount: number; shadowHue: number; highlightHue: number };
+  };
+
   detail: {
     sharpening: {
       /** 0..150 */
@@ -263,6 +279,14 @@ export function defaultSettings(): DevelopSettings {
       vignette: { amount: 0, midpoint: 50, roundness: 0, feather: 50, highlights: 0 },
       grain: { amount: 0, size: 25, roughness: 50 },
     },
+    creative: {
+      glow: { amount: 0, threshold: 70, size: 50 },
+      halation: { amount: 0, size: 40 },
+      softFocus: { amount: 0, size: 50 },
+      lightLeak: { amount: 0, hue: 25, angle: 0 },
+      flare: { amount: 0, x: 75, y: 25 },
+      duotone: { amount: 0, shadowHue: 220, highlightHue: 40 },
+    },
     detail: {
       sharpening: { amount: 0, radius: 1.0, detail: 25, masking: 0 },
       noiseReduction: {
@@ -359,6 +383,22 @@ export const RANGES: Record<string, Range> = {
   "color.saturation": { min: -100, max: 100, step: 1 },
   "colorGrading.blending": { min: 0, max: 100, step: 1 },
   "colorGrading.balance": { min: -100, max: 100, step: 1 },
+  "creative.glow.amount": { min: 0, max: 100, step: 1 },
+  "creative.glow.threshold": { min: 0, max: 100, step: 1 },
+  "creative.glow.size": { min: 0, max: 100, step: 1 },
+  "creative.halation.amount": { min: 0, max: 100, step: 1 },
+  "creative.halation.size": { min: 0, max: 100, step: 1 },
+  "creative.softFocus.amount": { min: 0, max: 100, step: 1 },
+  "creative.softFocus.size": { min: 0, max: 100, step: 1 },
+  "creative.lightLeak.amount": { min: 0, max: 100, step: 1 },
+  "creative.lightLeak.hue": { min: 0, max: 360, step: 1 },
+  "creative.lightLeak.angle": { min: 0, max: 360, step: 1 },
+  "creative.flare.amount": { min: 0, max: 100, step: 1 },
+  "creative.flare.x": { min: 0, max: 100, step: 1 },
+  "creative.flare.y": { min: 0, max: 100, step: 1 },
+  "creative.duotone.amount": { min: 0, max: 100, step: 1 },
+  "creative.duotone.shadowHue": { min: 0, max: 360, step: 1 },
+  "creative.duotone.highlightHue": { min: 0, max: 360, step: 1 },
   "effects.texture": { min: -100, max: 100, step: 1 },
   "effects.clarity": { min: -100, max: 100, step: 1 },
   "effects.dehaze": { min: -100, max: 100, step: 1 },
@@ -568,6 +608,7 @@ export const SETTINGS_GROUPS = [
   { id: "colorMixer", label: "Color Mixer", paths: ["colorMixer", "blackAndWhite"] },
   { id: "colorGrading", label: "Color Grading", paths: ["colorGrading"] },
   { id: "effects", label: "Effects", paths: ["effects"] },
+  { id: "creative", label: "Creative", paths: ["creative"] },
   { id: "detail", label: "Detail", paths: ["detail"] },
   { id: "optics", label: "Optics", paths: ["optics"] },
   { id: "calibration", label: "Calibration", paths: ["calibration"] },
