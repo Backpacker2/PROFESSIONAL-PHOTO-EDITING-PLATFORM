@@ -45,7 +45,7 @@ export const MAX_RETOUCH_AREA = 1;
  * Least budget a remove spot takes, however small: its fill costs up to a few tenths of a second
  * to compute whatever its size (see pipeline/inpaint.ts), so at most 40 of them fit. Measured on a
  * 24 MP photo, 40 spots computed at once (on opening or exporting the photo) take about 1 s when
- * tiny, 5–6 s at 50–200 px radius and 14 s at the largest size this minimum covers (500 px).
+ * tiny, 6–7 s at 50–200 px radius and 14 s at the largest size this minimum covers (500 px).
  * Heal and clone are cheap per spot.
  */
 export const REMOVE_MIN_COST = MAX_RETOUCH_AREA / 40;

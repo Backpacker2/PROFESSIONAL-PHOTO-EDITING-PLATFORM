@@ -18,9 +18,10 @@ import type { FloatImage } from "./image";
  * - The matches are carried up to the next level and refined there.
  * - The pyramid is solved on a grid no finer than 1/REFERENCE_SIZE of the photo's long side, so a
  *   preview and the full-size photo choose the same texture. On larger photos the matches are then
- *   carried up to finer grids (each at most twice as fine, up to full resolution or WORK_RADIUS)
- *   and refined there with only a small random search around them: texture finer than the
- *   reference grid lines up again, copied from the same regions.
+ *   carried up to finer grids (each at most twice as fine, up to full resolution or WORK_RADIUS),
+ *   where the hole is refilled from its border inwards near the carried matches (fillInwards) and
+ *   refined with only a small random search: texture finer than the reference grid lines up
+ *   again, copied from the same regions.
  * - The result is a field of offsets: for every working pixel of the hole, where in the image
  *   its texture comes from. Rendering copies full-resolution original pixels along these offsets
  *   (blending the offsets of the four nearest working pixels), so the fill keeps full detail.
@@ -380,6 +381,128 @@ function carryUp(coarse: Grid, nnf: Int32Array, fine: Grid, randomValid: (level:
 }
 
 /**
+ * Refills the hole of a finer grid from its border inwards, ring by ring, copying each hole
+ * pixel's chosen source value into it. The carried matches say where the copied regions lie, but
+ * not how texture finer than the coarser grid lines up inside them (such texture averages out to
+ * flat there); matching the hole against itself would keep any alignment, so it is decided from
+ * the surroundings inwards instead.
+ *
+ * Candidates for a pixel are its carried match shifted by up to FINE_SEARCH pixels, and the
+ * matches of its already filled neighbours (so one alignment continues across the hole), the
+ * latter only while they stay that close to the carried match of some target within one coarser
+ * pixel (`cell`): region borders move by at most what the coarser grid can resolve, so a preview
+ * still shows the same regions. The candidate whose patch best fits the pixels known or filled so
+ * far wins.
+ */
+function fillInwards(level: Level, nnf: Int32Array, cell: number): void {
+  const { w, h, img, hole, valid } = level;
+  const carried = nnf.slice();
+  const decided = Uint8Array.from(hole, (v) => 1 - v);
+  const touches = (p: number) => {
+    const x = p % w;
+    const y = (p - x) / w;
+    for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) {
+      for (let i = Math.max(0, x - 1); i <= Math.min(w - 1, x + 1); i++) if (decided[j * w + i]) return true;
+    }
+    return false;
+  };
+  let ring: number[] = [];
+  for (let p = 0; p < w * h; p++) if (hole[p] && touches(p)) ring.push(p);
+  const queued = new Uint8Array(w * h);
+  for (const p of ring) queued[p] = 1;
+  /** Squared difference of the decided pixels of p's patch and the patch at q; stops past `limit`. */
+  const knownDistance = (p: number, q: number, limit: number) => {
+    inpaintStats.patchDistances++;
+    const px = p % w;
+    const py = (p - px) / w;
+    const dq = q - p;
+    let sum = 0;
+    for (let dy = -PATCH; dy <= PATCH; dy++) {
+      const y = py + dy;
+      if (y < 0 || y >= h) continue;
+      for (let dx = -PATCH; dx <= PATCH; dx++) {
+        const x = px + dx;
+        const a = y * w + x;
+        if (x < 0 || x >= w || !decided[a]) continue;
+        const b = (a + dq) * 3;
+        const d0 = img[a * 3] - img[b];
+        const d1 = img[a * 3 + 1] - img[b + 1];
+        const d2 = img[a * 3 + 2] - img[b + 2];
+        sum += d0 * d0 + d1 * d1 + d2 * d2;
+      }
+      if (sum > limit) return sum;
+    }
+    return sum;
+  };
+  while (ring.length) {
+    const next: number[] = [];
+    for (const p of ring) {
+      const x = p % w;
+      const y = (p - x) / w;
+      const qx = carried[p] % w;
+      const qy = (carried[p] - qx) / w;
+      let best = nnf[p];
+      let bestDist = valid[best] ? knownDistance(p, best, Infinity) : Infinity;
+      const consider = (q: number) => {
+        if (q < 0 || q >= w * h || q === best || !valid[q]) return;
+        const d = knownDistance(p, q, bestDist);
+        if (d < bestDist) {
+          bestDist = d;
+          best = q;
+        }
+      };
+      /** True when source q for p lies near the carried match of a target within a coarser pixel of p. */
+      const nearCarried = (q: number) => {
+        const ox = (q % w) - x;
+        const oy = Math.floor(q / w) - y;
+        for (let j = Math.max(0, y - cell); j <= Math.min(h - 1, y + cell); j++) {
+          for (let i = Math.max(0, x - cell); i <= Math.min(w - 1, x + cell); i++) {
+            const m = j * w + i;
+            if (!level.inTarget[m]) continue;
+            const c = carried[m];
+            if (Math.abs((c % w) - i - ox) <= FINE_SEARCH && Math.abs(Math.floor(c / w) - j - oy) <= FINE_SEARCH) return true;
+          }
+        }
+        return false;
+      };
+      for (let j = -FINE_SEARCH; j <= FINE_SEARCH; j++) {
+        for (let i = -FINE_SEARCH; i <= FINE_SEARCH; i++) {
+          if (qx + i >= 0 && qx + i < w) consider((qy + j) * w + qx + i);
+        }
+      }
+      // The filled neighbours' matches, shifted to p.
+      for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) {
+        for (let i = Math.max(0, x - 1); i <= Math.min(w - 1, x + 1); i++) {
+          const n = j * w + i;
+          if (!hole[n] || !decided[n]) continue;
+          const sx = (nnf[n] % w) + (x - i);
+          if (sx >= 0 && sx < w && nearCarried(nnf[n] + (p - n))) consider(nnf[n] + (p - n));
+        }
+      }
+      nnf[p] = best;
+      img[p * 3] = img[best * 3];
+      img[p * 3 + 1] = img[best * 3 + 1];
+      img[p * 3 + 2] = img[best * 3 + 2];
+      decided[p] = 1;
+    }
+    for (const p of ring) {
+      const x = p % w;
+      const y = (p - x) / w;
+      for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) {
+        for (let i = Math.max(0, x - 1); i <= Math.min(w - 1, x + 1); i++) {
+          const n = j * w + i;
+          if (hole[n] && !queued[n]) {
+            queued[n] = 1;
+            next.push(n);
+          }
+        }
+      }
+    }
+    ring = next;
+  }
+}
+
+/**
  * The finer grids' scales after the reference grid's (`base`), ending at `fine`: halving down from
  * `fine` while still finer than `base`, so each step is at most twice as fine. None when `fine` is
  * less than MIN_REFINE times `base` (the reference grid is then nearly as fine already).
@@ -447,13 +570,13 @@ export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number
   }
 
   // Finer grids (photos larger than REFERENCE_SIZE), up to fineScale, each starting from the
-  // previous grid's matches and searching only nearby, so the copied regions stay the same.
+  // previous grid's matches and searching only near them, so the copied regions stay the same.
   let grid = base;
   for (const scale of finerScales(base.scale, fineScale)) {
     const fine = buildGrid(orig, cx, cy, r, scale);
     if (!fine) break;
     nnf = carryUp(grid, nnf!, fine, randomValid);
-    vote(fine.level, nnf);
+    fillInwards(fine.level, nnf, Math.ceil(fine.scale / grid.scale));
     refine(fine.level, nnf, ROUNDS, rand, FINE_SEARCH);
     grid = fine;
   }

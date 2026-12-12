@@ -158,9 +158,10 @@ describe("content-aware removal", () => {
         n++;
       }
     }
-    // 0.010 (also with the finer grids, which only realign fine texture); 0.034 when each
-    // resolution solves on its own grid.
-    expect(sum / n).toBeLessThan(0.015);
+    // Measured 0.014 (0.010 on the reference grid alone: the finer grids realign fine texture);
+    // 0.027 when the finer grids let neighbours' matches spread without staying near the carried
+    // ones; 0.034 when each resolution solves on its own grid.
+    expect(sum / n).toBeLessThan(0.02);
   }, 30_000);
 
   it("lines up texture finer than the reference grid on photos larger than REFERENCE_SIZE", () => {
@@ -185,10 +186,43 @@ describe("content-aware removal", () => {
     }
     const out = applyRetouch(blemished, discs.map(({ cx, cy, r }) => removeSpot(blemished, cx, cy, r)));
     const errors = discs.map(({ cx, cy, r }) => discError(out, clean, cx, cy, r));
-    // Measured: 0 for every spot. Mean error without the finer grids 0.052; without refining on
-    // them (only the carried matches) 0.071; carrying matches up unscaled 0.126.
+    // Measured: mean 0.0001, worst spot 0.003. Mean error without the finer grids 0.052; without
+    // refining after filling them 0.0013; filling them without continuing the neighbours' matches
+    // 0.005; carrying matches up unscaled 0.084.
     expect(errors.reduce((a, b) => a + b) / errors.length).toBeLessThan(0.001);
     expect(Math.max(...errors)).toBeLessThan(0.005);
+  }, 30_000);
+
+  it("lines up texture that averages out to flat on the reference grid (3 px stripes on a 4000 px photo)", () => {
+    // The reference grid's cells are 3.9 px, so these stripes leave nothing to align by there: the
+    // finer grids must take the alignment from the spot's surroundings.
+    const W = 4000;
+    const H = 2667;
+    const clean = image(W, H, (x) => 0.3 + 0.12 * Math.cos((x * 2 * Math.PI) / 3));
+    const discs = Array.from({ length: 10 }, (_, k) => ({
+      cx: 400 + (k % 5) * 760 + k * 11.3,
+      cy: 600 + Math.floor(k / 5) * 1200 + k * 31.7,
+      r: 16 + (k % 4) * 11,
+    }));
+    const out = applyRetouch(clean, discs.map(({ cx, cy, r }) => removeSpot(clean, cx, cy, r)));
+    // Share of each spot's pixels more than 0.05 off (the stripes swing ±0.12).
+    const misaligned = discs.map(({ cx, cy, r }) => {
+      let n = 0;
+      let bad = 0;
+      for (let y = Math.floor(cy - r); y < cy + r; y++) {
+        for (let x = Math.floor(cx - r); x < cx + r; x++) {
+          if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) >= r) continue;
+          const i = (y * W + x) * 4;
+          n++;
+          if (Math.abs(out.data[i] - clean.data[i]) > 0.05) bad++;
+        }
+      }
+      return bad / n;
+    });
+    // Measured: 0 for every spot. Without filling the finer grids from the border inwards (only
+    // voting from the carried matches) up to 30 % of a spot is misaligned; without the finer
+    // grids up to 7 %.
+    expect(Math.max(...misaligned)).toBeLessThan(0.02);
   }, 30_000);
 
   it("rebuilds stripes only 3 px apart, with a slowly varying contrast", () => {
