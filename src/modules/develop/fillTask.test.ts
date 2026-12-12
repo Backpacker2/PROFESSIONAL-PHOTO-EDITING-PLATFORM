@@ -37,6 +37,7 @@ describe("remove fills computed from a window of the photo", () => {
       const request = fillRequest(img, cx, cy, r, 7);
       const rect = inpaintWindow(img.width, img.height, cx, cy, r);
       expect(request.window.width).toBe(rect.x1 - rect.x0);
+      expect(request.window.data.length).toBe(request.window.width * request.window.height * 3); // RGB only
       expect(request.window.width * request.window.height).toBeLessThan(img.width * img.height + 1);
       const whole = inpaintField(img, cx, cy, r, 7);
       const part = runFillRequest(request);

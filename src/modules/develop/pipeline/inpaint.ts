@@ -290,6 +290,15 @@ function refine(level: Level, nnf: Int32Array, rounds: number, rand: () => numbe
   }
 }
 
+/** Pixels inpaintField reads: a FloatImage (RGBA), or an RGB window of one (`channels` 3). */
+export interface FillPixels {
+  width: number;
+  height: number;
+  data: Float32Array;
+  /** Values per pixel: 4 unless given. */
+  channels?: 3 | 4;
+}
+
 /** The window around a disc, resampled onto a working grid. */
 interface Grid {
   w: number;
@@ -306,8 +315,9 @@ interface Grid {
  * per image pixel. The grid is aligned on the disc's centre (a working pixel edge lies on it) and
  * clipped to whole working pixels inside the image. Returns null when nothing can be copied from.
  */
-function buildGrid(orig: FloatImage, frame: ImageFrame, cx: number, cy: number, r: number, scale: number): Grid | null {
+function buildGrid(orig: FillPixels, frame: ImageFrame, cx: number, cy: number, r: number, scale: number): Grid | null {
   const { left: originX, top: originY, fullWidth, fullHeight } = frame;
+  const channels = orig.channels ?? 4;
   const step = 1 / scale;
   const half = WINDOW * r + (PATCH + 2) * step;
   const reachOut = Math.ceil(half * scale);
@@ -329,7 +339,7 @@ function buildGrid(orig: FloatImage, frame: ImageFrame, cx: number, cy: number, 
     for (let x = Math.max(0, Math.floor(x0)); x < Math.min(fullWidth, Math.ceil(x0 + w * step)); x++) {
       const i = Math.floor((x + 0.5 - x0) * scale);
       if (i < 0 || i >= w) continue;
-      const s = ((y - originY) * orig.width + (x - originX)) * 4;
+      const s = ((y - originY) * orig.width + (x - originX)) * channels;
       const o = j * w + i;
       sum[o * 3] += orig.data[s];
       sum[o * 3 + 1] += orig.data[s + 1];
@@ -550,7 +560,7 @@ export function inpaintWindow(fullWidth: number, fullHeight: number, cx: number,
  * the photo, `frame` says where it lies (coordinates stay those of the full photo).
  */
 export function inpaintField(
-  orig: FloatImage,
+  orig: FillPixels,
   cx: number,
   cy: number,
   r: number,
@@ -632,7 +642,8 @@ export function inpaintField(
 
 /** One fill to compute elsewhere (a worker): the window of the photo it reads, and the spot. */
 export interface FillRequest {
-  window: FloatImage;
+  /** RGB only: a large spot's window can be most of the photo. */
+  window: FillPixels;
   frame: ImageFrame;
   cx: number;
   cy: number;
@@ -645,13 +656,18 @@ export function fillRequest(orig: FloatImage, cx: number, cy: number, r: number,
   const rect = inpaintWindow(orig.width, orig.height, cx, cy, r);
   const width = rect.x1 - rect.x0;
   const height = rect.y1 - rect.y0;
-  const data = new Float32Array(width * height * 4);
+  const data = new Float32Array(width * height * 3);
   for (let y = 0; y < height; y++) {
-    const from = ((rect.y0 + y) * orig.width + rect.x0) * 4;
-    data.set(orig.data.subarray(from, from + width * 4), y * width * 4);
+    let from = ((rect.y0 + y) * orig.width + rect.x0) * 4;
+    let to = y * width * 3;
+    for (let x = 0; x < width; x++, from += 4, to += 3) {
+      data[to] = orig.data[from];
+      data[to + 1] = orig.data[from + 1];
+      data[to + 2] = orig.data[from + 2];
+    }
   }
   return {
-    window: { width, height, data },
+    window: { width, height, data, channels: 3 },
     frame: { left: rect.x0, top: rect.y0, fullWidth: orig.width, fullHeight: orig.height },
     cx,
     cy,
