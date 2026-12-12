@@ -158,9 +158,9 @@ describe("content-aware removal", () => {
         n++;
       }
     }
-    // 0.010 when the fill is solved only on the reference grid; 0.014 with the finer grids, which
-    // realign fine texture; 0.034 when each resolution solves on its own grid.
-    expect(sum / n).toBeLessThan(0.02);
+    // 0.010 (also with the finer grids, which only realign fine texture); 0.034 when each
+    // resolution solves on its own grid.
+    expect(sum / n).toBeLessThan(0.015);
   }, 30_000);
 
   it("lines up texture finer than the reference grid on photos larger than REFERENCE_SIZE", () => {
