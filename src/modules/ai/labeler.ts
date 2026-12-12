@@ -4,9 +4,13 @@ import type { LabelResponse } from "./labelTypes";
 
 /**
  * Labels the catalog's photos for search in the background, one at a time, from their stored
- * thumbnails. Photos are labelled once (again when LABELS_VERSION changes). When the models
- * cannot be used, labelling stops with the reason until the page is loaded again.
+ * thumbnails. Photos are labelled once (again when LABELS_VERSION changes). A photo that fails
+ * is left out until the page is loaded again; when the models cannot be used, or several
+ * different photos in a row fail within one run, labelling stops with the reason until then.
  */
+
+/** Failures in a row after which labelling stops (something is wrong beyond one photo). */
+export const MAX_FAILURES_IN_A_ROW = 3;
 
 export interface LabelerDeps {
   /** The catalog's photos right now. */
@@ -28,6 +32,9 @@ export class Labeler {
   private running = false;
   private again = false;
   private error: string | null = null;
+  private failuresInARow = 0;
+  /** Photos whose labelling failed in this session (not sent to the worker again). */
+  private failed = new Set<string>();
   /**
    * Photos handled in this run (and the passes it was extended by): labelled, or without a
    * thumbnail yet (tried again in a later run). Each photo is tried once per run, even if saving
@@ -46,23 +53,34 @@ export class Labeler {
     }
     this.running = true;
     this.handled.clear();
+    this.failuresInARow = 0;
     try {
       do {
         this.again = false;
         for (;;) {
-          const pending = this.deps.photos().filter((p) => needsLabels(p) && !this.handled.has(p.id));
+          const pending = this.deps.photos().filter((p) => needsLabels(p) && !this.handled.has(p.id) && !this.failed.has(p.id));
           this.deps.status(pending.length, null);
           const photo = pending[0];
           if (!photo) break;
           this.handled.add(photo.id);
           const image = await this.deps.image(photo).catch(() => null);
           if (!image) continue;
+          let failure: { error: string; fatal: boolean } | null = null;
           try {
             const reply = await this.deps.label(image);
-            if (!reply.ok) throw new Error(reply.error);
-            await this.deps.save(photo.id, labelsFrom(reply.detections, reply.classes));
+            if (reply.ok) await this.deps.save(photo.id, labelsFrom(reply.detections, reply.classes));
+            else failure = { error: reply.error, fatal: reply.fatal === true };
           } catch (e) {
-            this.error = (e as Error).message || String(e);
+            failure = { error: (e as Error).message || String(e), fatal: false };
+          }
+          if (!failure) {
+            this.failuresInARow = 0;
+            continue;
+          }
+          // This photo stays unlabelled until the page is loaded again.
+          this.failed.add(photo.id);
+          if (failure.fatal || ++this.failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+            this.error = failure.error;
             this.deps.status(pending.length, this.error);
             return;
           }

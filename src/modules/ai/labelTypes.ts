@@ -5,5 +5,8 @@ export interface LabelRequest {
   image: ImageBitmap;
 }
 
-/** Everything the detector found (one class per object) and the classifier's top classes. */
-export type LabelResponse = { ok: true; detections: ScoredLabel[]; classes: ScoredLabel[] } | { ok: false; error: string };
+/**
+ * Everything the detector found (one class per object) and the classifier's top classes, or why
+ * it failed; `fatal` when the models themselves cannot be used (no photo can be labelled).
+ */
+export type LabelResponse = { ok: true; detections: ScoredLabel[]; classes: ScoredLabel[] } | { ok: false; error: string; fatal?: boolean };

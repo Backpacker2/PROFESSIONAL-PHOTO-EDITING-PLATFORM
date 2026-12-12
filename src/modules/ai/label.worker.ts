@@ -38,7 +38,14 @@ async function handle({ image }: LabelRequest): Promise<LabelResponse> {
     // A failed load may succeed later (the models downloaded meanwhile): do not keep the failure.
     models.catch(() => (models = null));
   }
-  const { detector, classifier } = await models;
+  let loaded: Awaited<NonNullable<typeof models>>;
+  try {
+    loaded = await models;
+  } catch (error) {
+    image.close();
+    return { ok: false, error: (error as Error).message || String(error), fatal: true };
+  }
+  const { detector, classifier } = loaded;
   try {
     const detected = detector.detect(image);
     const classified = classifier.classify(image);
