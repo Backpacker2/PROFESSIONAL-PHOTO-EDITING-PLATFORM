@@ -142,6 +142,8 @@ function Summary({ at, report }: { at: number; report: CloudReport }) {
   ] as const;
   const changed = counts.filter(([n]) => n > 0);
   const imagesChanged = images.filter(([n]) => n > 0);
+  // Errors of the transfer as a whole ("*") first: the list of photo errors is cut short.
+  const previewErrors = [...report.previews.errors.filter((e) => e.photoId === "*"), ...report.previews.errors.filter((e) => e.photoId !== "*")];
   return (
     <section className="space-y-1.5 rounded border border-line p-2" data-testid="sync-summary" aria-label="Last sync">
       <p className="text-dim">Last sync at {new Date(at).toLocaleTimeString()}</p>
@@ -174,7 +176,7 @@ function Summary({ at, report }: { at: number; report: CloudReport }) {
               {e.key === "*" ? KIND_TITLES[e.kind] : `A ${KIND_NAMES[e.kind]}`}: {e.message}
             </li>
           ))}
-          {report.previews.errors.slice(0, MAX_PREVIEW_ERRORS).map((e, i) => (
+          {previewErrors.slice(0, MAX_PREVIEW_ERRORS).map((e, i) => (
             <li key={`p${i}`}>{e.photoId === "*" ? "Photo previews" : "A photo preview"}: {e.message}</li>
           ))}
           {report.previews.errors.length > MAX_PREVIEW_ERRORS && (
