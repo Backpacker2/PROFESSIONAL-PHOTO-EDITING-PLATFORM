@@ -16,6 +16,11 @@ import type { FloatImage } from "./image";
  *   becomes the average of what the overlapping patches' matches say it should be. Repeated, this
  *   converges to a fill whose every patch looks like some patch of the surroundings.
  * - The matches are carried up to the next level and refined there.
+ * - The pyramid is solved on a grid no finer than 1/REFERENCE_SIZE of the photo's long side, so a
+ *   preview and the full-size photo choose the same texture. On larger photos the matches are then
+ *   carried up to finer grids (each at most twice as fine, up to full resolution or WORK_RADIUS)
+ *   and refined there with only a small random search around them: texture finer than the
+ *   reference grid lines up again, copied from the same regions.
  * - The result is a field of offsets: for every working pixel of the hole, where in the image
  *   its texture comes from. Rendering copies full-resolution original pixels along these offsets
  *   (blending the offsets of the four nearest working pixels), so the fill keeps full detail.
@@ -38,6 +43,14 @@ const MIN_LEVEL_RADIUS = 4;
 const MIN_SOURCES = 64;
 /** Fill/match rounds per level (the coarsest level gets twice as many). */
 const ROUNDS = 4;
+/**
+ * Random search radius (working pixels) on the grids finer than the reference grid: the carried
+ * matches are right to within a coarser pixel, so nearby is enough (a full-range search found
+ * nothing better in tests, at more cost).
+ */
+const FINE_SEARCH = 2;
+/** Finer grids are used only when the finest is at least this many times finer than the reference grid. */
+const MIN_REFINE = 1.5;
 
 /** Work counters, so tests can check how much was computed without timing it. */
 export const inpaintStats = { fields: 0, patchDistances: 0 };
@@ -166,7 +179,7 @@ function patchDistance(level: Level, p: number, q: number, limit: number): numbe
 }
 
 /** One PatchMatch pass over the targets: propagation from the previous neighbours, then random search. */
-function patchMatch(level: Level, nnf: Int32Array, dist: Float64Array, rand: () => number, reverse: boolean): void {
+function patchMatch(level: Level, nnf: Int32Array, dist: Float64Array, rand: () => number, reverse: boolean, maxRadius: number): void {
   const { w, h, targets, valid, inTarget } = level;
   const step = reverse ? -1 : 1;
   const try_ = (p: number, q: number) => {
@@ -189,7 +202,7 @@ function patchMatch(level: Level, nnf: Int32Array, dist: Float64Array, rand: () 
     const ny = p - step * w;
     if (ny >= 0 && ny < w * h && inTarget[ny]) try_(p, nnf[ny] + step * w);
     // Random search around the current match, in shrinking windows.
-    for (let radius = Math.max(w, h); radius >= 1; radius >>= 1) {
+    for (let radius = maxRadius; radius >= 1; radius >>= 1) {
       const q0 = nnf[p];
       const qx = (q0 % w) + Math.round((rand() * 2 - 1) * radius);
       const qy = Math.floor(q0 / w) + Math.round((rand() * 2 - 1) * radius);
@@ -265,27 +278,34 @@ function fillFromBorder(level: Level): void {
   }
 }
 
-function refine(level: Level, nnf: Int32Array, rounds: number, rand: () => number): void {
+/** Rounds of matching and voting; the random search looks at most `maxRadius` working pixels away. */
+function refine(level: Level, nnf: Int32Array, rounds: number, rand: () => number, maxRadius: number): void {
   const dist = new Float64Array(level.w * level.h);
   for (let round = 0; round < rounds; round++) {
     for (const p of level.targets) dist[p] = patchDistance(level, p, nnf[p], Infinity);
-    patchMatch(level, nnf, dist, rand, false);
-    patchMatch(level, nnf, dist, rand, true);
+    patchMatch(level, nnf, dist, rand, false, maxRadius);
+    patchMatch(level, nnf, dist, rand, true, maxRadius);
     vote(level, nnf);
   }
 }
 
+/** The window around a disc, resampled onto a working grid. */
+interface Grid {
+  w: number;
+  h: number;
+  /** Image position of the top-left corner, and working pixels per image pixel. */
+  x0: number;
+  y0: number;
+  scale: number;
+  level: Level;
+}
+
 /**
- * Computes the fill of the disc at (cx, cy) with radius r (image pixels) of `orig`. Returns null
- * when there is not enough image around the disc to copy from.
+ * Resamples the window around the disc at (cx, cy), radius r, onto a grid of `scale` working pixels
+ * per image pixel. The grid is aligned on the disc's centre (a working pixel edge lies on it) and
+ * clipped to whole working pixels inside the image. Returns null when nothing can be copied from.
  */
-export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
-  inpaintStats.fields++;
-  // Working pixels per image pixel. The hole is at most WORK_RADIUS working pixels across its
-  // radius, and a working pixel is never finer than 1/REFERENCE_SIZE of the long side: every
-  // rendering of the photo at REFERENCE_SIZE or more (preview or export) solves a spot on the
-  // same grid (same size, aligned on the spot's centre), so they pick the same texture.
-  const scale = Math.min(1, WORK_RADIUS / r, REFERENCE_SIZE / Math.max(orig.width, orig.height));
+function buildGrid(orig: FloatImage, cx: number, cy: number, r: number, scale: number): Grid | null {
   const step = 1 / scale;
   const half = WINDOW * r + (PATCH + 2) * step;
   const reachOut = Math.ceil(half * scale);
@@ -294,20 +314,18 @@ export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number
   const w = left + Math.min(reachOut, Math.floor((orig.width - cx) * scale));
   const h = above + Math.min(reachOut, Math.floor((orig.height - cy) * scale));
   if (w <= 0 || h <= 0) return null;
-  const fx0 = cx - left * step;
-  const fy0 = cy - above * step;
-  const sx = scale;
-  const sy = scale;
+  const x0 = cx - left * step;
+  const y0 = cy - above * step;
 
   // Area-average the window onto the working grid (linear light), then encode. Every working
   // pixel lies inside the image and holds at least one pixel centre (step >= 1).
   const sum = new Float64Array(w * h * 3);
   const count = new Float64Array(w * h);
-  for (let y = Math.max(0, Math.floor(fy0)); y < Math.min(orig.height, Math.ceil(fy0 + h * step)); y++) {
-    const j = Math.floor((y + 0.5 - fy0) * scale);
+  for (let y = Math.max(0, Math.floor(y0)); y < Math.min(orig.height, Math.ceil(y0 + h * step)); y++) {
+    const j = Math.floor((y + 0.5 - y0) * scale);
     if (j < 0 || j >= h) continue;
-    for (let x = Math.max(0, Math.floor(fx0)); x < Math.min(orig.width, Math.ceil(fx0 + w * step)); x++) {
-      const i = Math.floor((x + 0.5 - fx0) * scale);
+    for (let x = Math.max(0, Math.floor(x0)); x < Math.min(orig.width, Math.ceil(x0 + w * step)); x++) {
+      const i = Math.floor((x + 0.5 - x0) * scale);
       if (i < 0 || i >= w) continue;
       const s = (y * orig.width + x) * 4;
       const o = j * w + i;
@@ -320,19 +338,75 @@ export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number
   const img = new Float32Array(w * h * 3);
   const hole = new Uint8Array(w * h);
   // A working pixel is in the hole when its area reaches into the disc (with a pixel to spare).
-  const reach = r + 1.5 / Math.min(sx, sy);
+  const reach = r + 1.5 * step;
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
       const o = j * w + i;
       const n = Math.max(1, count[o]);
       for (let c = 0; c < 3; c++) img[o * 3 + c] = encode(Math.max(0, sum[o * 3 + c] / n));
-      if (Math.hypot(fx0 + (i + 0.5) / sx - cx, fy0 + (j + 0.5) / sy - cy) <= reach) hole[o] = 1;
+      if (Math.hypot(x0 + (i + 0.5) * step - cx, y0 + (j + 0.5) * step - cy) <= reach) hole[o] = 1;
     }
   }
+  const level = makeLevel(w, h, img, hole);
+  return level.validList.length > 0 ? { w, h, x0, y0, scale, level } : null;
+}
 
-  const levels = [makeLevel(w, h, img, hole)];
-  let levelRadius = r * scale;
-  if (levels[0].validList.length === 0) return null;
+/**
+ * Carries matches from a coarser grid to a finer one over the same disc: every target of the fine
+ * grid takes the offset of the coarse working pixel it lies in, scaled to fine pixels. Targets
+ * whose carried match cannot be copied from get a random source (refinement then improves it).
+ */
+function carryUp(coarse: Grid, nnf: Int32Array, fine: Grid, randomValid: (level: Level) => number): Int32Array {
+  const ratio = fine.scale / coarse.scale;
+  const { w, h } = fine.level;
+  const cw = coarse.level.w;
+  const ch = coarse.level.h;
+  const next = new Int32Array(w * h);
+  for (const p of fine.level.targets) {
+    const i = p % w;
+    const j = (p - i) / w;
+    const ic = Math.min(cw - 1, Math.max(0, Math.floor((fine.x0 + (i + 0.5) / fine.scale - coarse.x0) * coarse.scale)));
+    const jc = Math.min(ch - 1, Math.max(0, Math.floor((fine.y0 + (j + 0.5) / fine.scale - coarse.y0) * coarse.scale)));
+    const c = jc * cw + ic;
+    let q = -1;
+    if (coarse.level.inTarget[c]) {
+      const qx = i + Math.round(((nnf[c] % cw) - ic) * ratio);
+      const qy = j + Math.round((Math.floor(nnf[c] / cw) - jc) * ratio);
+      if (qx >= 0 && qy >= 0 && qx < w && qy < h) q = qy * w + qx;
+    }
+    next[p] = q >= 0 && fine.level.valid[q] ? q : randomValid(fine.level);
+  }
+  return next;
+}
+
+/**
+ * The finer grids' scales after the reference grid's (`base`), ending at `fine`: halving down from
+ * `fine` while still finer than `base`, so each step is at most twice as fine. None when `fine` is
+ * less than MIN_REFINE times `base` (the reference grid is then nearly as fine already).
+ */
+function finerScales(base: number, fine: number): number[] {
+  const scales: number[] = [];
+  if (fine < base * MIN_REFINE) return scales;
+  for (let s = fine; s > base; s /= 2) scales.unshift(s);
+  return scales;
+}
+
+/**
+ * Computes the fill of the disc at (cx, cy) with radius r (image pixels) of `orig`. Returns null
+ * when there is not enough image around the disc to copy from.
+ */
+export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
+  inpaintStats.fields++;
+  // Working pixels per image pixel. The hole is at most WORK_RADIUS working pixels across its
+  // radius. The pyramid is solved with working pixels no finer than 1/REFERENCE_SIZE of the long
+  // side: every rendering of the photo at REFERENCE_SIZE or more (preview or export) solves a spot
+  // on the same grid (same size, aligned on the spot's centre), so they pick the same texture.
+  const fineScale = Math.min(1, WORK_RADIUS / r);
+  const base = buildGrid(orig, cx, cy, r, Math.min(fineScale, REFERENCE_SIZE / Math.max(orig.width, orig.height)));
+  if (!base) return null;
+
+  const levels = [base.level];
+  let levelRadius = r * base.scale;
   // Coarser levels while the hole stays a few pixels wide and there is still something to copy from
   // (a spot covering most of the photo's height runs out of whole patches beside it when halved).
   while (levelRadius / 2 >= MIN_LEVEL_RADIUS) {
@@ -369,10 +443,22 @@ export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number
       vote(level, next);
     }
     nnf = next;
-    refine(level, nnf, k === levels.length - 1 ? 2 * ROUNDS : ROUNDS, rand);
+    refine(level, nnf, k === levels.length - 1 ? 2 * ROUNDS : ROUNDS, rand, Math.max(level.w, level.h));
   }
 
-  const top = levels[0];
+  // Finer grids (photos larger than REFERENCE_SIZE), up to fineScale, each starting from the
+  // previous grid's matches and searching only nearby, so the copied regions stay the same.
+  let grid = base;
+  for (const scale of finerScales(base.scale, fineScale)) {
+    const fine = buildGrid(orig, cx, cy, r, scale);
+    if (!fine) break;
+    nnf = carryUp(grid, nnf!, fine, randomValid);
+    vote(fine.level, nnf);
+    refine(fine.level, nnf, ROUNDS, rand, FINE_SEARCH);
+    grid = fine;
+  }
+
+  const { w, h, level: top } = grid;
   const dx = new Float32Array(w * h).fill(NaN);
   const dy = new Float32Array(w * h).fill(NaN);
   for (let p = 0; p < w * h; p++) {
@@ -380,7 +466,7 @@ export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number
     dx[p] = (nnf![p] % w) - (p % w);
     dy[p] = Math.floor(nnf![p] / w) - Math.floor(p / w);
   }
-  return { width: w, height: h, x0: fx0, y0: fy0, scaleX: sx, scaleY: sy, dx, dy };
+  return { width: w, height: h, x0: grid.x0, y0: grid.y0, scaleX: grid.scale, scaleY: grid.scale, dx, dy };
 }
 
 /**

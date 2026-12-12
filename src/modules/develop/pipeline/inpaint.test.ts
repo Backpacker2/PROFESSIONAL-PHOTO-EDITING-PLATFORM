@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { hasSource, MAX_RETOUCH_AREA, newSpot, REMOVE_MIN_COST, retouchArea, sanitizeRetouch, spotCost, type RetouchSpot } from "../retouch";
 import type { FloatImage } from "./image";
-import { inpaintStats, WORK_RADIUS } from "./inpaint";
+import { inpaintStats, REFERENCE_SIZE, WORK_RADIUS } from "./inpaint";
 import { applyRetouch, PATCH_TILE, RetouchPatcher, type Patch } from "./retouchOps";
 
 function image(width: number, height: number, fn: (x: number, y: number) => number): FloatImage {
@@ -158,7 +158,37 @@ describe("content-aware removal", () => {
         n++;
       }
     }
-    expect(sum / n).toBeLessThan(0.015); // 0.034 when each resolution solves on its own grid
+    // 0.010 when the fill is solved only on the reference grid; 0.014 with the finer grids, which
+    // realign fine texture; 0.034 when each resolution solves on its own grid.
+    expect(sum / n).toBeLessThan(0.02);
+  }, 30_000);
+
+  it("lines up texture finer than the reference grid on photos larger than REFERENCE_SIZE", () => {
+    // A 6 px checkerboard on a 4000 px photo: the reference grid's cells are 3.9 px, too coarse to
+    // place the squares; the finer grids line them up. Thirty spots of 6 to 22 px radius.
+    const W = 4000;
+    const H = 2667;
+    expect(W / REFERENCE_SIZE).toBeGreaterThan(2);
+    const clean = image(W, H, (x, y) => ((Math.floor(x / 6) + Math.floor(y / 6)) % 2 ? 0.5 : 0.1));
+    const discs = Array.from({ length: 30 }, (_, k) => ({
+      cx: 300 + (k % 6) * 640 + k * 13.37,
+      cy: 300 + Math.floor(k / 6) * 450 + k * 7.1,
+      r: 6 + (k % 5) * 4,
+    }));
+    const blemished = { ...clean, data: new Float32Array(clean.data) };
+    for (const { cx, cy, r } of discs) {
+      for (let y = Math.floor(cy - r); y < cy + r; y++) {
+        for (let x = Math.floor(cx - r); x < cx + r; x++) {
+          if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) < r - 2) blemished.data.set([0.9, 0.05, 0.05], (y * W + x) * 4);
+        }
+      }
+    }
+    const out = applyRetouch(blemished, discs.map(({ cx, cy, r }) => removeSpot(blemished, cx, cy, r)));
+    const errors = discs.map(({ cx, cy, r }) => discError(out, clean, cx, cy, r));
+    // Measured: 0 for every spot. Mean error without the finer grids 0.052; without refining on
+    // them (only the carried matches) 0.071; carrying matches up unscaled 0.126.
+    expect(errors.reduce((a, b) => a + b) / errors.length).toBeLessThan(0.001);
+    expect(Math.max(...errors)).toBeLessThan(0.005);
   }, 30_000);
 
   it("rebuilds stripes only 3 px apart, with a slowly varying contrast", () => {
