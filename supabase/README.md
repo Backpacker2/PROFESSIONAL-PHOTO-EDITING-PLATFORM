@@ -24,13 +24,13 @@ POSTGREST_BIN=/path/to/postgrest npx vitest run supabase
 ```
 
 Plans are rows in `public.plans`; the seeded limits are defaults to adjust. The database enforces
-them (photos outside the trash; bytes of files stored in the `originals` bucket; previews do not
-count, they are limited to two JPEGs of at most 3 MiB per photo row):
+them (photos outside the trash; bytes of files stored in the `originals` bucket; bytes of files in
+the `previews` bucket, a separate limit):
 
-| Plan         | Photos in the cloud | Original files stored | Cloud AI |
-| ------------ | ------------------- | --------------------- | -------- |
-| Free         | 500                 | none                  | no       |
-| Professional | unlimited           | 200 GiB               | yes      |
-| Premium      | unlimited           | 2 TiB                 | yes      |
+| Plan         | Photos in the cloud | Original files stored | Previews stored | Cloud AI |
+| ------------ | ------------------- | --------------------- | --------------- | -------- |
+| Free         | 500                 | none                  | 1 GiB           | no       |
+| Professional | unlimited           | 200 GiB               | 50 GiB          | yes      |
+| Premium      | unlimited           | 2 TiB                 | 200 GiB         | yes      |
 
 Set `stripe_price_id` on the paid plans to the Stripe prices that sell them.

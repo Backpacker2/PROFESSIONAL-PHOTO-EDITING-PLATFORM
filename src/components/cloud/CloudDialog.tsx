@@ -124,6 +124,9 @@ function Account({ email }: { email: string }) {
 const KIND_NAMES = { photos: "photo", edits: "edit", albums: "album", presets: "preset", settings: "setting" } as const;
 const KIND_TITLES = { photos: "Photos", edits: "Edits", albums: "Albums", presets: "Presets", settings: "Settings" } as const;
 
+/** Preview errors listed one by one (a plan limit can refuse many photos alike). */
+const MAX_PREVIEW_ERRORS = 5;
+
 function Summary({ at, report }: { at: number; report: CloudReport }) {
   const counts = [
     [report.uploaded, "sent to the cloud"],
@@ -171,9 +174,12 @@ function Summary({ at, report }: { at: number; report: CloudReport }) {
               {e.key === "*" ? KIND_TITLES[e.kind] : `A ${KIND_NAMES[e.kind]}`}: {e.message}
             </li>
           ))}
-          {report.previews.errors.map((e, i) => (
+          {report.previews.errors.slice(0, MAX_PREVIEW_ERRORS).map((e, i) => (
             <li key={`p${i}`}>{e.photoId === "*" ? "Photo previews" : "A photo preview"}: {e.message}</li>
           ))}
+          {report.previews.errors.length > MAX_PREVIEW_ERRORS && (
+            <li>…and {report.previews.errors.length - MAX_PREVIEW_ERRORS} more photo previews could not be transferred.</li>
+          )}
         </ul>
       )}
     </section>

@@ -1,9 +1,21 @@
 -- Previews: the small JPEGs the library shows for a photo (a thumbnail and a larger preview),
--- so photos synced from another device show on every device, on every plan. Unlike originals
--- they do not count towards the plan's storage limit; they are bounded instead: two files per
--- photo row of the user (photos are limited per plan), JPEG only, at most 3 MiB each (a
--- detailed 1600 px preview can pass 1 MiB).
+-- so photos synced from another device show on every device, on every plan. They do not count
+-- towards the plan's limit for original files; the plan's `preview_bytes` limits them instead
+-- (checked like the originals' limit, from Storage's object metadata, so files left behind by
+-- deleted photo rows keep counting until deleted). Two files per photo row of the user, JPEG
+-- only, at most 3 MiB each (a detailed 1600 px preview can pass 1 MiB).
 -- Files live at <user id>/<photo id>/thumbnail.jpg and <user id>/<photo id>/preview.jpg.
+
+alter table public.plans
+  add column preview_bytes bigint check (preview_bytes is null or preview_bytes >= 0);
+
+-- About 0.5 MiB per photo for both files is typical: room for 2 000 photos on the free plan
+-- (which keeps 500 in the cloud), 100 000 and 400 000 on the paid plans.
+update public.plans set preview_bytes = case id
+  when 'free' then 1::bigint * 1024 * 1024 * 1024
+  when 'professional' then 50::bigint * 1024 * 1024 * 1024
+  when 'premium' then 200::bigint * 1024 * 1024 * 1024
+end;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
   values ('previews', 'previews', false, 3 * 1024 * 1024, array['image/jpeg']);
@@ -99,3 +111,48 @@ $$;
 
 revoke execute on function public.orphaned_previews() from public, anon;
 grant execute on function public.orphaned_previews() to authenticated;
+
+-- The plan's limit on preview bytes (see enforce_storage_limit, which does the same for originals).
+create function public.enforce_preview_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  folder text := (storage.foldername(new.name))[1];
+  owner_id uuid;
+  size bigint := (new.metadata ->> 'size')::bigint;
+  plan public.plans;
+  stored bigint;
+begin
+  if new.bucket_id <> 'previews' or size is null then
+    return new;
+  end if;
+  -- Another user's folder: refused by the policies, and nothing is revealed here.
+  if auth.uid() is not null and folder is distinct from auth.uid()::text then
+    return new;
+  end if;
+  if folder !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    raise exception 'Previews are stored in their owner''s folder.' using errcode = '42501';
+  end if;
+  owner_id := folder::uuid;
+  plan := public.plan_of(owner_id);
+  if plan.preview_bytes is null then
+    return new;
+  end if;
+  perform public.lock_account(owner_id);
+  select coalesce(sum((o.metadata ->> 'size')::bigint), 0) into stored from storage.objects o
+    where o.bucket_id = 'previews' and (storage.foldername(o.name))[1] = folder and o.id <> new.id;
+  if stored + size > plan.preview_bytes then
+    raise exception 'The % plan stores at most % bytes of photo previews.', plan.name, plan.preview_bytes
+      using errcode = 'P0001', hint = 'plan_limit_previews';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.enforce_preview_limit() from public, anon, authenticated;
+
+create trigger previews_storage_limit before insert or update of metadata on storage.objects
+  for each row execute function public.enforce_preview_limit();

@@ -214,6 +214,22 @@ describe("preview transfer", () => {
     expect(await text((await getPreviews(b, "p1"))?.thumbnail)).toBe("p1-old-b-t");
   });
 
+  it("previews rendered from an edit reset to the defaults and the import previews do not replace each other", async () => {
+    await imported(a, "p1");
+    await received(b, "p1");
+    await putPreviews(b, { photoId: "p1", ...files("p1-import-b") }); // unedited
+    const reset = { ...createEditDocument("p1", false), updatedAt: 8000 };
+    await putEdit(a, reset);
+    await putEdit(b, reset);
+    await putPreviews(a, { photoId: "p1", ...files("p1-reset-a"), renderedFrom: 8000 });
+    await syncPreviews(idbPreviews(a), cloud);
+    await syncPreviews(idbPreviews(b), cloud);
+    for (let round = 0; round < 2; round++) {
+      expect(await syncPreviews(idbPreviews(a), cloud)).toMatchObject({ uploaded: 0, downloaded: 0 });
+      expect(await syncPreviews(idbPreviews(b), cloud)).toMatchObject({ uploaded: 0, downloaded: 0 });
+    }
+  });
+
   it("an edit reset to the defaults takes the cloud's previews of the unedited photo", async () => {
     await imported(a, "p1");
     await syncPreviews(idbPreviews(a), cloud); // cloud: unedited (0)

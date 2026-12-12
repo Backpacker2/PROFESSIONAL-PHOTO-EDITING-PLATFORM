@@ -268,6 +268,8 @@ describe("original file storage", () => {
 describe("preview storage", () => {
   const put = (uid: string, name: string, size = 300 * 1024) =>
     t.asUser(uid, "insert into storage.objects (bucket_id, name, metadata) values ('previews', $1, $2)", [name, { size }]);
+  const upload = (uid: string, name: string, size: number) =>
+    t.asUser(uid, "insert into storage.objects (bucket_id, name, metadata) values ('originals', $1, $2)", [name, { size }]);
 
   it("previews are stored for the user's own photos, on every plan, outside the storage limit", async () => {
     await addPhoto(alice, "p1");
@@ -290,6 +292,38 @@ describe("preview storage", () => {
     expect((await t.asUser(bob, "delete from storage.objects")).affectedRows).toBe(0);
     expect((await t.asAnon("select name from storage.objects")).rows).toEqual([]);
     expect((await t.asUser(alice, "delete from storage.objects where bucket_id = 'previews'")).affectedRows).toBe(2);
+  });
+
+  it("the plan's preview limit counts the preview files actually stored", async () => {
+    const { rows } = await t.asService("select id, preview_bytes from public.plans order by sort_order");
+    expect(rows).toEqual([
+      { id: "free", preview_bytes: 1024 * MB },
+      { id: "professional", preview_bytes: 50 * 1024 * MB },
+      { id: "premium", preview_bytes: 200 * 1024 * MB },
+    ]);
+    await t.asService("update public.plans set preview_bytes = $1 where id = 'free'", [4 * MB]);
+    await addPhoto(alice, "p1");
+    await addPhoto(alice, "p2");
+    await put(alice, `${alice}/p1/preview.jpg`, 3 * MB);
+    await expect(put(alice, `${alice}/p2/preview.jpg`, 2 * MB)).rejects.toThrow(/Free plan stores at most 4194304 bytes of photo previews/);
+    // Replacing a file counts its new size only.
+    expect((await t.asUser(alice, "update storage.objects set metadata = $1 where name = $2", [{ size: 2 * MB }, `${alice}/p1/preview.jpg`])).affectedRows).toBe(1);
+    await put(alice, `${alice}/p2/preview.jpg`, 2 * MB);
+    // Files of a deleted photo row (or of one in the trash) keep counting until deleted.
+    await t.asUser(alice, "delete from public.photos where id = 'p1'");
+    await addPhoto(alice, "p3");
+    await expect(put(alice, `${alice}/p3/preview.jpg`, 2 * MB)).rejects.toThrow(/stores at most/);
+    await t.asUser(alice, "delete from storage.objects where name = $1", [`${alice}/p1/preview.jpg`]);
+    await put(alice, `${alice}/p3/preview.jpg`, 2 * MB);
+    // Originals do not count towards it, nor previews towards the originals' limit.
+    await subscribe(alice, "professional");
+    await t.asService("update public.plans set preview_bytes = $1, storage_bytes = $1 where id = 'professional'", [5 * MB]);
+    await addPhoto(alice, "p4", { original: true });
+    await upload(alice, `${alice}/p4`, 5 * MB);
+    await put(alice, `${alice}/p4/preview.jpg`, 1 * MB);
+    // Without a limit (null) anything goes.
+    await t.asService("update public.plans set preview_bytes = null where id = 'professional'");
+    await put(alice, `${alice}/p4/thumbnail.jpg`, 100 * MB);
   });
 
   it("the bucket takes small JPEGs only", async () => {

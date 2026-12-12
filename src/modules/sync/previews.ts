@@ -4,7 +4,7 @@
  * cloud remembers which edit (its `updatedAt`, 0 for the unedited photo) its copy shows:
  *
  * - this device uploads its previews when they show its current edit and the cloud's do not
- *   show the same edit;
+ *   show what that edit shows;
  * - it downloads the cloud's when it has none, or when its own are out of date and the cloud's
  *   show its current edit (a device that cannot render them, e.g. without the original);
  * - preview files of photos deleted in the cloud are deleted.
@@ -95,7 +95,9 @@ export async function syncPreviews(local: PreviewsLocal, remote: PreviewsRemote)
   for (const photo of photos) {
     const there = versions.get(photo.photoId);
     try {
-      if (photo.version !== null && photo.current && there !== photo.version) {
+      // Versions are compared by what they show: previews of the unedited photo (0) and of an
+      // edit reset to the defaults (its updatedAt) show the same thing.
+      if (photo.version !== null && photo.current && (there === undefined || !photo.shows(there))) {
         const files = await local.read(photo.photoId);
         if (!files) continue; // deleted meanwhile
         await remote.upload(photo.photoId, files, photo.version);
