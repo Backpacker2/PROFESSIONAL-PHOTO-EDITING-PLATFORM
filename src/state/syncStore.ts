@@ -5,10 +5,14 @@ import type { Session } from "@supabase/supabase-js";
 import { cloudClient, cloudConfig } from "@/modules/sync/cloud";
 import { AccountMismatchError, switchAccount, syncAs, type SyncAccount, type SyncReport } from "@/modules/sync/engine";
 import { idbLocal } from "@/modules/sync/idbLocal";
+import { idbPreviews } from "@/modules/sync/idbPreviews";
+import { signedInOnly, syncPreviews, type PreviewsReport } from "@/modules/sync/previews";
+import { supabasePreviews } from "@/modules/sync/supabasePreviews";
 import { supabaseRemote } from "@/modules/sync/supabaseRemote";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { useDevelop } from "./developStore";
+import { forgetPreviews } from "./thumbnails";
 
 /**
  * Cloud account and sync. Signing in syncs once; after that the user syncs with the cloud
@@ -20,7 +24,7 @@ interface SyncState {
   /** The signed-in account, or null. */
   user: { id: string; email: string } | null;
   syncing: boolean;
-  lastSync: { at: number; report: SyncReport } | null;
+  lastSync: { at: number; report: CloudReport } | null;
   /** The last sign-in or sync failure, shown until the next attempt. */
   error: string | null;
   /** Information for the user (e.g. "check your email", "another tab is syncing"). */
@@ -33,9 +37,14 @@ interface SyncState {
   signIn(email: string, password: string): Promise<boolean>;
   signUp(email: string, password: string): Promise<boolean>;
   signOut(): Promise<void>;
-  syncNow(): Promise<SyncReport | null>;
+  syncNow(): Promise<CloudReport | null>;
   /** Syncs this catalog with the signed-in account from now on (see `switchAccount`). */
-  switchToSignedIn(): Promise<SyncReport | null>;
+  switchToSignedIn(): Promise<CloudReport | null>;
+}
+
+/** What a sync did: the records (catalog, edits, albums, presets, settings) and the previews. */
+export interface CloudReport extends SyncReport {
+  previews: PreviewsReport;
 }
 
 const userOf = (session: Session | null) => (session?.user ? { id: session.user.id, email: session.user.email ?? "" } : null);
@@ -107,39 +116,48 @@ export const useSync = create<SyncState>((set, get) => ({
     set({ user: null, lastSync: null, error: null, notice: null, mismatch: null });
   },
 
-  async syncNow() {
-    const client = cloudClient();
-    const user = get().user;
-    if (!client || !user || get().syncing) return null;
-    const account: SyncAccount = { id: user.id, email: user.email };
-    set({ syncing: true, error: null, notice: null, mismatch: null });
-    try {
-      const run = async () =>
-        syncAs(idbLocal(await getDb()), supabaseRemote(client), account, () => get().user?.id === account.id);
-      // One tab at a time: two syncs of one catalog would compare against each other's writes.
-      const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
-      const report = locks ? await locks.request(SYNC_LOCK, { ifAvailable: true }, (lock) => (lock ? run() : null)) : await run();
-      if (!report) {
-        set({ notice: "Another tab is syncing this catalog. Try again when it is done." });
-        return null;
-      }
-      set({ lastSync: { at: Date.now(), report } });
-      return report;
-    } catch (error) {
-      if (error instanceof AccountMismatchError) set({ mismatch: error.boundTo });
-      else set({ error: (error as Error).message || String(error) });
-      return null;
-    } finally {
-      // Show what the sync changed: the library, and the photo open in Develop.
-      await Promise.all([useCatalog.getState().reload(), useDevelop.getState().reloadEdit()]).catch(() => undefined);
-      set({ syncing: false });
-    }
-  },
-
-  async switchToSignedIn() {
-    const user = get().user;
-    if (!user || get().syncing) return null;
-    await switchAccount(idbLocal(await getDb()), { id: user.id, email: user.email });
-    return get().syncNow();
-  },
+  syncNow: () => sync(false),
+  switchToSignedIn: () => sync(true),
 }));
+
+/**
+ * Syncs the catalog with the signed-in account; with `switching`, first binds the catalog to
+ * that account (see `switchAccount`), inside the same lock so no other tab syncs in between.
+ */
+async function sync(switching: boolean): Promise<CloudReport | null> {
+  const get = useSync.getState;
+  const set = useSync.setState;
+  const client = cloudClient();
+  const user = get().user;
+  if (!client || !user || get().syncing) return null;
+  const account: SyncAccount = { id: user.id, email: user.email };
+  set({ syncing: true, error: null, notice: null, mismatch: null });
+  try {
+    const stillSignedIn = () => get().user?.id === account.id;
+    const run = async (): Promise<CloudReport> => {
+      const db = await getDb();
+      if (switching) await switchAccount(idbLocal(db), account);
+      const records = await syncAs(idbLocal(db), supabaseRemote(client), account, stillSignedIn);
+      // Then the previews, which follow the edits just synced.
+      const previews = await syncPreviews(idbPreviews(db, forgetPreviews), signedInOnly(supabasePreviews(client, account.id), stillSignedIn));
+      return { ...records, previews };
+    };
+    // One tab at a time: two syncs of one catalog would compare against each other's writes.
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    const report = locks ? await locks.request(SYNC_LOCK, { ifAvailable: true }, (lock) => (lock ? run() : null)) : await run();
+    if (!report) {
+      set({ notice: "Another tab is syncing this catalog. Try again when it is done." });
+      return null;
+    }
+    set({ lastSync: { at: Date.now(), report } });
+    return report;
+  } catch (error) {
+    if (error instanceof AccountMismatchError) set({ mismatch: error.boundTo });
+    else set({ error: (error as Error).message || String(error) });
+    return null;
+  } finally {
+    // Show what the sync changed: the library, and the photo open in Develop.
+    await Promise.all([useCatalog.getState().reload(), useDevelop.getState().reloadEdit()]).catch(() => undefined);
+    set({ syncing: false });
+  }
+}

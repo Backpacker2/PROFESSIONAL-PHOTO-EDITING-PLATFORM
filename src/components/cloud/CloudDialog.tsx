@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { SyncReport } from "@/modules/sync/engine";
-import { useSync } from "@/state/syncStore";
+import { useSync, type CloudReport } from "@/state/syncStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
@@ -42,8 +41,9 @@ function SignIn() {
       }}
     >
       <p className="text-dim">
-        Sign in to keep your catalog, edits, albums and presets in sync between your devices. Image files are not uploaded yet: other
-        devices get the catalog and the edits, not the images.
+        Sign in to keep your catalog, edits, albums and presets in sync between your devices. Previews of your photos are synced too, so
+        they show on your other devices; the original image files are not uploaded yet, so a photo can only be developed and exported
+        on a device that has its original.
       </p>
       <Field label="Email">
         <input className="input w-full" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
@@ -124,7 +124,7 @@ function Account({ email }: { email: string }) {
 const KIND_NAMES = { photos: "photo", edits: "edit", albums: "album", presets: "preset", settings: "setting" } as const;
 const KIND_TITLES = { photos: "Photos", edits: "Edits", albums: "Albums", presets: "Presets", settings: "Settings" } as const;
 
-function Summary({ at, report }: { at: number; report: SyncReport }) {
+function Summary({ at, report }: { at: number; report: CloudReport }) {
   const counts = [
     [report.uploaded, "sent to the cloud"],
     [report.downloaded, "received"],
@@ -133,17 +133,27 @@ function Summary({ at, report }: { at: number; report: SyncReport }) {
     [report.deletedThere, "deleted in the cloud"],
     [report.deferred, "left for the next sync (changed meanwhile)"],
   ] as const;
+  const images = [
+    [report.previews.uploaded, "sent to the cloud"],
+    [report.previews.downloaded, "received"],
+  ] as const;
   const changed = counts.filter(([n]) => n > 0);
+  const imagesChanged = images.filter(([n]) => n > 0);
   return (
     <section className="space-y-1.5 rounded border border-line p-2" data-testid="sync-summary" aria-label="Last sync">
       <p className="text-dim">Last sync at {new Date(at).toLocaleTimeString()}</p>
-      {changed.length === 0 ? (
+      {changed.length === 0 && imagesChanged.length === 0 ? (
         <p>Everything was already in sync.</p>
       ) : (
         <ul className="list-inside list-disc">
           {changed.map(([n, what]) => (
             <li key={what}>
               {n} {n === 1 ? "record" : "records"} {what}
+            </li>
+          ))}
+          {imagesChanged.map(([n, what]) => (
+            <li key={`previews ${what}`}>
+              {n} photo {n === 1 ? "preview" : "previews"} {what}
             </li>
           ))}
         </ul>
@@ -154,12 +164,15 @@ function Summary({ at, report }: { at: number; report: SyncReport }) {
           {report.conflicts.some((c) => c.kind === "edits") ? "; for edits this device's version is a snapshot" : ""}.
         </p>
       )}
-      {report.errors.length > 0 && (
+      {(report.errors.length > 0 || report.previews.errors.length > 0) && (
         <ul className="space-y-0.5 text-danger" role="alert">
           {report.errors.map((e, i) => (
             <li key={i}>
               {e.key === "*" ? KIND_TITLES[e.kind] : `A ${KIND_NAMES[e.kind]}`}: {e.message}
             </li>
+          ))}
+          {report.previews.errors.map((e, i) => (
+            <li key={`p${i}`}>{e.photoId === "*" ? "Photo previews" : "A photo preview"}: {e.message}</li>
           ))}
         </ul>
       )}

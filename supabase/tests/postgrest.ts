@@ -5,6 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { storageStub, type SqlAs } from "./storageStub";
 
 /**
  * A local stand-in for a Supabase project's database API: PostgreSQL with the stub and the
@@ -61,6 +62,8 @@ export const MAX_ROWS = 5;
 export interface LocalApi {
   /** The API's address (PostgREST at the root, where Supabase serves it under /rest/v1). */
   url: string;
+  /** Answers a Storage request (a URL with /storage/v1/), see storageStub.ts. */
+  storage(request: Request): Promise<Response>;
   /** A Supabase client signed in as `uid`; `afterRequest` gets the URL of each request after its response arrives. */
   clientFor(uid: string, afterRequest?: (url: string) => void): SupabaseClient;
   /** A Supabase client that sends `token` as its access token (to test rejected tokens). */
@@ -119,8 +122,20 @@ export async function startLocalApi(): Promise<LocalApi> {
     await new Promise((r) => setTimeout(r, 100));
   }
 
-  // Supabase serves PostgREST under /rest/v1; this server serves it at the root.
-  const rewrite: typeof fetch = (input, init) => fetch(String(input instanceof Request ? input.url : input).replace("/rest/v1", ""), init);
+  // Supabase serves PostgREST under /rest/v1; this server serves it at the root. Storage
+  // (/storage/v1) is answered by a stand-in that works on the same database (storageStub.ts).
+  const sqlAs: SqlAs = (claims, statement) =>
+    psql(["-c", `begin; set local role ${claims.role}; set local "request.jwt.claims" = '${JSON.stringify(claims).replace(/'/g, "''")}'; ${statement}; commit;`]);
+  const stub = storageStub(sqlAs);
+  const storage = (request: Request) => {
+    const { pathname } = new URL(request.url);
+    return stub(request, pathname.slice(pathname.indexOf("/storage/v1/") + "/storage/v1".length));
+  };
+  const rewrite: typeof fetch = async (input, init) => {
+    const address = String(input instanceof Request ? input.url : input);
+    if (address.includes("/storage/v1/")) return storage(new Request(address, init));
+    return fetch(address.replace("/rest/v1", ""), init);
+  };
   const clientWithToken = (token: string, afterRequest?: (url: string) => void): SupabaseClient => {
     const send: typeof fetch = async (input, init) => {
       const response = await rewrite(input, init);
@@ -135,6 +150,7 @@ export async function startLocalApi(): Promise<LocalApi> {
   let users = 0;
   return {
     url,
+    storage,
     clientFor: (uid, afterRequest) => clientWithToken(jwt({ role: "authenticated", sub: uid }), afterRequest),
     clientWithToken,
     createUser(email) {

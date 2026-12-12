@@ -264,3 +264,64 @@ describe("original file storage", () => {
     await expect(upload(alice, `${alice}/p3`, 1)).rejects.toThrow(/Free plan stores at most 0 bytes/);
   });
 });
+
+describe("preview storage", () => {
+  const put = (uid: string, name: string, size = 300 * 1024) =>
+    t.asUser(uid, "insert into storage.objects (bucket_id, name, metadata) values ('previews', $1, $2)", [name, { size }]);
+
+  it("previews are stored for the user's own photos, on every plan, outside the storage limit", async () => {
+    await addPhoto(alice, "p1");
+    // Free plan: no originals, but previews.
+    await put(alice, `${alice}/p1/thumbnail.jpg`, 30 * 1024);
+    await put(alice, `${alice}/p1/preview.jpg`);
+    // Replacing a preview (Storage's upsert) is allowed too.
+    expect((await t.asUser(alice, "update storage.objects set metadata = $1 where name = $2", [{ size: 1 }, `${alice}/p1/preview.jpg`])).affectedRows).toBe(1);
+    const refused = /row-level security/;
+    await expect(put(alice, `${alice}/p2/preview.jpg`)).rejects.toThrow(refused); // no photo row
+    await expect(put(alice, `${alice}/p1/other.jpg`)).rejects.toThrow(refused); // only the two files
+    await expect(put(alice, `${alice}/p1/x/preview.jpg`)).rejects.toThrow(refused);
+    await expect(put(alice, `${alice}/p1.jpg`)).rejects.toThrow(refused);
+    await expect(t.asUser(alice, "update storage.objects set name = $1 where name = $2", [`${alice}/p9/preview.jpg`, `${alice}/p1/preview.jpg`])).rejects.toThrow(refused);
+    // Bob neither writes to Alice's folder nor sees, changes or deletes her previews.
+    await addPhoto(bob, "p1");
+    await expect(put(bob, `${alice}/p1/preview.jpg`)).rejects.toThrow(refused);
+    expect((await t.asUser(bob, "select name from storage.objects")).rows).toEqual([]);
+    expect((await t.asUser(bob, "update storage.objects set metadata = '{}'")).affectedRows).toBe(0);
+    expect((await t.asUser(bob, "delete from storage.objects")).affectedRows).toBe(0);
+    expect((await t.asAnon("select name from storage.objects")).rows).toEqual([]);
+    expect((await t.asUser(alice, "delete from storage.objects where bucket_id = 'previews'")).affectedRows).toBe(2);
+  });
+
+  it("the bucket takes small JPEGs only", async () => {
+    const { rows } = await t.asService("select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'previews'");
+    expect(rows).toEqual([{ public: false, file_size_limit: 3 * MB, allowed_mime_types: ["image/jpeg"] }]);
+  });
+});
+
+describe("preview versions", () => {
+  it("rows are the user's own, for their photos, and outlive the photo as orphans", async () => {
+    await addPhoto(alice, "p1");
+    await t.asUser(alice, "insert into public.photo_previews (photo_id, rendered_from) values ('p1', 5)");
+    await expect(t.asUser(alice, "insert into public.photo_previews (photo_id, rendered_from) values ('p2', 5)")).rejects.toThrow(/row-level security/);
+    await t.asUser(alice, "insert into public.photo_previews (photo_id, rendered_from) values ('p1', 7) on conflict (user_id, photo_id) do update set rendered_from = excluded.rendered_from");
+    expect((await t.asUser(alice, "select photo_id, rendered_from::int from public.photo_previews")).rows).toEqual([{ photo_id: "p1", rendered_from: 7 }]);
+    // Bob sees and changes nothing of it, and cannot write a row for Alice.
+    expect((await t.asUser(bob, "select * from public.photo_previews")).rows).toEqual([]);
+    expect((await t.asUser(bob, "update public.photo_previews set rendered_from = 1")).affectedRows).toBe(0);
+    expect((await t.asUser(bob, "delete from public.photo_previews")).affectedRows).toBe(0);
+    await addPhoto(bob, "p1");
+    await expect(t.asUser(bob, "insert into public.photo_previews (user_id, photo_id, rendered_from) values ($1, 'p1', 1)", [alice])).rejects.toThrow(/row-level security/);
+    await expect(t.asAnon("select * from public.photo_previews")).rejects.toThrow(/permission denied/);
+    // The photo goes: its previews are orphans (for Alice only), to be deleted with their row.
+    expect((await t.asUser(alice, "select * from public.orphaned_previews() as id")).rows).toEqual([]);
+    await t.asUser(alice, "delete from public.photos where id = 'p1'");
+    expect((await t.asUser(alice, "select * from public.orphaned_previews() as id")).rows).toEqual([{ id: "p1" }]);
+    expect((await t.asUser(bob, "select * from public.orphaned_previews() as id")).rows).toEqual([]);
+    expect((await t.asUser(alice, "delete from public.photo_previews")).affectedRows).toBe(1);
+    // A row cannot be moved to another owner, nor to a photo that is not the user's.
+    await addPhoto(alice, "p3");
+    await t.asUser(alice, "insert into public.photo_previews (photo_id, rendered_from) values ('p3', 1)");
+    await expect(t.asUser(alice, "update public.photo_previews set user_id = $1", [bob])).rejects.toThrow(/permission denied/);
+    await expect(t.asUser(alice, "update public.photo_previews set photo_id = 'p4'")).rejects.toThrow(/row-level security/);
+  });
+});

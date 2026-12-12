@@ -1,7 +1,8 @@
 # Supabase
 
 `migrations/` holds the cloud schema: plans and subscriptions, profiles, the synced catalog
-(photos, edits, albums, presets, settings) and the private `originals` storage bucket, all with
+(photos, edits, albums, presets, settings), the private `originals` storage bucket and the private
+`previews` bucket with `photo_previews` (which edit a photo's stored previews show), all with
 Row Level Security. Apply it to a Supabase project with the Supabase CLI (`supabase db push`).
 
 `tests/` runs the migrations in PGlite (a real Postgres engine compiled to WebAssembly) on top of
@@ -9,18 +10,22 @@ Row Level Security. Apply it to a Supabase project with the Supabase CLI (`supab
 default privileges, `auth.users`/`auth.uid()`, `storage.buckets`/`storage.objects`). The tests run
 with the other unit tests (`npm test`).
 
-`tests/supabaseRemote.test.ts` tests the app's Supabase adapter through `@supabase/supabase-js`
-against a real PostgREST server on a local Postgres 16 with the same migrations. It needs the
+`tests/supabaseRemote.test.ts` and `tests/supabasePreviews.test.ts` test the app's Supabase
+adapters through `@supabase/supabase-js` against a real PostgREST server on a local Postgres 16
+with the same migrations; Storage requests are answered there by a stand-in
+(`tests/storageStub.ts`) that writes `storage.objects` as the signed-in user, so the bucket
+policies decide, and keeps the files in memory: it is not the real Storage server. They need the
 Postgres server binaries (`initdb`, `pg_ctl`, `psql`; run as the `postgres` system user when the
 tests run as root) and a PostgREST 12 binary named in `POSTGREST_BIN` (or `postgrest` on the
 `PATH`); without them it is skipped:
 
 ```bash
-POSTGREST_BIN=/path/to/postgrest npx vitest run supabase/tests/supabaseRemote.test.ts
+POSTGREST_BIN=/path/to/postgrest npx vitest run supabase
 ```
 
 Plans are rows in `public.plans`; the seeded limits are defaults to adjust. The database enforces
-them (photos outside the trash; bytes of files stored in the `originals` bucket):
+them (photos outside the trash; bytes of files stored in the `originals` bucket; previews do not
+count, they are limited to two JPEGs of at most 3 MiB per photo row):
 
 | Plan         | Photos in the cloud | Original files stored | Cloud AI |
 | ------------ | ------------------- | --------------------- | -------- |

@@ -21,9 +21,23 @@ let client: SupabaseClient | null = null;
 /** A request that gets no answer in this time fails (a sync must not hang on a dead connection). */
 const REQUEST_TIMEOUT_MS = 60_000;
 
+/** A signal that aborts when any of `signals` does (AbortSignal.any is newer than Safari 17.4). */
+function anySignal(signals: AbortSignal[]): AbortSignal {
+  if (typeof AbortSignal.any === "function") return AbortSignal.any(signals);
+  const controller = new AbortController();
+  for (const signal of signals) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+      break;
+    }
+    signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+  }
+  return controller.signal;
+}
+
 const fetchWithTimeout: typeof fetch = (input, init) => {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  const signal = init?.signal ? anySignal([init.signal, timeout]) : timeout;
   return fetch(input, { ...init, signal });
 };
 

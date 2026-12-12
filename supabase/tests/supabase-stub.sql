@@ -10,7 +10,7 @@
 --     user's id from the request's JWT claims the way Supabase's does (the PGlite tests set
 --     request.jwt.claim.sub; PostgREST sets request.jwt.claims);
 --   * storage.buckets and storage.objects (owned by supabase_storage_admin, RLS on) and
---     storage.foldername();
+--     storage.foldername() and storage.filename();
 --   * Supabase's default privileges for the API roles on the public schema.
 -- Assumed, not verified against a real project: the migration role may create policies and
 -- triggers on storage.objects (Supabase's documentation creates policies there from the SQL
@@ -53,7 +53,8 @@ create table storage.buckets (
   id text primary key,
   name text not null unique,
   public boolean not null default false,
-  file_size_limit bigint
+  file_size_limit bigint,
+  allowed_mime_types text[]
 );
 
 create table storage.objects (
@@ -81,6 +82,14 @@ as $$
   select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1]
 $$;
 alter function storage.foldername(text) owner to supabase_storage_admin;
+
+-- File name of an object path ("a/b/c.jpg" → c.jpg).
+create function storage.filename(name text) returns text
+language sql immutable
+as $$
+  select (string_to_array(name, '/'))[array_length(string_to_array(name, '/'), 1)]
+$$;
+alter function storage.filename(text) owner to supabase_storage_admin;
 
 -- Like Supabase: the API roles get every privilege on new tables, sequences and functions in
 -- public by default, so RLS policies and explicit revokes are what protect the data.

@@ -375,8 +375,9 @@ export async function pasteSettings(photoIds: string[]): Promise<number> {
     const pasted = edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings");
     const next = await save(derive(pasted, doc), photo);
     changed++;
-    // Keep the open photo in sync when it is one of the targets.
-    if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings) });
+    // Keep the open photo in sync when it is one of the targets, unless Develop committed
+    // since: that commit's save merges this paste in and shows the result.
+    if (useDevelop.getState().doc === doc) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings) });
   }
   return changed;
 }
@@ -409,8 +410,9 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
       const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
       const next = await save(derive(edits.commitEdit(doc, settings, label), doc), photo);
       changed++;
-      // Keep the open photo in sync when it is one of the targets.
-      if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });
+      // Keep the open photo in sync when it is one of the targets, unless Develop committed
+      // since: that commit's save merges this preset in and shows the result.
+      if (useDevelop.getState().doc === doc) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });
     } catch (error) {
       const done = changed > 0 ? ` (already applied to ${changed} photo${changed === 1 ? "" : "s"})` : "";
       throw new Error(`${(error as Error).message || String(error)}${done}`, { cause: error });

@@ -5,8 +5,9 @@ import { JPEG_A, importFiles, openApp } from "./helpers";
 /**
  * Cloud sync in the app, with two browser contexts as two devices of one account. The build's
  * cloud project (E2E_CLOUD_URL, see playwright.config.ts) is answered here: its database API by
- * a real PostgREST on PostgreSQL with the migrations (supabase/tests/postgrest.ts), its sign-in
- * by this test, which hands out tokens the API accepts. Skipped without those binaries.
+ * a real PostgREST on PostgreSQL with the migrations (supabase/tests/postgrest.ts), its file
+ * storage by the stand-in there (storageStub.ts), its sign-in by this test, which hands out
+ * tokens the API accepts. Skipped without those binaries.
  */
 
 const CLOUD = process.env.E2E_CLOUD_URL ?? "http://cloud.e2e.test";
@@ -42,6 +43,11 @@ async function connect(context: BrowserContext, ...accounts: Account[]): Promise
     if (url.pathname.startsWith("/rest/v1/")) {
       const response = await route.fetch({ url: `${api.url}${url.pathname.slice("/rest/v1".length)}${url.search}` });
       return route.fulfill({ response, headers: { ...response.headers(), ...CORS } });
+    }
+    if (url.pathname.startsWith("/storage/v1/")) {
+      const body = request.postDataBuffer();
+      const response = await api.storage(new Request(url, { method: request.method(), headers: await request.allHeaders(), body: body && request.method() !== "GET" ? new Uint8Array(body) : undefined }));
+      return route.fulfill({ status: response.status, headers: { ...Object.fromEntries(response.headers), ...CORS }, body: Buffer.from(await response.arrayBuffer()) });
     }
     if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "password") {
       const body = request.postDataJSON() as { email: string; password: string };
@@ -113,7 +119,9 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await dialogA.getByLabel("Password").fill(password);
   await dialogA.getByRole("button", { name: "Sign in" }).click();
   await expect(dialogA.getByTestId("sync-summary")).toContainText("sent to the cloud", { timeout: 30_000 });
+  await expect(dialogA.getByTestId("sync-summary")).toContainText("1 photo preview sent to the cloud");
   expect(api.sql("select count(*) from public.photos").trim()).toBe("1");
+  expect(api.sql("select count(*) from storage.objects where bucket_id = 'previews'").trim()).toBe("2");
 
   // Device B: signs in and receives the photo record with its rating.
   const b = await browser.newContext();
@@ -122,9 +130,14 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await openApp(pageB);
   await signIn(pageB, email, password);
   await expect(pageB.getByRole("dialog", { name: "Cloud sync" }).getByTestId("sync-summary")).toContainText("received", { timeout: 30_000 });
+  await expect(pageB.getByRole("dialog", { name: "Cloud sync" }).getByTestId("sync-summary")).toContainText("1 photo preview received");
   await pageB.keyboard.press("Escape");
   const tilesB = pageB.getByTestId("photo-grid").locator("[data-photo-id]");
   await expect(tilesB).toHaveCount(1);
+  // The photo shows on B with A's preview, although B does not have the image file.
+  const thumbnailB = tilesB.first().locator("img");
+  await expect(thumbnailB).toHaveAttribute("src", /^blob:/);
+  await expect.poll(() => thumbnailB.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
   await pageB.getByLabel("Minimum rating").selectOption("4");
   await expect(tilesB).toHaveCount(1);
   await pageB.getByRole("button", { name: "Clear filters" }).click();
@@ -136,7 +149,8 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await syncNow(pageB);
   await expect(pageB.getByTestId("sync-summary")).toContainText("1 record sent to the cloud");
   await syncNow(pageA);
-  await expect(dialogA.getByTestId("sync-summary")).toContainText("1 record received");
+  // Merged when A's on-device labelling (which runs after import) changed the photo since.
+  await expect(dialogA.getByTestId("sync-summary")).toContainText(/1 record (received|merged)/);
   await pageA.keyboard.press("Escape");
   await pageA.getByLabel("Flag").selectOption("pick");
   await expect(pageA.getByTestId("photo-grid").locator("[data-photo-id]")).toHaveCount(1);

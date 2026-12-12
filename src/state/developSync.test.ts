@@ -154,6 +154,28 @@ describe("Develop while sync replaces the open photo's edit", () => {
     expect(useDevelop.getState().doc).toEqual(doc);
   });
 
+  it("a commit made in Develop while settings pasted onto the photo are saving stays on screen", async () => {
+    await slide(0.5);
+    useDevelop.setState({ clipboard: { settings: { ...cloneSettings(useDevelop.getState().settings!), light: { ...useDevelop.getState().settings!.light, contrast: 40 } }, groups: ["light"], sourceId: "elsewhere" } });
+    useCatalog.setState({ photos: [photo] });
+    // The user commits while the paste is being written (the paste read the document before).
+    let committing: Promise<void> | undefined;
+    const put = IDBObjectStore.prototype.put;
+    const spy = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(function (this: IDBObjectStore, ...args) {
+      committing = slide(1.25);
+      return put.apply(this, args);
+    });
+    expect(await pasteSettings([photo.id])).toBe(1);
+    spy.mockRestore();
+    await committing;
+    const doc = await stored();
+    // The commit came last: its settings win, the paste is kept as a snapshot.
+    expect(doc.settings.light.exposure).toBe(1.25);
+    expect(snapshotsNamed(doc).map((s) => s.settings.light.contrast)).toEqual([40]);
+    expect(useDevelop.getState().doc).toEqual(doc);
+    expect(useDevelop.getState().settings).toEqual(doc.settings);
+  });
+
   it("commits queued behind a save that merged a synced edit keep its snapshot, once", async () => {
     await slide(0.5);
     await syncedEdit(-2);
