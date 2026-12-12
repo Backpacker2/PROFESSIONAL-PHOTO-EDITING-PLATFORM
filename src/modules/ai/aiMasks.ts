@@ -22,7 +22,7 @@ export class AiMaskCache {
 
   constructor(
     private readonly compute: (request: SegmentRequest) => Promise<SegmentResponse>,
-    /** Photos whose planes are kept. */
+    /** Photos whose planes are kept (photos with a computation running are kept as well). */
     private readonly capacity = 3,
   ) {}
 
@@ -46,9 +46,16 @@ export class AiMaskCache {
   /**
    * Computes the missing planes of `targets` for the photo `key` from `input` (called at most
    * once). Sources that failed before are only tried again with `retryFailed`; otherwise their
-   * error is thrown at once. Rejects with the first failure.
+   * error is thrown at once. Rejects with the first failure. Aborting `options.signal` stops the
+   * waiting, not the computation (other callers may share it); it still finishes and is kept.
    */
-  async ensure(key: string, input: () => RgbaImage, targets: Iterable<AiTarget>, options: { retryFailed?: boolean } = {}): Promise<void> {
+  async ensure(
+    key: string,
+    input: () => RgbaImage,
+    targets: Iterable<AiTarget>,
+    options: { retryFailed?: boolean; signal?: AbortSignal } = {},
+  ): Promise<void> {
+    options.signal?.throwIfAborted();
     const entry = this.entry(key);
     const sources = new Set<AiSource>();
     for (const t of targets) if (!entry.planes.has(t)) sources.add(AI_TARGET_SOURCE[t]);
@@ -85,8 +92,21 @@ export class AiMaskCache {
       }
       jobs.push(job);
     }
-    await Promise.all(jobs);
+    const all = Promise.all(jobs);
+    const signal = options.signal;
+    if (!signal) {
+      await all;
+      return;
+    }
+    all.catch(() => undefined); // a failure after the caller stopped waiting is stored, not thrown
+    let onAbort = () => {};
+    try {
+      await Promise.race([all, new Promise<never>((_, reject) => signal.addEventListener("abort", (onAbort = () => reject(signal.reason)), { once: true }))]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
   }
+
 
   /** Forgets everything (tests). */
   clear(): void {
@@ -101,9 +121,11 @@ export class AiMaskCache {
       entry = { planes: new Map(), running: new Map(), errors: new Map() };
     }
     this.entries.set(key, entry);
-    for (const old of this.entries.keys()) {
+    // Oldest first; the requested entry and entries with a computation running stay, so no
+    // result is stored where lookup() cannot find it.
+    for (const [old, e] of this.entries) {
       if (this.entries.size <= this.capacity) break;
-      this.entries.delete(old);
+      if (old !== key && e.running.size === 0) this.entries.delete(old);
     }
     return entry;
   }
@@ -114,5 +136,8 @@ const channel = new WorkerChannel<SegmentRequest, SegmentResponse>(
   () => ({ ok: false, error: "AI masks need web workers, which are not available here." }),
 );
 
+/** A computation that takes longer (from when the worker receives it) is stopped: a stalled worker. */
+const AI_TIMEOUT_MS = 120_000;
+
 /** The app's AI mask planes (computed in a web worker). */
-export const aiMasks = new AiMaskCache((request) => channel.run(request, [request.image.data.buffer]));
+export const aiMasks = new AiMaskCache((request) => channel.run(request, [request.image.data.buffer], undefined, AI_TIMEOUT_MS));

@@ -46,9 +46,13 @@ export class WorkerChannel<Request, Response> {
     private readonly fallback: (request: Request) => Response,
   ) {}
 
-  /** Sends `request` after the requests before it are answered. Aborting `signal` stops the worker. */
-  run(request: Request, transfer: Transferable[], signal?: AbortSignal): Promise<Response> {
-    const job = this.queue.then(() => this.send(request, transfer, signal));
+  /**
+   * Sends `request` after the requests before it are answered. Aborting `signal` stops the
+   * worker. With `timeoutMs`, a request the worker has not answered that long after receiving it
+   * stops the worker and rejects (the next request starts a new one).
+   */
+  run(request: Request, transfer: Transferable[], signal?: AbortSignal, timeoutMs?: number): Promise<Response> {
+    const job = this.queue.then(() => this.send(request, transfer, signal, timeoutMs));
     this.queue = job.catch(() => undefined);
     return job;
   }
@@ -59,12 +63,21 @@ export class WorkerChannel<Request, Response> {
     this.worker = null;
   }
 
-  private send(request: Request, transfer: Transferable[], signal?: AbortSignal): Promise<Response> {
+  private send(request: Request, transfer: Transferable[], signal?: AbortSignal, timeoutMs?: number): Promise<Response> {
     signal?.throwIfAborted();
     if (typeof Worker === "undefined") return Promise.resolve(this.fallback(request));
     const worker = (this.worker ??= this.create());
     return new Promise((resolve, reject) => {
+      const timer =
+        timeoutMs === undefined
+          ? undefined
+          : setTimeout(() => {
+              settle();
+              this.close();
+              reject(new Error(`The background task took longer than ${Math.round(timeoutMs / 1000)} s and was stopped.`));
+            }, timeoutMs);
       const settle = () => {
+        clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         worker.onmessage = null;
         worker.onerror = null;

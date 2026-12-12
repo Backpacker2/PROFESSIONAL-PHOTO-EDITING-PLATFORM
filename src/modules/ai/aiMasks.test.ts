@@ -134,6 +134,69 @@ describe("AI mask cache", () => {
     expect(cache.lookup("b")("sky")).not.toBeNull();
     expect(cache.lookup("c")("sky")).not.toBeNull();
   });
+
+  it("keeps a photo whose computation is still running, so its result is not lost", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    const fast = fakeCompute([]);
+    const cache = new AiMaskCache(async (request) => {
+      // The first request (photo "a") waits until released.
+      if (++calls === 1) await gate;
+      return fast(request);
+    }, 1);
+    const slow = cache.ensure("a", () => IMAGE, ["sky"]);
+    await cache.ensure("b", () => IMAGE, ["sky"]);
+    await cache.ensure("c", () => IMAGE, ["sky"]);
+    release();
+    await slow;
+    expect(cache.lookup("a")("sky")).not.toBeNull();
+    expect(cache.lookup("b")("sky")).toBeNull(); // evicted instead
+    await cache.ensure("a", () => IMAGE, ["sky"]);
+    expect(calls).toBe(3); // a once, b, c
+  });
+
+  it("never evicts the photo it was just asked for, also when older photos are still computing", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fast = fakeCompute([]);
+    let calls = 0;
+    let inputs = 0;
+    const cache = new AiMaskCache(async (request) => {
+      if (++calls <= 3) await gate; // photos a, b and c are still computing
+      return fast(request);
+    }, 3);
+    const older = ["a", "b", "c"].map((key) => cache.ensure(key, () => IMAGE, ["sky"]));
+    // Develop asks again on every render while "d" is not there yet.
+    const renders = Array.from({ length: 5 }, () =>
+      cache.ensure("d", () => {
+        inputs++;
+        return IMAGE;
+      }, ["sky"]),
+    );
+    expect(inputs).toBe(1);
+    release();
+    await Promise.all([...older, ...renders]);
+    expect(cache.lookup("d")("sky")).not.toBeNull();
+    expect(calls).toBe(4); // a, b, c and d once each
+  });
+
+  it("stops waiting when the caller aborts; the computation still finishes and is kept", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fast = fakeCompute([]);
+    const cache = new AiMaskCache(async (request) => {
+      await gate;
+      return fast(request);
+    });
+    const controller = new AbortController();
+    const waiting = cache.ensure("p", () => IMAGE, ["sky"], { signal: controller.signal });
+    controller.abort(new Error("cancelled"));
+    await expect(waiting).rejects.toThrow("cancelled");
+    release();
+    await cache.ensure("p", () => IMAGE, ["sky"]);
+    expect(cache.lookup("p")("sky")).not.toBeNull();
+  });
 });
 
 describe("segmentation input", () => {

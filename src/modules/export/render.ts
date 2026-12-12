@@ -104,8 +104,9 @@ export async function renderForExport(
   if (aiTargets.some((t) => !cached(t))) {
     const image = await developDecode();
     try {
-      await aiMasks.ensure(photo.id, () => segmentationInput(image, isRaw), aiTargets, { retryFailed: true });
+      await aiMasks.ensure(photo.id, () => segmentationInput(image, isRaw), aiTargets, { retryFailed: true, signal: options.signal });
     } catch (error) {
+      options.signal?.throwIfAborted(); // a cancelled export stays a cancellation
       throw new Error(`An AI mask of this photo could not be computed: ${(error as Error).message || String(error)}`);
     }
     options.signal?.throwIfAborted();
