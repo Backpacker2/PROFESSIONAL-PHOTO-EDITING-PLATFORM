@@ -1,6 +1,6 @@
 import { deepEqual } from "@/lib/deepEqual";
 import type { EditDocument } from "@/modules/develop/editDocument";
-import { mergeEditDocuments, mergeJson, type Merged } from "./merge";
+import { mergeEditDocuments, mergeJson, type AtomicFields, type Merged } from "./merge";
 import { SYNC_KINDS, type SyncKind } from "./tables";
 
 /**
@@ -23,7 +23,10 @@ import { SYNC_KINDS, type SyncKind } from "./tables";
 
 /** The cloud as the engine sees it (one table per kind; see tables.ts). */
 export interface RemoteSide {
-  /** Key → revision of every record of a kind. */
+  /**
+   * Key → revision of every record of a kind. Must be complete (page through API limits): a
+   * record missing here counts as deleted in the cloud.
+   */
   revisions(kind: SyncKind): Promise<Map<string, number>>;
   /** Values and revisions of the given records (missing ones are left out). */
   fetch(kind: SyncKind, keys: string[]): Promise<Map<string, { revision: number; value: unknown }>>;
@@ -77,6 +80,22 @@ export interface SyncOptions {
   kinds?: readonly SyncKind[];
 }
 
+/**
+ * Fields merged as one value per kind: a preset's settings and the data that belongs to them
+ * depend on each other like an edit's settings do.
+ */
+const ATOMIC: Partial<Record<SyncKind, AtomicFields>> = {
+  presets: (path) => path.length === 1 && ["settings", "adaptive", "source", "compatibility"].includes(path[0]),
+};
+
+/**
+ * Local deletions in one run above this share of a kind's records (and at least MIN_GUARDED
+ * records) are not made: a cloud listing that suddenly misses most records is more likely
+ * incomplete than a mass delete on another device. Reported as an error instead.
+ */
+export const MAX_DELETE_SHARE = 0.5;
+const MIN_GUARDED = 10;
+
 export async function sync(local: LocalSide, remote: RemoteSide, options: SyncOptions = {}): Promise<SyncReport> {
   const report: SyncReport = { uploaded: 0, downloaded: 0, deletedHere: 0, deletedThere: 0, merged: 0, conflicts: [], errors: [], deferred: 0 };
   const now = options.now ?? Date.now;
@@ -104,6 +123,17 @@ async function syncKind(
     return revision !== undefined && revision !== bases.get(key)?.revision;
   });
   const fetched = wanted.length > 0 ? await remote.fetch(kind, wanted) : new Map<string, { revision: number; value: unknown }>();
+
+  // Deleting here what the cloud no longer lists: refused when it would be most of the kind.
+  const deletions = keys.filter((key) => values.has(key) && bases.has(key) && !revisions.has(key) && deepEqual(values.get(key), bases.get(key)!.value));
+  const holdDeletions = deletions.length >= MIN_GUARDED && deletions.length > values.size * MAX_DELETE_SHARE;
+  if (holdDeletions) {
+    report.errors.push({
+      kind,
+      key: "*",
+      message: `${deletions.length} of ${values.size} records are missing from the cloud; they were not deleted on this device.`,
+    });
+  }
 
   for (const key of keys) {
     try {
@@ -134,6 +164,7 @@ async function syncKind(
     // Only here: new on this device, or deleted in the cloud.
     if (existsHere && !existsThere) {
       if (base && !changedHere) {
+        if (holdDeletions) return;
         if (await local.replace(kind, key, here, undefined)) {
           await local.setBase(kind, key, null);
           report.deletedHere++;
@@ -184,13 +215,13 @@ async function syncKind(
     const merged: Merged<unknown> =
       kind === "edits"
         ? mergeEditDocuments(base?.value as EditDocument | undefined, here as EditDocument, there.value as EditDocument, now(), newId)
-        : mergeJson(base?.value, here, there.value);
+        : mergeJson(base?.value, here, there.value, ATOMIC[kind]);
     const updated = deepEqual(merged.value, there.value) ? there.revision : await remote.update(kind, key, merged.value, there.revision);
     if (updated === "conflict") return void report.deferred++;
     if (!(await local.replace(kind, key, here, merged.value))) {
-      // Changed here again meanwhile: the cloud already has the merge; the new local change is
-      // uploaded next time against this base.
-      await local.setBase(kind, key, { revision: updated, value: merged.value });
+      // Changed here again meanwhile. The cloud already has the merge, but this device does not:
+      // the base stays where it was, so the next sync merges the new local value with the
+      // cloud's merged one (moving the base would make the local value overwrite the merge).
       report.deferred++;
       return;
     }

@@ -36,6 +36,16 @@ export interface KeyValue {
   updatedAt: number;
 }
 
+/** What this device and the cloud last agreed on for one synced record (modules/sync). */
+export interface StoredSyncBase {
+  /** `<kind>/<key>` */
+  id: string;
+  kind: string;
+  key: string;
+  revision: number;
+  value: unknown;
+}
+
 interface CatalogSchema extends DBSchema {
   photos: { key: string; value: Photo; indexes: { hash: string; importedAt: number; folder: string } };
   originals: { key: string; value: StoredFile };
@@ -45,10 +55,11 @@ interface CatalogSchema extends DBSchema {
   presets: { key: string; value: Preset };
   presetFiles: { key: string; value: StoredFile };
   kv: { key: string; value: KeyValue };
+  syncBases: { key: string; value: StoredSyncBase; indexes: { kind: string } };
 }
 
 export const DB_NAME = "photo-editing-platform";
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export type CatalogDb = IDBPDatabase<CatalogSchema>;
 
@@ -57,18 +68,29 @@ let dbPromise: Promise<CatalogDb> | null = null;
 export function openCatalog(name = DB_NAME): Promise<CatalogDb> {
   if (name === DB_NAME && dbPromise) return dbPromise;
   const promise = openDB<CatalogSchema>(name, DB_VERSION, {
-    upgrade(db) {
-      const photos = db.createObjectStore("photos", { keyPath: "id" });
-      photos.createIndex("hash", "hash");
-      photos.createIndex("importedAt", "importedAt");
-      photos.createIndex("folder", "folder");
-      db.createObjectStore("originals", { keyPath: "id" });
-      db.createObjectStore("previews", { keyPath: "photoId" });
-      db.createObjectStore("edits", { keyPath: "photoId" });
-      db.createObjectStore("albums", { keyPath: "id" });
-      db.createObjectStore("presets", { keyPath: "id" });
-      db.createObjectStore("presetFiles", { keyPath: "id" });
-      db.createObjectStore("kv", { keyPath: "key" });
+    upgrade(db, oldVersion) {
+      if (oldVersion < 1) {
+        const photos = db.createObjectStore("photos", { keyPath: "id" });
+        photos.createIndex("hash", "hash");
+        photos.createIndex("importedAt", "importedAt");
+        photos.createIndex("folder", "folder");
+        db.createObjectStore("originals", { keyPath: "id" });
+        db.createObjectStore("previews", { keyPath: "photoId" });
+        db.createObjectStore("edits", { keyPath: "photoId" });
+        db.createObjectStore("albums", { keyPath: "id" });
+        db.createObjectStore("presets", { keyPath: "id" });
+        db.createObjectStore("presetFiles", { keyPath: "id" });
+        db.createObjectStore("kv", { keyPath: "key" });
+      }
+      if (oldVersion < 2) {
+        db.createObjectStore("syncBases", { keyPath: "id" }).createIndex("kind", "kind");
+      }
+    },
+    // A newer version of the app opened in another tab needs to upgrade the database: this
+    // (older) tab lets go of it instead of blocking that tab. Reloading this tab gets the new
+    // version.
+    blocking(_current, _blocked, event) {
+      (event.target as IDBDatabase).close();
     },
   });
   if (name === DB_NAME) {

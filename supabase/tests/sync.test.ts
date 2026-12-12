@@ -184,6 +184,95 @@ describe("sync between two devices", () => {
     expect(a.get("photos", "p1")).toEqual(photo("p1", { rating: 1, colorLabel: "red" }));
   });
 
+  it("a change made here while a merge is saved is merged next time, losing nothing (photos)", async () => {
+    a.set("photos", "p1", photo("p1"));
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.set("photos", "p1", photo("p1", { rating: 3 }));
+    await sync(a, cloud, options);
+    b.set("photos", "p1", photo("p1", { favorite: true }));
+    // While B saves the merge, the user labels the photo on B.
+    b.beforeReplace = (kind, key) => {
+      if (kind === "photos" && key === "p1") b.set("photos", "p1", photo("p1", { favorite: true, colorLabel: "red" }));
+      b.beforeReplace = undefined;
+    };
+    expect(await sync(b, cloud, options)).toMatchObject({ deferred: 1 });
+    await sync(b, cloud, options);
+    await sync(a, cloud, options);
+    const all = photo("p1", { rating: 3, favorite: true, colorLabel: "red" });
+    expect(a.get("photos", "p1")).toEqual(all);
+    expect(b.get("photos", "p1")).toEqual(all);
+  });
+
+  it("a change made here while a merge is saved is merged next time, losing nothing (edits)", async () => {
+    const doc = createEditDocument("p1", false);
+    a.set("photos", "p1", photo("p1"));
+    a.set("edits", "p1", doc);
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.set("edits", "p1", edited(doc, 1));
+    await sync(a, cloud, options);
+    const minus = edited(doc, -1);
+    b.set("edits", "p1", minus);
+    b.beforeReplace = (kind) => {
+      if (kind !== "edits") return;
+      const s = cloneSettings(minus.settings);
+      s.light.contrast = 30;
+      b.set("edits", "p1", commitEdit(minus, s, "Contrast"));
+      b.beforeReplace = undefined;
+    };
+    await sync(b, cloud, options);
+    await sync(b, cloud, options);
+    await sync(a, cloud, options);
+    for (const device of [a, b]) {
+      const result = device.get("edits", "p1") as EditDocument;
+      // A's edit is the document; B's versions are snapshots: none is lost.
+      expect(result.settings.light.exposure).toBe(1);
+      const kept = result.snapshots.map((x) => [x.settings.light.exposure, x.settings.light.contrast]);
+      expect(kept).toContainEqual([-1, 30]);
+    }
+  });
+
+  it("export presets made on two devices before their first sync are both kept", async () => {
+    a.set("settings", "export.presets", [{ id: "w", name: "Web" }]);
+    b.set("settings", "export.presets", [{ id: "p", name: "Print" }]);
+    await sync(a, cloud, options);
+    expect(await sync(b, cloud, options)).toMatchObject({ merged: 1, conflicts: [] });
+    await sync(a, cloud, options);
+    for (const device of [a, b]) {
+      expect(device.get("settings", "export.presets")).toEqual([{ id: "w", name: "Web" }, { id: "p", name: "Print" }]);
+    }
+  });
+
+  it("a preset's settings changed on both devices are kept whole (the cloud's), not mixed", async () => {
+    const preset = { id: "pr1", name: "Look", settings: { light: { exposure: 0, contrast: 0 } } };
+    a.set("presets", "pr1", preset);
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.set("presets", "pr1", { ...preset, settings: { light: { exposure: 1, contrast: 0 } } });
+    b.set("presets", "pr1", { ...preset, name: "Look 2", settings: { light: { exposure: 0, contrast: 30 } } });
+    await sync(a, cloud, options);
+    expect((await sync(b, cloud, options)).conflicts).toEqual([{ kind: "presets", key: "pr1" }]);
+    expect(b.get("presets", "pr1")).toEqual({ ...preset, name: "Look 2", settings: { light: { exposure: 1, contrast: 0 } } });
+  });
+
+  it("does not delete most of a kind here when the cloud listing misses it", async () => {
+    for (let i = 0; i < 12; i++) a.set("albums", `al${i}`, { id: `al${i}` });
+    await sync(a, cloud, options);
+    // A listing that is cut short (as an API row limit would) shows only two albums.
+    const partial: RemoteSide = {
+      ...cloud,
+      revisions: async (kind) => new Map([...(await cloud.revisions(kind))].slice(0, kind === "albums" ? 2 : undefined)),
+    };
+    const report = await sync(a, partial, options);
+    expect(report.deletedHere).toBe(0);
+    expect(report.errors).toEqual([{ kind: "albums", key: "*", message: expect.stringMatching(/10 of 12 records are missing/) }]);
+    expect((await a.list("albums")).size).toBe(12);
+    // A real delete of a few records still goes through.
+    await t.asService("delete from public.albums where id in ('al0', 'al1')");
+    expect(await sync(a, cloud, options)).toMatchObject({ deletedHere: 2, errors: [] });
+  });
+
   it("reports what the plan does not allow and syncs the rest", async () => {
     await t.asService("update public.plans set max_photos = 1 where id = 'free'");
     a.set("photos", "p1", photo("p1"));

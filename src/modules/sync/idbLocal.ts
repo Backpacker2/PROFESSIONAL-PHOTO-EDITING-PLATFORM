@@ -1,0 +1,110 @@
+import { deepEqual } from "@/lib/deepEqual";
+import type { CatalogDb, KeyValue } from "@/modules/catalog/db";
+import { originalIdOf } from "@/modules/catalog/repository";
+import type { LocalSide, SyncBase } from "./engine";
+import { SYNCED_SETTING_KEYS, type SyncKind } from "./tables";
+
+/**
+ * This device's side of the sync: the local catalog in IndexedDB (modules/catalog/db.ts).
+ * Each replace reads, compares and writes in one transaction, so it cannot overwrite an edit
+ * that was saved in between. Values are compared and handed to the engine as JSON. Settings are the synced keys of the key/value store. A photo
+ * deleted on another device is deleted here with everything that belongs to it.
+ */
+
+type RecordStore = "photos" | "edits" | "albums" | "presets";
+
+const STORES: Record<Exclude<SyncKind, "settings">, RecordStore> = {
+  photos: "photos",
+  edits: "edits",
+  albums: "albums",
+  presets: "presets",
+};
+
+/**
+ * Records as JSON sees them (the cloud stores JSON): fields set to undefined are dropped, so a
+ * record read back from the cloud compares equal to the one stored here.
+ */
+const json = (value: unknown): unknown => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+
+const keyOf = (kind: SyncKind, value: unknown): string =>
+  kind === "edits" ? (value as { photoId: string }).photoId : (value as { id: string }).id;
+
+export function idbLocal(db: CatalogDb, settingKeys: readonly string[] = SYNCED_SETTING_KEYS): LocalSide {
+  return {
+    async list(kind) {
+      if (kind === "settings") {
+        const out = new Map<string, unknown>();
+        for (const key of settingKeys) {
+          const record = await db.get("kv", key);
+          if (record) out.set(key, json(record.value));
+        }
+        return out;
+      }
+      const values = (await db.getAll(STORES[kind])) as unknown[];
+      return new Map(values.map((v) => [keyOf(kind, v), json(v)]));
+    },
+
+    async replace(kind, key, expected, next) {
+      if (kind === "settings") {
+        if (!settingKeys.includes(key)) return false;
+        const tx = db.transaction("kv", "readwrite");
+        const current = await tx.store.get(key);
+        if (!deepEqual(json(current?.value), expected)) {
+          await tx.done;
+          return false;
+        }
+        if (next === undefined) await tx.store.delete(key);
+        else await tx.store.put({ key, value: next, updatedAt: Date.now() } satisfies KeyValue);
+        await tx.done;
+        return true;
+      }
+      if (kind === "photos" && next === undefined) return deletePhoto(db, key, expected);
+      const store = STORES[kind];
+      if (next !== undefined && keyOf(kind, next) !== key) throw new Error(`A ${kind} record does not match its key ${key}.`);
+      const tx = db.transaction(store, "readwrite");
+      const current = await tx.store.get(key);
+      if (!deepEqual(json(current), expected)) {
+        await tx.done;
+        return false;
+      }
+      if (next === undefined) await tx.store.delete(key);
+      // The stores hold different record types; the engine passes the matching kind's records.
+      else await tx.store.put(next as never);
+      await tx.done;
+      return true;
+    },
+
+    async bases(kind) {
+      const rows = await db.getAllFromIndex("syncBases", "kind", kind);
+      return new Map(rows.map((r) => [r.key, { revision: r.revision, value: r.value } satisfies SyncBase]));
+    },
+
+    async setBase(kind, key, base) {
+      const id = `${kind}/${key}`;
+      if (base) await db.put("syncBases", { id, kind, key, revision: base.revision, value: base.value });
+      else await db.delete("syncBases", id);
+    },
+  };
+}
+
+/**
+ * A photo deleted on another device: removed here like a permanent delete (with its previews,
+ * edit, and its original unless a virtual copy still uses it), if it is still as expected.
+ */
+async function deletePhoto(db: CatalogDb, id: string, expected: unknown): Promise<boolean> {
+  const tx = db.transaction(["photos", "originals", "previews", "edits"], "readwrite");
+  const photos = tx.objectStore("photos");
+  const current = await photos.get(id);
+  if (!current || !deepEqual(json(current), expected)) {
+    await tx.done;
+    return false;
+  }
+  const fileId = originalIdOf(current);
+  const stillUsed = (await photos.getAll()).some((p) => p.id !== id && originalIdOf(p) === fileId);
+  await photos.delete(id);
+  await tx.objectStore("previews").delete(id);
+  await tx.objectStore("edits").delete(id);
+  if (!stillUsed) await tx.objectStore("originals").delete(fileId);
+  await tx.done;
+  return true;
+}

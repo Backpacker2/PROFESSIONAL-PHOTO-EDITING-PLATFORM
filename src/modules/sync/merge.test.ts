@@ -25,6 +25,38 @@ describe("mergeJson", () => {
     expect(mergeJson(base, { ...base, rating: 2 }, { ...base, rating: 5 })).toEqual({ value: { ...base, rating: 5 }, conflicted: true });
   });
 
+  it("treats lists of numbers as one value (colours, curves): a change on both sides is a conflict", () => {
+    const b = { sample: [0.5, 0.5, 0.5], curve: [0, 0, 255, 255] };
+    const local = { sample: [0.9, 0.5, 0.5], curve: [0, 0, 128, 140, 255, 255] };
+    const remote = { sample: [0.5, 0.5, 0.1], curve: [0, 10, 255, 255] };
+    expect(mergeJson(b, local, remote)).toEqual({ value: remote, conflicted: true });
+    expect(mergeJson(b, local, b).value).toEqual(local);
+  });
+
+  it("merges lists of records with ids record by record", () => {
+    const web = { id: "w", name: "Web" };
+    const print = { id: "p", name: "Print" };
+    // Two devices that each had a list before their first sync keep both.
+    expect(mergeJson(undefined, [print], [web])).toEqual({ value: [web, print], conflicted: false });
+    // Additions on both sides, a rename here and a delete there.
+    const b = [web, print, { id: "x", name: "Old" }];
+    const local = [{ ...web, name: "Web 2" }, print, { id: "x", name: "Old" }, { id: "a", name: "A new" }];
+    const remote = [web, { id: "b", name: "B new" }, { id: "x", name: "Old" }];
+    expect(mergeJson(b, local, remote).value).toEqual([{ ...web, name: "Web 2" }, { id: "b", name: "B new" }, { id: "x", name: "Old" }, { id: "a", name: "A new" }]);
+    // A record deleted here and unchanged in the cloud goes; one added there stays.
+    expect(mergeJson([web, print], [web], [web, print, { id: "n", name: "New" }]).value).toEqual([web, { id: "n", name: "New" }]);
+    // A record deleted on one side but changed on the other is kept.
+    expect(mergeJson([web], [], [{ ...web, name: "Web 3" }]).value).toEqual([{ ...web, name: "Web 3" }]);
+  });
+
+  it("merges fields marked atomic as one value", () => {
+    const b = { name: "P", settings: { light: { exposure: 0, contrast: 0 } } };
+    const local = { name: "P2", settings: { light: { exposure: 1, contrast: 0 } } };
+    const remote = { name: "P", settings: { light: { exposure: 0, contrast: 20 } } };
+    const atomic = (path: readonly string[]) => path.length === 1 && path[0] === "settings";
+    expect(mergeJson(b, local, remote, atomic)).toEqual({ value: { name: "P2", settings: remote.settings }, conflicted: true });
+  });
+
   it("handles fields added or removed on one side", () => {
     const { title: _removed, ...local } = base;
     void _removed;
@@ -50,6 +82,15 @@ describe("mergeEditDocuments", () => {
     expect(value.history).toEqual(remote.history);
     expect(value.snapshots.map((s) => s.name)).toEqual(["Mine", CONFLICT_SNAPSHOT_NAME]);
     expect(value.snapshots[1]).toMatchObject({ id: "snap-1", createdAt: 1000, settings: local.settings });
+  });
+
+  it("does not add the conflict snapshot twice when a merge is repeated", () => {
+    const local = withExposure(doc, 1);
+    const remote = withExposure(doc, -1);
+    const once = mergeEditDocuments(doc, local, remote, 1000, () => "snap-1").value;
+    // The cloud got the merge, this device did not (interrupted): the next merge.
+    const again = mergeEditDocuments(doc, local, once, 2000, () => "snap-2").value;
+    expect(again.snapshots.filter((s) => s.name === CONFLICT_SNAPSHOT_NAME)).toHaveLength(1);
   });
 
   it("takes the changed side when only one side changed", () => {
