@@ -56,6 +56,28 @@ function cylindricalError(result: ReturnType<typeof stitchPanorama>, focal: numb
   return { median: errors[errors.length >> 1], p80: errors[Math.floor(errors.length * 0.8)] };
 }
 
+/**
+ * Median and 80th percentile of |panorama − scene| over covered pixels, by angle: a panorama
+ * pixel (u, v) is the ray at angle u/focal around the cylinder and elevation atan(v/focal), here
+ * relative to the reference frame, which was shot at `referenceYaw` degrees. Valid all the way
+ * round (unlike cylindricalError, which goes through the reference plane).
+ */
+function angularError(result: ReturnType<typeof stitchPanorama>, referenceYaw: number): { median: number; p80: number } {
+  const errors: number[] = [];
+  const { image, origin, scale, focal } = result;
+  for (let j = 2; j < image.height - 2; j += 3) {
+    for (let i = 2; i < image.width - 2; i += 3) {
+      const v = image.data[(j * image.width + i) * 4];
+      if (v === 0) continue;
+      const theta = (origin.x + (i + 0.5) / scale) / focal! + (referenceYaw * Math.PI) / 180;
+      const phi = Math.atan((origin.y + (j + 0.5) / scale) / focal!);
+      errors.push(Math.abs(v - world(Math.atan2(Math.sin(theta), Math.cos(theta)), phi)));
+    }
+  }
+  errors.sort((a, b) => a - b);
+  return { median: errors[errors.length >> 1], p80: errors[Math.floor(errors.length * 0.8)] };
+}
+
 describe("homographies", () => {
   const truth: Mat3 = Float64Array.of(1.1, 0.05, 12, -0.03, 0.95, -7, 0.0004, -0.0002, 1);
   const points = Float64Array.from({ length: 80 }, (_, k) => (hash(k, 1) - 0.5) * 400);
@@ -116,6 +138,27 @@ describe("panorama stitching", () => {
     expect(error.median).toBeLessThan(0.002);
     expect(error.p80).toBeLessThan(0.01);
   });
+
+  it("stitches frames turned beyond 90° from the reference (up to ±120°) without losing or flipping them", () => {
+    const yaws = [-120, -90, -60, -30, 0, 30, 60, 90, 120];
+    const result = stitchPanorama(
+      yaws.map((yaw) => frame(yaw)),
+      { projection: "cylindrical", autoCrop: false },
+    );
+    expect(result.used).toEqual(yaws.map((_, i) => i));
+    const referenceYaw = yaws[result.reference];
+    expect(Math.abs(referenceYaw)).toBeLessThanOrEqual(30);
+    const span = result.focal! * ((240 * Math.PI) / 180 + 2 * Math.atan(W / 2 / F));
+    expect(Math.abs(result.image.width / span - 1)).toBeLessThan(0.03);
+    const error = angularError(result, referenceYaw);
+    expect(error.median).toBeLessThan(0.002);
+    expect(error.p80).toBeLessThan(0.02);
+  }, 30_000);
+
+  it("refuses a set that covers more than a full circle", () => {
+    const yaws = Array.from({ length: 12 }, (_, i) => -165 + i * 30);
+    expect(() => stitchPanorama(yaws.map((yaw) => frame(yaw)), { projection: "cylindrical", autoCrop: false })).toThrow(/full circle/);
+  }, 30_000);
 
   it("auto crop leaves only covered pixels", () => {
     const result = stitchPanorama([frame(-30), frame(0), frame(30)], { projection: "cylindrical", autoCrop: true });

@@ -1,7 +1,7 @@
 import { decode } from "@/modules/develop/color";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
 import { boxBlur, detectFeatures, grayFrom, matchFeatures, type Features, type GrayImage } from "./features";
-import { focalFromHomography, invert, multiply, ransacHomography, type Mat3 } from "./homography";
+import { determinant, focalFromHomography, invert, multiply, ransacHomography, type Mat3 } from "./homography";
 
 /**
  * Panorama stitching of overlapping frames from a camera turning about its position.
@@ -181,7 +181,10 @@ function transformsFrom(root: number, members: number[], links: Array<Link | nul
       // Homography from `to` into `from`, then on to the reference.
       const toFrom = link.a === to ? link.h : invert(link.h);
       const scaled = multiply(transform.get(from)!, toFrom);
-      for (let k = 0; k < 9; k++) scaled[k] /= scaled[8];
+      // Scale to determinant 1, like the rotation K·R·K⁻¹ it stands for. (Dividing by [8], the
+      // cosine of the angle to the reference, would blow up at 90° and flip the ray beyond it.)
+      const norm = Math.cbrt(determinant(scaled));
+      for (let k = 0; k < 9; k++) scaled[k] /= norm;
       transform.set(to, scaled);
       // `ratio` is brightness of b relative to a; gains scale a frame to the reference.
       const toRelativeToFrom = link.a === from ? link.ratio : 1 / link.ratio;
@@ -268,8 +271,11 @@ export function stitchPanorama(images: readonly FloatImage[], options: PanoramaO
     const Y = t[3] * x + t[4] * y + t[5];
     const Z = t[6] * x + t[7] * y + t[8];
     if (!cylindrical) return Z > 1e-9 ? [X / Z, Y / Z] : [NaN, NaN];
-    // Ray (X/f, Y/f, Z) in the reference camera; θ around the cylinder, height on it.
-    const theta = Math.atan2(X / f, Z);
+    // Ray (X/f, Y/f, Z) in the reference camera; θ around the cylinder, height on it. θ is taken
+    // within half a turn of the frame's centre, so a frame across the back (±180°) stays in one piece.
+    const centre = Math.atan2(t[2] / f, t[8]);
+    let theta = Math.atan2(X / f, Z);
+    theta = centre + (((((theta - centre + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI);
     return [f * theta, (f * (Y / f)) / Math.hypot(X / f, Z)];
   };
 
@@ -296,6 +302,9 @@ export function stitchPanorama(images: readonly FloatImage[], options: PanoramaO
         maxY = Math.max(maxY, v);
       }
     }
+  }
+  if (cylindrical && maxX - minX > 2 * Math.PI * f) {
+    throw new Error("The photos cover more than a full circle; 360° panoramas are not supported yet. Leave out the last frame.");
   }
   const area = (maxX - minX) * (maxY - minY);
   const reach = (maxX - minX) / images[reference].width + (maxY - minY) / images[reference].height;
@@ -390,9 +399,9 @@ export function stitchPanorama(images: readonly FloatImage[], options: PanoramaO
     if (rect) {
       const w = rect.x1 - rect.x0;
       const h = rect.y1 - rect.y0;
-      const data = new Float32Array(w * h * 4);
-      for (let y = 0; y < h; y++) data.set(acc.subarray(((rect.y0 + y) * outWidth + rect.x0) * 4, ((rect.y0 + y) * outWidth + rect.x1) * 4), y * w * 4);
-      image = { width: w, height: h, data };
+      // Crop in place (rows only move towards the start), so no second full-size buffer is needed.
+      for (let y = 0; y < h; y++) acc.copyWithin(y * w * 4, ((rect.y0 + y) * outWidth + rect.x0) * 4, ((rect.y0 + y) * outWidth + rect.x1) * 4);
+      image = { width: w, height: h, data: acc.subarray(0, w * h * 4) };
       origin.x += rect.x0 / scale;
       origin.y += rect.y0 / scale;
     }

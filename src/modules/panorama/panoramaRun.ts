@@ -18,6 +18,7 @@ export type PanoramaResponse = { ok: true; bytes: Uint8Array; used: number[]; wi
 export function runPanorama(request: PanoramaRequest): PanoramaResponse {
   try {
     const result = stitchPanorama(request.images, request.options);
+    request.images.length = 0; // the frames are no longer needed: let them go before encoding
     const bytes = writeHdrTiff(result.image, request.meta);
     return { ok: true, bytes, used: result.used, width: result.image.width, height: result.image.height };
   } catch (error) {

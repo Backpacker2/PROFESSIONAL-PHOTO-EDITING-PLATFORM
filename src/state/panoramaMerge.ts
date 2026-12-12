@@ -8,7 +8,11 @@ import { addMergedPhoto, decodeOriginals, decodeSizeWithin, mergedMetadata } fro
 
 /** Longest side each frame is stitched at. */
 export const PANORAMA_FRAME_SIZE = 3000;
-/** Pixels of all frames together (each held as 32-bit floats, 16 bytes a pixel: 30 MP ≈ 480 MB). */
+/**
+ * Pixels of all frames together (each held as 32-bit floats, 16 bytes a pixel: 30 MP ≈ 480 MB).
+ * With the output (20 MP ≈ 320 MB, cropped in place) the worker peaks at about 0.8 GB; the frames
+ * are released before the TIFF is encoded.
+ */
 export const PANORAMA_PIXEL_BUDGET = 30_000_000;
 /** Largest panorama made; wider ones are rendered at a reduced scale. */
 export const PANORAMA_MAX_OUTPUT = 20_000_000;

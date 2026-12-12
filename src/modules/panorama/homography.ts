@@ -15,6 +15,10 @@ export function multiply(a: Mat3, b: Mat3): Mat3 {
   return out;
 }
 
+export function determinant(m: Mat3): number {
+  return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+}
+
 export function invert(m: Mat3): Mat3 {
   const [a, b, c, d, e, f, g, h, i] = m;
   const A = e * i - f * h;
