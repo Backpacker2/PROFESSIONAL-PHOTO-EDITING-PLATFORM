@@ -1,7 +1,7 @@
 import { deepEqual } from "@/lib/deepEqual";
 import type { CatalogDb, KeyValue } from "@/modules/catalog/db";
 import type { Photo } from "@/modules/catalog/types";
-import type { LocalSide, SyncBase } from "./engine";
+import type { LocalSide, SyncAccount, SyncBase } from "./engine";
 import { SYNCED_SETTING_KEYS, type SyncKind } from "./tables";
 
 /**
@@ -26,6 +26,9 @@ const STORES: Record<Exclude<SyncKind, "settings">, RecordStore> = {
  * record read back from the cloud compares equal to the one stored here.
  */
 const json = (value: unknown): unknown => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+
+/** Key/value entry naming the account the sync bases belong to (device state, not synced). */
+export const ACCOUNT_KEY = "sync.account";
 
 const keyOf = (kind: SyncKind, value: unknown): string =>
   kind === "edits" ? (value as { photoId: string }).photoId : (value as { id: string }).id;
@@ -90,6 +93,18 @@ export function idbLocal(db: CatalogDb, settingKeys: readonly string[] = SYNCED_
       const id = `${kind}/${key}`;
       if (base) await db.put("syncBases", { id, kind, key, revision: base.revision, value: base.value });
       else await db.delete("syncBases", id);
+    },
+
+    async account() {
+      return ((await db.get("kv", ACCOUNT_KEY))?.value as SyncAccount | undefined) ?? null;
+    },
+
+    async resetFor(account) {
+      // One transaction: the bases never belong to one account while the catalog names another.
+      const tx = db.transaction(["syncBases", "kv"], "readwrite");
+      await tx.objectStore("syncBases").clear();
+      await tx.objectStore("kv").put({ key: ACCOUNT_KEY, value: { id: account.id, email: account.email }, updatedAt: Date.now() } satisfies KeyValue);
+      await tx.done;
     },
   };
 }

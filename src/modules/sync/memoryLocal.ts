@@ -1,5 +1,5 @@
 import { deepEqual } from "@/lib/deepEqual";
-import type { LocalSide, SyncBase } from "./engine";
+import type { LocalSide, SyncAccount, SyncBase } from "./engine";
 import { SYNC_KINDS, type SyncKind } from "./tables";
 
 /**
@@ -9,6 +9,7 @@ import { SYNC_KINDS, type SyncKind } from "./tables";
 export class MemoryLocal implements LocalSide {
   readonly data = new Map<SyncKind, Map<string, unknown>>(SYNC_KINDS.map((k) => [k, new Map()]));
   private readonly syncBases = new Map<SyncKind, Map<string, SyncBase>>(SYNC_KINDS.map((k) => [k, new Map()]));
+  private bound: SyncAccount | null = null;
 
   /** Called inside `replace` before it compares (tests simulate edits made during a sync). */
   beforeReplace?: (kind: SyncKind, key: string) => void;
@@ -46,5 +47,14 @@ export class MemoryLocal implements LocalSide {
   async setBase(kind: SyncKind, key: string, base: SyncBase | null) {
     if (base) this.syncBases.get(kind)!.set(key, structuredClone(base));
     else this.syncBases.get(kind)!.delete(key);
+  }
+
+  async account() {
+    return this.bound;
+  }
+
+  async resetFor(account: SyncAccount) {
+    for (const bases of this.syncBases.values()) bases.clear();
+    this.bound = { ...account };
   }
 }

@@ -57,6 +57,68 @@ export interface LocalSide {
   bases(kind: SyncKind): Promise<Map<string, SyncBase>>;
   /** Saves or (with null) forgets a record's sync base. */
   setBase(kind: SyncKind, key: string, base: SyncBase | null): Promise<void>;
+  /** The account whose cloud the sync bases belong to (null: none yet). */
+  account(): Promise<SyncAccount | null>;
+  /** Forgets every sync base and ties the catalog to `account` (see `switchAccount`). */
+  resetFor(account: SyncAccount): Promise<void>;
+}
+
+/** A cloud account, as the sync bases remember it. */
+export interface SyncAccount {
+  id: string;
+  email: string;
+}
+
+/**
+ * The catalog syncs with another account than the one signed in. Its sync bases describe that
+ * account's cloud: compared with this account's, every record would look deleted there.
+ */
+export class AccountMismatchError extends Error {
+  constructor(readonly boundTo: SyncAccount) {
+    super(`This catalog syncs with ${boundTo.email}. Sign in with that account to sync it.`);
+    this.name = "AccountMismatchError";
+  }
+}
+
+/**
+ * Syncs as `account`. A catalog that never synced is tied to the account first; one tied to
+ * another account is refused (AccountMismatchError) until the user chooses `switchAccount`.
+ * `stillSignedIn` is asked before every cloud request: when the session changes during the run,
+ * the rest is not done (reported per kind).
+ */
+export async function syncAs(
+  local: LocalSide,
+  remote: RemoteSide,
+  account: SyncAccount,
+  stillSignedIn: () => boolean,
+  options: SyncOptions = {},
+): Promise<SyncReport> {
+  const bound = await local.account();
+  if (bound && bound.id !== account.id) throw new AccountMismatchError(bound);
+  if (!bound) await local.resetFor(account);
+  const check = <A extends unknown[], R>(call: (...args: A) => Promise<R>) =>
+    (...args: A): Promise<R> => {
+      if (!stillSignedIn()) return Promise.reject(new Error("The signed-in account changed during the sync."));
+      return call(...args);
+    };
+  const guarded: RemoteSide = {
+    revisions: check(remote.revisions),
+    fetch: check(remote.fetch),
+    insert: check(remote.insert),
+    update: check(remote.update),
+    remove: check(remote.remove),
+  };
+  return sync(local, guarded, options);
+}
+
+/**
+ * Starts syncing this catalog with `account` instead of the account it synced with: the sync
+ * bases are forgotten, so the next sync deletes nothing on either side. Records of both are
+ * combined: this catalog's records go to the account's cloud, the cloud's come here, and
+ * records on both sides are merged.
+ */
+export async function switchAccount(local: LocalSide, account: SyncAccount): Promise<void> {
+  await local.resetFor(account);
 }
 
 export interface SyncReport {

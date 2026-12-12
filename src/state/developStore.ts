@@ -346,6 +346,17 @@ export const useDevelop = create<DevelopState>((set, get) => {
 });
 
 /**
+ * The document a change to a photo outside Develop starts from: the open photo's in-memory one
+ * (a commit of it may still be saving), otherwise the stored one (or a new one). Changes made
+ * from it are `derive`d from it, so their save merges with anything written meanwhile.
+ */
+async function currentDocument(db: Awaited<ReturnType<typeof getDb>>, photo: Photo): Promise<EditDocument> {
+  const open = useDevelop.getState();
+  if (open.photo?.id === photo.id && open.doc) return open.doc;
+  return (await getEdit(db, photo.id)) ?? edits.createEditDocument(photo.id, developsAsRaw(photo));
+}
+
+/**
  * Pastes copied settings onto other photos (batch sync). Works directly on the catalog, so it
  * does not need the photos to be open. Returns the number of photos changed.
  */
@@ -360,13 +371,9 @@ export async function pasteSettings(photoIds: string[]): Promise<number> {
   for (const id of photoIds) {
     const photo = photos.find((p) => p.id === id);
     if (!photo) continue;
-    // The open photo starts from its in-memory document, like applyPresetToPhotos (a commit may
-    // still be saving); its save then merges with anything sync stored meanwhile.
-    const open = useDevelop.getState();
-    const fromOpen = open.photo?.id === id ? open.doc : null;
-    const doc = fromOpen ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
+    const doc = await currentDocument(db, photo);
     const pasted = edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings");
-    const next = await save(derive(pasted, fromOpen), photo);
+    const next = await save(derive(pasted, doc), photo);
     changed++;
     // Keep the open photo in sync when it is one of the targets.
     if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings) });
@@ -387,21 +394,20 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
     const photo = photos.find((p) => p.id === id);
     if (!photo) continue;
     try {
-      // The photo open in Develop starts from its in-memory document: it may hold an edit whose
-      // save is still in flight (or failed), which the stored copy does not have yet.
-      const open = useDevelop.getState();
-      const fromOpen = open.photo?.id === id ? open.doc : null;
-      const doc = fromOpen ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
       let analysis: AutoAnalysis | undefined;
       if (preset.adaptive?.autoTone) {
         const original = await getOriginal(db, photo);
         if (!original) throw new Error(`The original file of ${photo.fileName} is missing.`);
         analysis = analyzeImage((await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image);
       }
+      // Read last, after the analysis: the photo open in Develop starts from its in-memory
+      // document (a commit of it may still be saving), any other from the stored one. The save
+      // merges if the document changed since (see `save`), so no edit is lost.
+      const doc = await currentDocument(db, photo);
       const settings = applyPreset(doc.settings, preset, amount, analysis);
       if (deepEqual(settings, doc.settings)) continue;
       const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
-      const next = await save(derive(edits.commitEdit(doc, settings, label), fromOpen), photo);
+      const next = await save(derive(edits.commitEdit(doc, settings, label), doc), photo);
       changed++;
       // Keep the open photo in sync when it is one of the targets.
       if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });

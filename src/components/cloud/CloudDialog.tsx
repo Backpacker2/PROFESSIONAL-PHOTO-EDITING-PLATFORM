@@ -42,7 +42,8 @@ function SignIn() {
       }}
     >
       <p className="text-dim">
-        Sign in to keep your catalog, edits, albums and presets in sync between your devices. Photos stay on this device as well.
+        Sign in to keep your catalog, edits, albums and presets in sync between your devices. Image files are not uploaded yet: other
+        devices get the catalog and the edits, not the images.
       </p>
       <Field label="Email">
         <input className="input w-full" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
@@ -80,6 +81,8 @@ function Account({ email }: { email: string }) {
   const syncing = useSync((s) => s.syncing);
   const lastSync = useSync((s) => s.lastSync);
   const error = useSync((s) => s.error);
+  const notice = useSync((s) => s.notice);
+  const mismatch = useSync((s) => s.mismatch);
   return (
     <div className="space-y-3 text-xs">
       <p>
@@ -98,12 +101,28 @@ function Account({ email }: { email: string }) {
           Sync failed: {error}
         </p>
       )}
+      {notice && <p role="status">{notice}</p>}
+      {mismatch && (
+        <section className="space-y-2 rounded border border-line p-2" role="alert" aria-label="Another account" data-testid="sync-mismatch">
+          <p>
+            This catalog syncs with <strong>{mismatch.email}</strong>, so nothing was synced. Sign in with that account to sync it.
+          </p>
+          <p className="text-dim">
+            Or sync it with {email} from now on: this catalog&apos;s photos, edits, albums and presets are added to {email}&apos;s cloud and
+            that cloud&apos;s are added here. Nothing is deleted on either side.
+          </p>
+          <Button disabled={syncing} onClick={() => void useSync.getState().switchToSignedIn()}>
+            Sync with {email} from now on
+          </Button>
+        </section>
+      )}
       {lastSync && <Summary at={lastSync.at} report={lastSync.report} />}
     </div>
   );
 }
 
 const KIND_NAMES = { photos: "photo", edits: "edit", albums: "album", presets: "preset", settings: "setting" } as const;
+const KIND_TITLES = { photos: "Photos", edits: "Edits", albums: "Albums", presets: "Presets", settings: "Settings" } as const;
 
 function Summary({ at, report }: { at: number; report: SyncReport }) {
   const counts = [
@@ -139,7 +158,7 @@ function Summary({ at, report }: { at: number; report: SyncReport }) {
         <ul className="space-y-0.5 text-danger" role="alert">
           {report.errors.map((e, i) => (
             <li key={i}>
-              {e.key === "*" ? `All ${KIND_NAMES[e.kind]}s` : `A ${KIND_NAMES[e.kind]}`}: {e.message}
+              {e.key === "*" ? KIND_TITLES[e.kind] : `A ${KIND_NAMES[e.kind]}`}: {e.message}
             </li>
           ))}
         </ul>

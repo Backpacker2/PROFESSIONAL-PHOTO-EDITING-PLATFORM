@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import type { Session } from "@supabase/supabase-js";
 import { cloudClient, cloudConfig } from "@/modules/sync/cloud";
-import { sync, type SyncReport } from "@/modules/sync/engine";
+import { AccountMismatchError, switchAccount, syncAs, type SyncAccount, type SyncReport } from "@/modules/sync/engine";
 import { idbLocal } from "@/modules/sync/idbLocal";
 import { supabaseRemote } from "@/modules/sync/supabaseRemote";
 import { useCatalog } from "./catalogStore";
@@ -23,8 +23,10 @@ interface SyncState {
   lastSync: { at: number; report: SyncReport } | null;
   /** The last sign-in or sync failure, shown until the next attempt. */
   error: string | null;
-  /** Information for the user after signing up (e.g. "check your email"). */
+  /** Information for the user (e.g. "check your email", "another tab is syncing"). */
   notice: string | null;
+  /** The account this catalog syncs with, when another one is signed in (nothing was synced). */
+  mismatch: SyncAccount | null;
 
   /** Restores a saved sign-in and follows sign-in changes (call once, in the browser). */
   init(): void;
@@ -32,6 +34,8 @@ interface SyncState {
   signUp(email: string, password: string): Promise<boolean>;
   signOut(): Promise<void>;
   syncNow(): Promise<SyncReport | null>;
+  /** Syncs this catalog with the signed-in account from now on (see `switchAccount`). */
+  switchToSignedIn(): Promise<SyncReport | null>;
 }
 
 const userOf = (session: Session | null) => (session?.user ? { id: session.user.id, email: session.user.email ?? "" } : null);
@@ -48,6 +52,7 @@ export const useSync = create<SyncState>((set, get) => ({
   lastSync: null,
   error: null,
   notice: null,
+  mismatch: null,
 
   init() {
     const client = cloudClient();
@@ -57,7 +62,7 @@ export const useSync = create<SyncState>((set, get) => ({
     client.auth.onAuthStateChange((_event, session) => {
       const user = userOf(session);
       // Another account's sync results are not this one's.
-      if (user?.id !== get().user?.id) set({ lastSync: null });
+      if (user?.id !== get().user?.id) set({ lastSync: null, mismatch: null });
       set({ user });
     });
   },
@@ -99,31 +104,42 @@ export const useSync = create<SyncState>((set, get) => ({
     const client = cloudClient();
     if (!client) return;
     await client.auth.signOut();
-    set({ user: null, lastSync: null, error: null, notice: null });
+    set({ user: null, lastSync: null, error: null, notice: null, mismatch: null });
   },
 
   async syncNow() {
     const client = cloudClient();
-    if (!client || !get().user || get().syncing) return null;
-    set({ syncing: true, error: null });
+    const user = get().user;
+    if (!client || !user || get().syncing) return null;
+    const account: SyncAccount = { id: user.id, email: user.email };
+    set({ syncing: true, error: null, notice: null, mismatch: null });
     try {
-      const run = async () => sync(idbLocal(await getDb()), supabaseRemote(client));
+      const run = async () =>
+        syncAs(idbLocal(await getDb()), supabaseRemote(client), account, () => get().user?.id === account.id);
       // One tab at a time: two syncs of one catalog would compare against each other's writes.
       const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
       const report = locks ? await locks.request(SYNC_LOCK, { ifAvailable: true }, (lock) => (lock ? run() : null)) : await run();
       if (!report) {
-        set({ error: "Another tab is syncing this catalog. Try again when it is done." });
+        set({ notice: "Another tab is syncing this catalog. Try again when it is done." });
         return null;
       }
       set({ lastSync: { at: Date.now(), report } });
       return report;
     } catch (error) {
-      set({ error: (error as Error).message || String(error) });
+      if (error instanceof AccountMismatchError) set({ mismatch: error.boundTo });
+      else set({ error: (error as Error).message || String(error) });
       return null;
     } finally {
       // Show what the sync changed: the library, and the photo open in Develop.
       await Promise.all([useCatalog.getState().reload(), useDevelop.getState().reloadEdit()]).catch(() => undefined);
       set({ syncing: false });
     }
+  },
+
+  async switchToSignedIn() {
+    const user = get().user;
+    if (!user || get().syncing) return null;
+    await switchAccount(idbLocal(await getDb()), { id: user.id, email: user.email });
+    return get().syncNow();
   },
 }));

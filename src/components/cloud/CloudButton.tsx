@@ -10,7 +10,7 @@ export function CloudButton() {
   const available = useSync((s) => s.available);
   const user = useSync((s) => s.user);
   const syncing = useSync((s) => s.syncing);
-  const failed = useSync((s) => s.error !== null || (s.lastSync?.report.errors.length ?? 0) > 0);
+  const failed = useSync((s) => s.error !== null || s.mismatch !== null || (s.lastSync?.report.errors.length ?? 0) > 0);
   const [open, setOpen] = useState(false);
 
   useEffect(() => useSync.getState().init(), []);

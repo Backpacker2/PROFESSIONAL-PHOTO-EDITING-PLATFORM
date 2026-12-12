@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { addSnapshot, commitEdit, createEditDocument, type EditDocument } from "@/modules/develop/editDocument";
 import { cloneSettings } from "@/modules/develop/settings";
-import { sync, type RemoteSide } from "@/modules/sync/engine";
+import { AccountMismatchError, switchAccount, sync, syncAs, type RemoteSide } from "@/modules/sync/engine";
 import { CONFLICT_SNAPSHOT_NAME } from "@/modules/sync/merge";
 import { MemoryLocal } from "@/modules/sync/memoryLocal";
 import type { Photo } from "@/modules/catalog/types";
@@ -308,5 +308,64 @@ describe("sync between two devices", () => {
     const other = pgliteRemote(t, await t.createUser("other@example.test"));
     expect(await sync(b, other, options)).toEqual(quiet);
     expect(await b.list("photos")).toEqual(new Map());
+  });
+});
+
+describe("accounts", () => {
+  const accountA = { id: "", email: "a@example.test" };
+  const accountB = { id: "", email: "b@example.test" };
+  const always = () => true;
+
+  beforeEach(async () => {
+    accountA.id = uid;
+    accountB.id = await t.createUser(accountB.email);
+  });
+
+  function catalog(device: MemoryLocal): void {
+    for (let i = 0; i < 4; i++) device.set("albums", `al${i}`, { id: `al${i}`, name: `Album ${i}` });
+    device.set("presets", "pr1", { id: "pr1", name: "Mine", settings: {} });
+    device.set("settings", "export.presets", [{ id: "e1" }]);
+  }
+
+  it("a catalog synced with one account is not synced with another (nothing deleted)", async () => {
+    catalog(a);
+    expect(await syncAs(a, cloud, accountA, always, options)).toMatchObject({ uploaded: 6 });
+    const asB = pgliteRemote(t, accountB.id);
+    await expect(syncAs(a, asB, accountB, always, options)).rejects.toThrow(AccountMismatchError);
+    await expect(syncAs(a, asB, accountB, always, options)).rejects.toThrow(/syncs with a@example\.test/);
+    expect((await a.list("albums")).size).toBe(4);
+    expect((await a.list("presets")).size).toBe(1);
+    expect((await asB.revisions("albums")).size).toBe(0);
+    // Signing in with A again just syncs.
+    expect(await syncAs(a, cloud, accountA, always, options)).toEqual(quiet);
+  });
+
+  it("switching the catalog to another account combines both, deleting nothing", async () => {
+    catalog(a);
+    await syncAs(a, cloud, accountA, always, options);
+    const asB = pgliteRemote(t, accountB.id);
+    const deviceOfB = new MemoryLocal();
+    deviceOfB.set("albums", "b1", { id: "b1", name: "B's album" });
+    await syncAs(deviceOfB, asB, accountB, always, options);
+
+    await switchAccount(a, accountB);
+    const report = await syncAs(a, asB, accountB, always, options);
+    expect(report).toMatchObject({ uploaded: 6, downloaded: 1, deletedHere: 0, deletedThere: 0, errors: [] });
+    expect((await a.list("albums")).size).toBe(5);
+    expect((await asB.revisions("albums")).size).toBe(5);
+    // A's cloud is as it was.
+    expect((await cloud.revisions("albums")).size).toBe(4);
+  });
+
+  it("stops when the signed-in account changes during the sync", async () => {
+    catalog(a);
+    await syncAs(a, cloud, accountA, always, options);
+    for (const key of ["al0", "al1"]) a.set("albums", key, { id: key, name: "Renamed" });
+    let calls = 0;
+    const report = await syncAs(a, cloud, accountA, () => ++calls <= 2, options);
+    expect(report.errors.length).toBeGreaterThan(0);
+    expect(report.errors.every((e) => /account changed/.test(e.message))).toBe(true);
+    expect(report.uploaded + report.deletedHere + report.deletedThere).toBe(0);
+    expect((await a.list("albums")).size).toBe(4);
   });
 });

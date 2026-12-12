@@ -27,8 +27,14 @@ test.afterAll(async () => {
   await api?.stop();
 });
 
-/** Serves the cloud project for one device: sign-in for `uid`, and the database API. */
-async function connect(context: BrowserContext, uid: string, email: string, password: string): Promise<void> {
+interface Account {
+  uid: string;
+  email: string;
+  password: string;
+}
+
+/** Serves the cloud project for one device: sign-in for the accounts, and the database API. */
+async function connect(context: BrowserContext, ...accounts: Account[]): Promise<void> {
   await context.route(`${CLOUD}/**`, async (route) => {
     const request = route.request();
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
@@ -39,7 +45,8 @@ async function connect(context: BrowserContext, uid: string, email: string, pass
     }
     if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "password") {
       const body = request.postDataJSON() as { email: string; password: string };
-      if (body.email !== email || body.password !== password) {
+      const account = accounts.find((a) => a.email === body.email && a.password === body.password);
+      if (!account) {
         return route.fulfill({
           status: 400,
           headers: CORS,
@@ -47,6 +54,7 @@ async function connect(context: BrowserContext, uid: string, email: string, pass
         });
       }
       const now = Math.floor(Date.now() / 1000);
+      const { uid, email } = account;
       const user = { id: uid, aud: "authenticated", role: "authenticated", email, app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
       return route.fulfill({
         headers: CORS,
@@ -85,10 +93,12 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   const email = "owner@example.test";
   const password = "correct horse";
   const uid = api.createUser(email);
+  const owner = { uid, email, password };
+  const other = { uid: api.createUser("other@example.test"), email: "other@example.test", password: "another secret" };
 
   // Device A: a rated photo, then a wrong password, then signing in (which syncs).
   const a = await browser.newContext();
-  await connect(a, uid, email, password);
+  await connect(a, owner, other);
   const pageA = await a.newPage();
   await openApp(pageA);
   await importFiles(pageA, [JPEG_A]);
@@ -107,7 +117,7 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
 
   // Device B: signs in and receives the photo record with its rating.
   const b = await browser.newContext();
-  await connect(b, uid, email, password);
+  await connect(b, owner);
   const pageB = await b.newPage();
   await openApp(pageB);
   await signIn(pageB, email, password);
@@ -139,7 +149,7 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   });
   await pageA.getByTestId("open-cloud").click();
   await pageA.getByTestId("sync-now").click();
-  await expect(dialogA.getByRole("alert")).toContainText("Another tab is syncing");
+  await expect(dialogA.getByRole("status")).toContainText("Another tab is syncing");
   await otherTab.evaluate(() => (window as unknown as { release(): void }).release());
   await syncNow(pageA);
   await expect(dialogA.getByRole("alert")).toHaveCount(0);
@@ -151,6 +161,20 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await pageA.getByTestId("open-cloud").click();
   await pageA.getByRole("button", { name: "Sign out" }).click();
   await expect(pageA.getByRole("dialog", { name: "Cloud sync" }).getByLabel("Email")).toBeVisible();
+
+  // Another account on this device: the catalog stays tied to the first one until the user
+  // chooses otherwise, and then nothing is deleted on either side.
+  await dialogA.getByLabel("Email").fill(other.email);
+  await dialogA.getByLabel("Password").fill(other.password);
+  await dialogA.getByRole("button", { name: "Sign in" }).click();
+  const mismatch = dialogA.getByTestId("sync-mismatch");
+  await expect(mismatch).toContainText(`This catalog syncs with ${email}`);
+  expect(api.sql(`select count(*) from public.photos where user_id = '${other.uid}'`).trim()).toBe("0");
+  await mismatch.getByRole("button", { name: `Sync with ${other.email} from now on` }).click();
+  await expect(dialogA.getByTestId("sync-summary")).toContainText("sent to the cloud", { timeout: 30_000 });
+  await expect(dialogA.getByTestId("sync-summary")).not.toContainText("deleted");
+  expect(api.sql(`select count(*) from public.photos where user_id = '${other.uid}'`).trim()).toBe("1");
+  expect(api.sql(`select count(*) from public.photos where user_id = '${uid}'`).trim()).toBe("1");
   await a.close();
   await b.close();
 });

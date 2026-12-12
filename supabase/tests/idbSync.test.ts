@@ -4,7 +4,7 @@ import { openCatalog, type CatalogDb } from "@/modules/catalog/db";
 import { addPhoto, getEdit, getValue, listPhotos, putEdit, restorePhotos, setValue, updatePhotos } from "@/modules/catalog/repository";
 import type { Photo } from "@/modules/catalog/types";
 import { createEditDocument } from "@/modules/develop/editDocument";
-import { sync, type RemoteSide } from "@/modules/sync/engine";
+import { AccountMismatchError, switchAccount, sync, syncAs, type RemoteSide } from "@/modules/sync/engine";
 import { idbLocal } from "@/modules/sync/idbLocal";
 import { createTestDb, type TestDb } from "./db";
 import { pgliteRemote } from "./pgliteRemote";
@@ -166,4 +166,21 @@ it("keeps the edit of a photo another tab just moved to the trash", async () => 
   await updatePhotos(deviceB, ["p1"], () => ({ deletedAt: 1, cloudDeletedAt: 1 }));
   expect(await local.replace("edits", "p1", edit, undefined)).toBe(false);
   expect((await getEdit(deviceB, "p1"))?.settings.light.exposure).toBe(1.5);
+});
+
+it("remembers the account the catalog syncs with; switching forgets the bases", async () => {
+  const local = idbLocal(deviceA);
+  expect(await local.account()).toBeNull();
+  await addPhoto(deviceA, photo("p1"), new Blob([new Uint8Array([1])]), { thumbnail: new Blob(), preview: new Blob() });
+  const owner = { id: "00000000-0000-4000-8000-000000000001", email: "owner@example.test" };
+  await syncAs(local, cloud, owner, () => true);
+  expect(await local.account()).toEqual(owner);
+  expect((await local.bases("photos")).size).toBe(1);
+  // Reopened (a reload): still tied to the account.
+  expect(await idbLocal(deviceA).account()).toEqual(owner);
+  await expect(syncAs(local, cloud, { id: "other", email: "other@example.test" }, () => true)).rejects.toThrow(AccountMismatchError);
+  await switchAccount(local, { id: "other", email: "other@example.test" });
+  expect(await local.account()).toEqual({ id: "other", email: "other@example.test" });
+  expect((await local.bases("photos")).size).toBe(0);
+  expect(await listPhotos(deviceA)).toHaveLength(1);
 });
