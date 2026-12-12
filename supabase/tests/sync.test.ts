@@ -1,0 +1,208 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { addSnapshot, commitEdit, createEditDocument, type EditDocument } from "@/modules/develop/editDocument";
+import { cloneSettings } from "@/modules/develop/settings";
+import { sync, type RemoteSide } from "@/modules/sync/engine";
+import { CONFLICT_SNAPSHOT_NAME } from "@/modules/sync/merge";
+import { MemoryLocal } from "@/modules/sync/memoryLocal";
+import type { Photo } from "@/modules/catalog/types";
+import { createTestDb, type TestDb } from "./db";
+import { pgliteRemote } from "./pgliteRemote";
+
+/**
+ * The sync engine with two devices of one account against the real cloud schema (PGlite):
+ * uploads, downloads, merges, deletes, conflicts, plan limits and edits made during a sync.
+ */
+
+let t: TestDb;
+let uid: string;
+let cloud: RemoteSide;
+let a: MemoryLocal;
+let b: MemoryLocal;
+let ids = 0;
+const options = { now: () => 1_000, newId: () => `id-${++ids}` };
+
+function photo(id: string, patch: Partial<Photo> = {}): Photo {
+  return {
+    id,
+    fileName: `${id}.jpg`,
+    kind: "jpeg",
+    mimeType: "image/jpeg",
+    fileSize: 1000,
+    hash: "b".repeat(64),
+    importedAt: 1,
+    folder: "",
+    metadata: { keywords: [] },
+    width: 10,
+    height: 10,
+    rating: 0,
+    flag: null,
+    colorLabel: null,
+    favorite: false,
+    albumIds: [],
+    ...patch,
+  };
+}
+
+function edited(doc: EditDocument, exposure: number): EditDocument {
+  const s = cloneSettings(doc.settings);
+  s.light.exposure = exposure;
+  return commitEdit(doc, s, "Exposure");
+}
+
+const quiet = { uploaded: 0, downloaded: 0, deletedHere: 0, deletedThere: 0, merged: 0, conflicts: [], errors: [], deferred: 0 };
+
+beforeEach(async () => {
+  t = await createTestDb();
+  uid = await t.createUser("owner@example.test");
+  cloud = pgliteRemote(t, uid);
+  a = new MemoryLocal();
+  b = new MemoryLocal();
+});
+
+describe("sync between two devices", () => {
+  it("uploads a catalog and downloads it on another device; a second sync changes nothing", async () => {
+    a.set("photos", "p1", photo("p1"));
+    a.set("edits", "p1", edited(createEditDocument("p1", false), 1));
+    a.set("albums", "al1", { id: "al1", name: "Trip", kind: "album", createdAt: 1 });
+    a.set("presets", "pr1", { id: "pr1", name: "Warm" });
+    a.set("settings", "export.presets", [{ id: "e1" }]);
+    expect(await sync(a, cloud, options)).toMatchObject({ uploaded: 5, errors: [] });
+    expect(await sync(b, cloud, options)).toMatchObject({ downloaded: 5, errors: [] });
+    for (const kind of ["photos", "edits", "albums", "presets", "settings"] as const) {
+      expect(await b.list(kind)).toEqual(await a.list(kind));
+    }
+    expect(await sync(a, cloud, options)).toEqual(quiet);
+    expect(await sync(b, cloud, options)).toEqual(quiet);
+  });
+
+  it("brings changes made on one device to the other", async () => {
+    a.set("photos", "p1", photo("p1"));
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    b.set("photos", "p1", photo("p1", { rating: 5 }));
+    expect(await sync(b, cloud, options)).toMatchObject({ uploaded: 1 });
+    expect(await sync(a, cloud, options)).toMatchObject({ downloaded: 1 });
+    expect((a.get("photos", "p1") as Photo).rating).toBe(5);
+    // Both now agree: nothing more to do.
+    expect(await sync(a, cloud, options)).toEqual(quiet);
+    expect(await sync(b, cloud, options)).toEqual(quiet);
+  });
+
+  it("merges changes to different fields made on both devices", async () => {
+    a.set("photos", "p1", photo("p1", { metadata: { keywords: ["sea"] } }));
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.set("photos", "p1", photo("p1", { rating: 4, metadata: { keywords: ["sea", "beach"] } }));
+    b.set("photos", "p1", photo("p1", { flag: "pick", metadata: { keywords: ["sea", "sunset"] } }));
+    await sync(a, cloud, options);
+    expect(await sync(b, cloud, options)).toMatchObject({ merged: 1, conflicts: [] });
+    await sync(a, cloud, options);
+    const merged = photo("p1", { rating: 4, flag: "pick", metadata: { keywords: ["sea", "beach", "sunset"] } });
+    expect(a.get("photos", "p1")).toEqual(merged);
+    expect(b.get("photos", "p1")).toEqual(merged);
+  });
+
+  it("keeps the first sync's value when both devices changed the same field, and reports it", async () => {
+    a.set("photos", "p1", photo("p1"));
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.set("photos", "p1", photo("p1", { rating: 2 }));
+    b.set("photos", "p1", photo("p1", { rating: 5 }));
+    await sync(a, cloud, options);
+    expect((await sync(b, cloud, options)).conflicts).toEqual([{ kind: "photos", key: "p1" }]);
+    expect((b.get("photos", "p1") as Photo).rating).toBe(2);
+  });
+
+  it("keeps both edits when a photo was edited on both devices (one as a snapshot)", async () => {
+    const doc = createEditDocument("p1", false);
+    a.set("photos", "p1", photo("p1"));
+    a.set("edits", "p1", doc);
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.set("edits", "p1", edited(doc, 1));
+    b.set("edits", "p1", addSnapshot(edited(doc, -2), "B's look"));
+    await sync(a, cloud, options);
+    expect(await sync(b, cloud, options)).toMatchObject({ merged: 1, conflicts: [{ kind: "edits", key: "p1" }] });
+    await sync(a, cloud, options);
+    for (const device of [a, b]) {
+      const result = device.get("edits", "p1") as EditDocument;
+      expect(result.settings.light.exposure).toBe(1);
+      expect(result.snapshots.map((s) => s.name)).toEqual(["B's look", CONFLICT_SNAPSHOT_NAME]);
+      expect(result.snapshots[1].settings.light.exposure).toBe(-2);
+    }
+  });
+
+  it("deletes on the other device, unless that device changed the record meanwhile", async () => {
+    a.set("photos", "p1", photo("p1"));
+    a.set("photos", "p2", photo("p2"));
+    a.set("edits", "p1", createEditDocument("p1", false));
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.delete("photos", "p1");
+    a.delete("edits", "p1");
+    a.delete("photos", "p2");
+    b.set("photos", "p2", photo("p2", { rating: 3 })); // edited on B while deleted on A
+    // Two photos; the edit goes with its photo in the cloud.
+    expect(await sync(a, cloud, options)).toMatchObject({ deletedThere: 2, errors: [] });
+    expect((await t.asService("select count(*)::int as n from public.edits")).rows).toEqual([{ n: 0 }]);
+    expect(await sync(b, cloud, options)).toMatchObject({ deletedHere: 2, uploaded: 1 });
+    expect([...(await b.list("photos")).keys()]).toEqual(["p2"]);
+    expect(await b.list("edits")).toEqual(new Map());
+    // The edited photo comes back on A.
+    await sync(a, cloud, options);
+    expect((a.get("photos", "p2") as Photo).rating).toBe(3);
+  });
+
+  it("a record deleted here comes back when the other device changed it first", async () => {
+    a.set("photos", "p1", photo("p1"));
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    b.set("photos", "p1", photo("p1", { rating: 4 }));
+    await sync(b, cloud, options);
+    a.delete("photos", "p1");
+    expect(await sync(a, cloud, options)).toMatchObject({ downloaded: 1, deletedThere: 0 });
+    expect((a.get("photos", "p1") as Photo).rating).toBe(4);
+    expect((await t.asService("select count(*)::int as n from public.photos")).rows).toEqual([{ n: 1 }]);
+  });
+
+  it("never overwrites a change made on this device during the sync", async () => {
+    a.set("photos", "p1", photo("p1"));
+    await sync(a, cloud, options);
+    await sync(b, cloud, options);
+    a.set("photos", "p1", photo("p1", { rating: 1 }));
+    await sync(a, cloud, options);
+    // While B downloads the new rating, the user labels the photo on B.
+    b.beforeReplace = (kind, key) => {
+      if (kind === "photos" && key === "p1") b.set("photos", "p1", photo("p1", { colorLabel: "red" }));
+      b.beforeReplace = undefined;
+    };
+    expect(await sync(b, cloud, options)).toMatchObject({ deferred: 1 });
+    expect(b.get("photos", "p1")).toEqual(photo("p1", { colorLabel: "red" }));
+    // The next sync merges both.
+    expect(await sync(b, cloud, options)).toMatchObject({ merged: 1 });
+    await sync(a, cloud, options);
+    expect(a.get("photos", "p1")).toEqual(photo("p1", { rating: 1, colorLabel: "red" }));
+  });
+
+  it("reports what the plan does not allow and syncs the rest", async () => {
+    await t.asService("update public.plans set max_photos = 1 where id = 'free'");
+    a.set("photos", "p1", photo("p1"));
+    a.set("photos", "p2", photo("p2"));
+    a.set("albums", "al1", { id: "al1", name: "Trip" });
+    const report = await sync(a, cloud, options);
+    expect(report.uploaded).toBe(2);
+    expect(report.errors).toEqual([{ kind: "photos", key: "p2", message: expect.stringMatching(/at most 1 photos/) }]);
+    expect(a.get("photos", "p2")).toBeDefined(); // still on this device
+    // An edit of a photo that is not in the cloud cannot be stored there either.
+    a.set("edits", "p2", createEditDocument("p2", false));
+    expect((await sync(a, cloud, options)).errors.map((e) => e.key)).toEqual(["p2", "p2"]);
+  });
+
+  it("another account's devices see none of it", async () => {
+    a.set("photos", "p1", photo("p1"));
+    await sync(a, cloud, options);
+    const other = pgliteRemote(t, await t.createUser("other@example.test"));
+    expect(await sync(b, other, options)).toEqual(quiet);
+    expect(await b.list("photos")).toEqual(new Map());
+  });
+});
