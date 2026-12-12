@@ -85,7 +85,13 @@ export function lightBuffer(img: FloatImage, kind: Spread, sigma: number, glowTh
       down.set([sum[0] / n, sum[1] / n, sum[2] / n, 1], (by * w + bx) * 4);
     }
   }
-  const k = gaussianKernel(small);
+  return { image: blurBuffer({ width: w, height: h, data: down }, small), factor };
+}
+
+/** Separable Gaussian blur of all four channels (edge-clamped), as the shaders' BLUR_RGB_SHADER. */
+export function blurBuffer(img: FloatImage, sigma: number): FloatImage {
+  const { width: w, height: h } = img;
+  const k = gaussianKernel(sigma);
   const r = (k.length - 1) / 2;
   const pass = (src: Float32Array, dx: number, dy: number) => {
     const out = new Float32Array(src.length);
@@ -94,6 +100,7 @@ export function lightBuffer(img: FloatImage, kind: Spread, sigma: number, glowTh
         let a = 0;
         let b = 0;
         let c = 0;
+        let d = 0;
         for (let t = -r; t <= r; t++) {
           const xx = Math.min(w - 1, Math.max(0, x + dx * t));
           const yy = Math.min(h - 1, Math.max(0, y + dy * t));
@@ -101,17 +108,24 @@ export function lightBuffer(img: FloatImage, kind: Spread, sigma: number, glowTh
           a += src[i] * k[t + r];
           b += src[i + 1] * k[t + r];
           c += src[i + 2] * k[t + r];
+          d += src[i + 3] * k[t + r];
         }
-        out.set([a, b, c, 1], (y * w + x) * 4);
+        out.set([a, b, c, d], (y * w + x) * 4);
       }
     }
     return out;
   };
-  return { image: { width: w, height: h, data: pass(pass(down, 1, 0), 0, 1) }, factor };
+  return { width: w, height: h, data: pass(pass(img.data, 1, 0), 0, 1) };
 }
 
 /** Bilinear RGB read of a light buffer at full-resolution pixel (x, y) (same as the shaders' samplePlane). */
 export function sampleLight(buffer: LightBuffer, x: number, y: number): Vec3 {
+  const v = sampleBuffer(buffer, x, y);
+  return [v[0], v[1], v[2]];
+}
+
+/** Bilinear RGBA read of a buffer at full-resolution pixel (x, y). */
+export function sampleBuffer(buffer: LightBuffer, x: number, y: number): [number, number, number, number] {
   const { width, height, data } = buffer.image;
   const px = Math.min(Math.max((x + 0.5) / buffer.factor - 0.5, 0), width - 1);
   const py = Math.min(Math.max((y + 0.5) / buffer.factor - 0.5, 0), height - 1);
@@ -121,8 +135,8 @@ export function sampleLight(buffer: LightBuffer, x: number, y: number): Vec3 {
   const y1 = Math.min(y0 + 1, height - 1);
   const fx = px - x0;
   const fy = py - y0;
-  const out: Vec3 = [0, 0, 0];
-  for (let c = 0; c < 3; c++) {
+  const out: [number, number, number, number] = [0, 0, 0, 0];
+  for (let c = 0; c < 4; c++) {
     const a = data[(y0 * width + x0) * 4 + c];
     const b = data[(y0 * width + x1) * 4 + c];
     const d = data[(y1 * width + x0) * 4 + c];

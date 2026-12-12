@@ -45,13 +45,33 @@ export function linear16ToWorking(
   return img;
 }
 
-/** Encoded working-space float image (renderer output) → 8-bit RGBA in an output space. */
+/** Side (pixels) of the checkerboard squares shown behind a removed background. */
+export function checkerCell(width: number, height: number): number {
+  return Math.max(4, Math.round(Math.max(width, height) / 40));
+}
+
+/** Linear grey of the checkerboard at pixel (x, y): white and light grey (0.8 encoded) squares. */
+export function checkerGrey(x: number, y: number, cell: number): number {
+  return decode((Math.floor(x / cell) + Math.floor(y / cell)) % 2 === 0 ? 1 : 0.8);
+}
+
+/**
+ * Encoded working-space float image (renderer output) → 8-bit RGBA in an output space, for
+ * display: transparent parts are drawn over a checkerboard (as gl/shaders.ts DISPLAY_SHADER).
+ */
 export function encodedWorkingTo8(img: FloatImage, space: ColorSpaceId = "srgb"): Uint8ClampedArray {
   const m = conversionMatrix("rec2020", space);
   const out = new Uint8ClampedArray(img.width * img.height * 4);
+  const cell = checkerCell(img.width, img.height);
   for (let i = 0; i < img.width * img.height; i++) {
     const l: Vec3 = [decode(img.data[i * 4]), decode(img.data[i * 4 + 1]), decode(img.data[i * 4 + 2])];
     const o = applyMat3(m, l);
+    const alpha = img.data[i * 4 + 3];
+    if (alpha < 1) {
+      const a = Math.min(1, Math.max(0, alpha));
+      const grey = checkerGrey(i % img.width, Math.floor(i / img.width), cell);
+      for (let c = 0; c < 3; c++) o[c] = Math.min(1, Math.max(0, o[c])) * a + grey * (1 - a);
+    }
     out[i * 4] = Math.round(Math.min(1, Math.max(0, encode(o[0]))) * 255);
     out[i * 4 + 1] = Math.round(Math.min(1, Math.max(0, encode(o[1]))) * 255);
     out[i * 4 + 2] = Math.round(Math.min(1, Math.max(0, encode(o[2]))) * 255);

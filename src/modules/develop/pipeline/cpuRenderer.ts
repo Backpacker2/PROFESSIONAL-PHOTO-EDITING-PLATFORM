@@ -4,6 +4,7 @@ import { lensVignetteGain, mapOutputToSource } from "./geometry";
 import { createImage, createPlane, sampleDownsampled, type FloatImage, type Plane } from "./image";
 import type { RenderParams } from "./params";
 import { combineWeight, componentWeight, localAdjust, maskWeight } from "./maskOps";
+import { backgroundPass } from "./background";
 import { creativeActive, creativeStage, lightBuffers } from "./creative";
 import { applyRetouch } from "./retouchOps";
 import { colorStage, finalStage, linearStage, toneStage } from "./pixelOps";
@@ -13,7 +14,8 @@ import { colorStage, finalStage, linearStage, toneStage } from "./pixelOps";
  * it) and the fallback used for export when WebGL2 is unavailable.
  *
  * Input: linear working-space RGBA. Output: encoded working-space RGBA in 0..1 (apply
- * `outputTransform` to convert to sRGB / Display P3 / Adobe RGB).
+ * `outputTransform` to convert to sRGB / Display P3 / Adobe RGB). Alpha is 1 except where the
+ * background is removed (straight, not premultiplied, alpha).
  */
 
 /** Edge-clamped bilinear sample of one channel at continuous pixel coordinates; 0 outside the image. */
@@ -256,7 +258,7 @@ export function renderCpu({ source: original, params: p, proxy }: CpuRenderInput
   const local = buffers ? mapPixels(masked, (rgb, x, y) => creativeStage(rgb, x, y, buffers, p)) : masked;
 
   const sharp = p.sharpenAmount > 0 ? blurredLuma(local, p.sharpenSigma) : null;
-  return mapPixels(local, (rgb, x, y) =>
+  const final = mapPixels(local, (rgb, x, y) =>
     finalStage(
       rgb,
       sharp ? sampleDownsampled(sharp.plane, sharp.factor, x, y) : 0,
@@ -266,6 +268,7 @@ export function renderCpu({ source: original, params: p, proxy }: CpuRenderInput
       p,
     ),
   );
+  return p.bgMode !== 0 ? backgroundPass(final, p, source.width, source.height) : final;
 }
 
 /** Converts encoded working-space values to an output space (matrix from color.ts). */

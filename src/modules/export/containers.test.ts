@@ -109,6 +109,7 @@ describe("PNG encoder", () => {
     let width = 0;
     let height = 0;
     let depth = 0;
+    let colourType = 0;
     const types: string[] = [];
     while (at < png.length) {
       const len = view.getUint32(at);
@@ -119,12 +120,13 @@ describe("PNG encoder", () => {
         width = view.getUint32(at + 8);
         height = view.getUint32(at + 12);
         depth = png[at + 16];
+        colourType = png[at + 17];
       }
       if (type === "IDAT") idat.push(data);
       at += 12 + len;
     }
     const raw = unzlibSync(new Uint8Array(idat.flatMap((d) => [...d])));
-    const bpp = 3 * (depth / 8);
+    const bpp = (colourType === 6 ? 4 : 3) * (depth / 8);
     const rowBytes = width * bpp;
     const out = new Uint8Array(rowBytes * height);
     for (let y = 0; y < height; y++) {
@@ -146,14 +148,14 @@ describe("PNG encoder", () => {
         out[y * rowBytes + i] = (x + p) & 0xff;
       }
     }
-    return { width, height, depth, bytes: out, types };
+    return { width, height, depth, colourType, bytes: out, types };
   }
 
   it("round-trips 8-bit pixels with metadata chunks", async () => {
     const samples = rgb8(7, 5);
     const png = encodePng(samples, 7, 5, metaFor("all", 7, 5));
     const d = decodePng(png);
-    expect([d.width, d.height, d.depth]).toEqual([7, 5, 8]);
+    expect([d.width, d.height, d.depth, d.colourType]).toEqual([7, 5, 8, 2]);
     expect(d.bytes).toEqual(samples);
     expect(d.types).toEqual(["IHDR", "iCCP", "eXIf", "iTXt", "IDAT", "IEND"]);
     const m = await parseAll(png);
@@ -168,6 +170,14 @@ describe("PNG encoder", () => {
     const back = new Uint16Array(samples.length);
     for (let i = 0; i < back.length; i++) back[i] = (d.bytes[i * 2] << 8) | d.bytes[i * 2 + 1];
     expect(back).toEqual(samples);
+  });
+
+  it("writes RGBA samples as colour type 6 (transparency)", () => {
+    const samples = new Uint8Array(5 * 3 * 4).map((_, i) => (i * 37) % 256);
+    const d = decodePng(encodePng(samples, 5, 3, {}));
+    expect([d.depth, d.colourType]).toEqual([8, 6]);
+    expect(d.bytes).toEqual(samples);
+    expect(() => encodePng(new Uint8Array(5 * 3 * 2), 5, 3, {})).toThrow(/Sample count/);
   });
 });
 
@@ -188,6 +198,18 @@ describe("TIFF encoder", () => {
     expect(m.ISO).toBe(400);
     expect(m.latitude).toBeCloseTo(52.0907, 4);
     expect(m.ProfileDescription).toBe("Display P3");
+  });
+
+  it("writes RGBA samples with an unassociated alpha extra sample", () => {
+    const samples = new Uint8Array(4 * 2 * 4).map((_, i) => (i * 53) % 256);
+    const tiff = encodeTiff(samples, 4, 2, {});
+    const buffer = tiff.buffer.slice(tiff.byteOffset, tiff.byteOffset + tiff.byteLength) as ArrayBuffer;
+    const [ifd] = UTIF.decode(buffer);
+    UTIF.decodeImage(buffer, ifd);
+    expect(ifd.t277).toEqual([4]);
+    expect(ifd.t258).toEqual([8, 8, 8, 8]);
+    expect(ifd.t338).toEqual([2]);
+    expect(Array.from((ifd.data as Uint8Array).subarray(0, samples.length))).toEqual(Array.from(samples));
   });
 });
 

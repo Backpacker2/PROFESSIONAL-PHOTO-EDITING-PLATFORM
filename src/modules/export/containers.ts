@@ -144,7 +144,15 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-/** RGB pixel rows → filtered scanlines (per-row filter choice by minimum absolute sum). */
+/** Number of interleaved channels: 3 (RGB) or 4 (RGB + straight alpha). */
+function channelCount(samples: Uint8Array | Uint16Array, width: number, height: number): 3 | 4 {
+  const pixels = width * height;
+  if (samples.length === pixels * 3) return 3;
+  if (samples.length === pixels * 4) return 4;
+  throw new Error("Sample count does not match the image size.");
+}
+
+/** Pixel rows → filtered scanlines (per-row filter choice by minimum absolute sum). */
 function filterRows(raw: Uint8Array, rowBytes: number, height: number, bpp: number): Uint8Array {
   const out = new Uint8Array((rowBytes + 1) * height);
   const candidate = new Uint8Array(rowBytes);
@@ -188,7 +196,7 @@ function filterRows(raw: Uint8Array, rowBytes: number, height: number, bpp: numb
   return out;
 }
 
-/** Interleaved RGB samples (Uint8Array for 8-bit, Uint16Array for 16-bit) → big-endian bytes. */
+/** Interleaved samples (Uint8Array for 8-bit, Uint16Array for 16-bit) → big-endian bytes. */
 function sampleBytes(samples: Uint8Array | Uint16Array): Uint8Array {
   if (samples instanceof Uint8Array) return samples;
   const out = new Uint8Array(samples.length * 2);
@@ -199,16 +207,16 @@ function sampleBytes(samples: Uint8Array | Uint16Array): Uint8Array {
   return out;
 }
 
-/** Encodes interleaved RGB samples as PNG (8 or 16 bits per channel). */
+/** Encodes interleaved RGB or RGBA samples as PNG (8 or 16 bits per channel). */
 export function encodePng(samples: Uint8Array | Uint16Array, width: number, height: number, meta: EmbeddedMetadata): Uint8Array {
   const depth = samples instanceof Uint16Array ? 16 : 8;
-  if (samples.length !== width * height * 3) throw new Error("Sample count does not match the image size.");
+  const channels = channelCount(samples, width, height);
   const ihdr = new Uint8Array(13);
   const v = new DataView(ihdr.buffer);
   v.setUint32(0, width);
   v.setUint32(4, height);
-  ihdr.set([depth, 2, 0, 0, 0], 8); // colour type 2 = RGB
-  const bpp = 3 * (depth / 8);
+  ihdr.set([depth, channels === 4 ? 6 : 2, 0, 0, 0], 8); // colour type 2 = RGB, 6 = RGB + alpha
+  const bpp = channels * (depth / 8);
   const chunks = [pngChunk("IHDR", ihdr)];
   if (meta.icc) chunks.push(pngChunk("iCCP", concat([ascii("ICC profile\0"), Uint8Array.from([0]), zlibSync(meta.icc)])));
   if (meta.exif) chunks.push(pngChunk("eXIf", writeTiff(meta.exif)));
@@ -221,18 +229,18 @@ export function encodePng(samples: Uint8Array | Uint16Array, width: number, heig
 
 // ---------------------------------------------------------------- TIFF
 
-/** Encodes interleaved RGB samples as a TIFF (8 or 16 bits, Deflate compressed, one strip). */
+/** Encodes interleaved RGB or RGBA samples as a TIFF (8 or 16 bits, Deflate compressed, one strip). */
 export function encodeTiff(samples: Uint8Array | Uint16Array, width: number, height: number, meta: EmbeddedMetadata): Uint8Array {
   const depth = samples instanceof Uint16Array ? 16 : 8;
-  if (samples.length !== width * height * 3) throw new Error("Sample count does not match the image size.");
+  const channels = channelCount(samples, width, height);
   const compressed = zlibSync(sampleBytes(samples), { level: 6 });
   const tags: IfdSpec["tags"] = [
     { tag: 256, type: TIFF_LONG, value: [width] },
     { tag: 257, type: TIFF_LONG, value: [height] },
-    { tag: 258, type: TIFF_SHORT, value: [depth, depth, depth] },
+    { tag: 258, type: TIFF_SHORT, value: new Array(channels).fill(depth) },
     { tag: 259, type: TIFF_SHORT, value: [8] }, // Adobe Deflate
     { tag: 262, type: TIFF_SHORT, value: [2] }, // RGB
-    { tag: 277, type: TIFF_SHORT, value: [3] },
+    { tag: 277, type: TIFF_SHORT, value: [channels] },
     { tag: 278, type: TIFF_LONG, value: [height] },
     { tag: 279, type: TIFF_LONG, value: [compressed.length] },
     { tag: 282, type: TIFF_RATIONAL, value: [[300, 1]] },
@@ -240,6 +248,8 @@ export function encodeTiff(samples: Uint8Array | Uint16Array, width: number, hei
     { tag: 284, type: TIFF_SHORT, value: [1] },
     { tag: 296, type: TIFF_SHORT, value: [2] },
   ];
+  // ExtraSamples: the fourth sample is unassociated (straight) alpha.
+  if (channels === 4) tags.push({ tag: 338, type: TIFF_SHORT, value: [2] });
   // EXIF IFD0 tags (camera, dates, copyright) live in the TIFF's own IFD0.
   if (meta.exif) tags.push(...meta.exif.tags);
   if (meta.xmp) tags.push({ tag: 700, type: TIFF_BYTE, value: utf8(meta.xmp) });

@@ -3,6 +3,7 @@ import { segmentationInput } from "@/modules/ai/input";
 import { analyzeImage } from "@/modules/develop/auto";
 import { prepareFills } from "@/modules/develop/fillTask";
 import { GlRenderer } from "@/modules/develop/gl/glRenderer";
+import { backgroundTarget, BACKGROUND_MODE_IDS } from "@/modules/develop/pipeline/background";
 import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
 import { downscaleImage } from "@/modules/develop/pipeline/convert";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
@@ -25,8 +26,10 @@ import { resample, targetSize, type ResizeOptions } from "./resize";
  */
 
 export interface RenderedForExport {
-  /** Linear Rec.2020 working-space image at the final export size. */
+  /** Linear Rec.2020 working-space image at the final export size (straight alpha). */
   image: FloatImage;
+  /** True when the background was removed (the image has transparent parts). */
+  transparent: boolean;
   renderer: "webgl" | "cpu";
 }
 
@@ -100,6 +103,8 @@ export async function renderForExport(
     proxy = downscaleImage(image, STATS_PROXY_SIZE);
   }
   const aiTargets = [...aiTargetsUsed(settings.masks)];
+  const subject = backgroundTarget(settings);
+  if (subject && !aiTargets.includes(subject)) aiTargets.push(subject);
   const cached = aiMasks.lookup(photo.id);
   if (aiTargets.some((t) => !cached(t))) {
     const image = await developDecode();
@@ -144,5 +149,5 @@ export async function renderForExport(
   options.signal?.throwIfAborted();
 
   const linear = encodedWorkingToLinear(encoded);
-  return { image: resample(linear, width, height), renderer };
+  return { image: resample(linear, width, height), transparent: params.bgMode === BACKGROUND_MODE_IDS.remove, renderer };
 }

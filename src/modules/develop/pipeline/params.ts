@@ -1,10 +1,12 @@
 import {
+  applyMat3,
   decode,
   hsvToRgb,
   IDENTITY3,
   invertMat3,
   luma,
   mulMat3,
+  SRGB_TO_WORKING,
   whiteBalanceGains,
   type Mat3,
   type Vec3,
@@ -15,8 +17,9 @@ import { resolveEffectiveSettings } from "../profiles";
 import { COLOR_BANDS, type DevelopSettings, type GradeWheel } from "../settings";
 import { buildToneLut } from "../toneLut";
 import type { RetouchSpot } from "../retouch";
+import { BACKGROUND_MODE_IDS } from "./background";
 import { hueChroma, hueColor } from "./creative";
-import { buildMaskParams, type MaskRenderParams } from "./maskOps";
+import { aiComponentParams, buildMaskParams, type ComponentParams, type MaskRenderParams } from "./maskOps";
 
 /**
  * Converts user-facing DevelopSettings into the numeric parameters the renderers use.
@@ -161,8 +164,27 @@ export interface RenderParams {
   /** Source width and height divided by its long side (mask distances use this space). */
   maskAspect: [number, number];
 
+  // Background replacement, see background.ts
+  /** BACKGROUND_MODE_IDS; 0 (keep) also while the subject's AI plane is not computed yet. */
+  bgMode: number;
+  /** The subject's AI selection (null when bgMode is 0). */
+  bgSubject: ComponentParams | null;
+  /** Replacement colour, linear working space. */
+  bgColor: Vec3;
+  /** Reach (output pixels) of the old-background estimate taken out of soft edges. */
+  bgEdgeSigma: number;
+  /** Blur (output pixels) of the background in "blur" mode. */
+  bgBlurSigma: number;
+
   /** Retouch spots, applied to the source before every other stage (see retouchOps.ts). */
   retouch: RetouchSpot[];
+}
+
+/** "#rrggbb" (sRGB) → linear working-space colour; black for anything else. */
+export function hexToWorking(hex: string): Vec3 {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return [0, 0, 0];
+  return applyMat3(SRGB_TO_WORKING, [decode(parseInt(m[1], 16) / 255), decode(parseInt(m[2], 16) / 255), decode(parseInt(m[3], 16) / 255)]);
 }
 
 /** Hue centres of the eight colour bands, in degrees. */
@@ -291,6 +313,12 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
   const fx = s.effects;
   const cr = s.creative;
 
+  // Background replacement waits for its AI plane like a mask does (then it is listed as pending).
+  const aiPending = new Set(maskParams.aiPending);
+  const bg = s.background;
+  const bgPlane = bg.mode === "keep" ? null : ctx.ai?.(bg.subject);
+  if (bg.mode !== "keep" && !bgPlane) aiPending.add(bg.subject);
+
   return {
     outWidth: Math.max(1, Math.round(crop.size[0])),
     outHeight: Math.max(1, Math.round(crop.size[1])),
@@ -370,8 +398,14 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     duoHighlight: hueChroma(cr.duotone.highlightHue),
 
     masks: maskParams.masks,
-    aiPending: maskParams.aiPending,
+    aiPending: [...aiPending],
     maskAspect,
+    bgMode: bgPlane ? BACKGROUND_MODE_IDS[bg.mode] : 0,
+    bgSubject: bgPlane ? aiComponentParams(bgPlane) : null,
+    bgColor: hexToWorking(bg.color),
+    // About the width of the soft edges of AI selections (see ai/refine.ts).
+    bgEdgeSigma: Math.max(1, longSide * scale * 0.02),
+    bgBlurSigma: Math.max(1, longSide * scale * (0.002 + (bg.blur / 100) * 0.03)),
     retouch: s.retouch,
   };
 }

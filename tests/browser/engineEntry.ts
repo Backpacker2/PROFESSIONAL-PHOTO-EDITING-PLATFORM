@@ -6,6 +6,7 @@ import { srgb8ToWorking, encodedWorkingTo8 } from "@/modules/develop/pipeline/co
 import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
 import { buildRenderParams } from "@/modules/develop/pipeline/params";
 import { GlRenderer, isWebGlSupported } from "@/modules/develop/gl/glRenderer";
+import type { AiPlaneLookup } from "@/modules/ai/segmentTypes";
 import { defaultSettings, mergeSettings, type DeepPartial, type DevelopSettings } from "@/modules/develop/settings";
 
 function testImage(width: number, height: number) {
@@ -28,6 +29,25 @@ function testImage(width: number, height: number) {
   return srgb8ToWorking(rgba, width, height);
 }
 
+/**
+ * A stand-in AI selection for every target: a soft-edged ellipse left of centre, at a lower
+ * resolution than the image (like real AI planes).
+ */
+function testAiPlanes(): AiPlaneLookup {
+  const width = 64;
+  const height = 48;
+  const data = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const d = Math.hypot((x + 0.5 - 26) / 16, (y + 0.5 - 24) / 18);
+      const t = Math.min(1, Math.max(0, (1.1 - d) / 0.25));
+      data[y * width + x] = t * t * (3 - 2 * t);
+    }
+  }
+  const plane = { width, height, data };
+  return (target) => ({ plane, version: `test:${target}` });
+}
+
 export interface CheckResult {
   name: string;
   maxDiff: number;
@@ -48,6 +68,7 @@ function check(
   const canvas = document.createElement("canvas");
   const gl = new GlRenderer(canvas);
   gl.setSource(img);
+  const ai = testAiPlanes();
   const results: CheckResult[] = [];
   for (const [name, patch] of Object.entries(variants)) {
     const settings = mergeSettings(defaultSettings(), patch);
@@ -57,6 +78,7 @@ function check(
       srcHeight: img.height,
       fullWidth: img.width,
       fullHeight: img.height,
+      ai,
     });
     const cpu = encodedWorkingTo8(renderCpu({ source: img, params }), "srgb");
     gl.render(params);

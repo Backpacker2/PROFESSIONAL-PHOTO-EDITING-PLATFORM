@@ -37,6 +37,12 @@ export interface GradeWheel {
 }
 
 export type WhiteBalanceMode = "asShot" | "auto" | "custom";
+/** What happens behind the AI-selected subject (see pipeline/background.ts). */
+export type BackgroundMode = "keep" | "remove" | "color" | "blur";
+export const BACKGROUND_MODES: readonly BackgroundMode[] = ["keep", "remove", "color", "blur"];
+/** The AI selection kept in front: the main subject (people, animals, objects) or people only. */
+export type BackgroundSubject = "subject" | "person";
+export const BACKGROUND_SUBJECTS: readonly BackgroundSubject[] = ["subject", "person"];
 export type CropAspect = "free" | "original" | "1:1" | "3:2" | "4:5" | "16:9" | "9:16" | "custom";
 
 export interface DevelopSettings {
@@ -227,6 +233,19 @@ export interface DevelopSettings {
   /** Local adjustments (see masks.ts), applied in order. */
   masks: Mask[];
 
+  /**
+   * Background removal or replacement behind an AI selection, applied after every other stage.
+   * "remove" makes the background transparent (PNG, TIFF and WebP keep it; JPEG gets white).
+   */
+  background: {
+    mode: BackgroundMode;
+    subject: BackgroundSubject;
+    /** Replacement colour for "color", sRGB "#rrggbb". */
+    color: string;
+    /** 0..100, strength of the blur for "blur". */
+    blur: number;
+  };
+
   /** Spot healing, cloning and red-eye correction (see retouch.ts), applied in order. */
   retouch: RetouchSpot[];
 }
@@ -318,6 +337,7 @@ export function defaultSettings(): DevelopSettings {
     geometry: { vertical: 0, horizontal: 0, rotate: 0, scale: 100, aspect: 0, offsetX: 0, offsetY: 0 },
     crop: { left: 0, top: 0, right: 1, bottom: 1, angle: 0, aspect: "original" },
     masks: [],
+    background: { mode: "keep", subject: "subject", color: "#ffffff", blur: 50 },
     retouch: [],
   };
 }
@@ -383,6 +403,7 @@ export const RANGES: Record<string, Range> = {
   "color.saturation": { min: -100, max: 100, step: 1 },
   "colorGrading.blending": { min: 0, max: 100, step: 1 },
   "colorGrading.balance": { min: -100, max: 100, step: 1 },
+  "background.blur": { min: 0, max: 100, step: 1 },
   "creative.glow.amount": { min: 0, max: 100, step: 1 },
   "creative.glow.threshold": { min: 0, max: 100, step: 1 },
   "creative.glow.size": { min: 0, max: 100, step: 1 },
@@ -543,6 +564,13 @@ export function sanitizeSettingsPatch(input: unknown): DeepPartial<DevelopSettin
   delete out.retouch;
   if (input && typeof input === "object" && Object.hasOwn(input, "masks")) out.masks = sanitizeMasks((input as { masks: unknown }).masks);
   if (input && typeof input === "object" && Object.hasOwn(input, "retouch")) out.retouch = sanitizeRetouch((input as { retouch: unknown }).retouch);
+  // Strings are only type-checked above; the background's choices are checked against their lists.
+  const bg = out.background;
+  if (bg) {
+    if (bg.mode !== undefined && !BACKGROUND_MODES.includes(bg.mode)) delete bg.mode;
+    if (bg.subject !== undefined && !BACKGROUND_SUBJECTS.includes(bg.subject)) delete bg.subject;
+    if (bg.color !== undefined && !isHexColor(bg.color)) delete bg.color;
+  }
   return out;
 }
 
@@ -588,6 +616,11 @@ function deepAssign(target: Record<string, unknown>, patch: Record<string, unkno
   }
 }
 
+/** True for an sRGB colour written as "#rrggbb". */
+export function isHexColor(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
 /** Lists every leaf path in a (partial) settings object. Used for "copy/sync selected settings". */
 export function leafPaths(obj: unknown, prefix = ""): string[] {
   if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return prefix ? [prefix] : [];
@@ -615,6 +648,7 @@ export const SETTINGS_GROUPS = [
   { id: "geometry", label: "Geometry", paths: ["geometry"] },
   { id: "crop", label: "Crop", paths: ["crop"] },
   { id: "masks", label: "Masks", paths: ["masks"] },
+  { id: "background", label: "Background", paths: ["background"] },
   { id: "retouch", label: "Spot removal", paths: ["retouch"] },
 ] as const;
 

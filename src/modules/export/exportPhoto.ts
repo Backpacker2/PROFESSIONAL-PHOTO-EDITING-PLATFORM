@@ -35,24 +35,28 @@ export function exportFileName(photo: Photo, s: ExportSettings, sequence: number
   return extension ? `${base}.${extension}` : base;
 }
 
-/** Interleaved RGB (8-bit) → RGBA for a canvas. */
-function rgbToRgba(rgb: Uint8Array, pixels: number): Uint8ClampedArray<ArrayBuffer> {
+/** Interleaved RGB or RGBA (8-bit) → RGBA for a canvas. */
+function toRgba(samples: Uint8Array, pixels: number): Uint8ClampedArray<ArrayBuffer> {
+  const channels = samples.length / pixels;
   const out = new Uint8ClampedArray(pixels * 4);
   for (let i = 0; i < pixels; i++) {
-    out[i * 4] = rgb[i * 3];
-    out[i * 4 + 1] = rgb[i * 3 + 1];
-    out[i * 4 + 2] = rgb[i * 3 + 2];
-    out[i * 4 + 3] = 255;
+    out[i * 4] = samples[i * channels];
+    out[i * 4 + 1] = samples[i * channels + 1];
+    out[i * 4 + 2] = samples[i * channels + 2];
+    out[i * 4 + 3] = channels === 4 ? samples[i * 4 + 3] : 255;
   }
   return out;
 }
 
-/** Encodes JPEG or WebP with the browser's encoder. The canvas is sRGB-tagged but values pass through unchanged. */
-async function encodeWithCanvas(rgb: Uint8Array, width: number, height: number, type: string, quality: number): Promise<Uint8Array> {
+/**
+ * Encodes JPEG or WebP with the browser's encoder. The canvas is sRGB-tagged but values pass
+ * through unchanged (ImageData is straight alpha, like the samples).
+ */
+async function encodeWithCanvas(samples: Uint8Array, width: number, height: number, type: string, quality: number): Promise<Uint8Array> {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D is not available.");
-  ctx.putImageData(new ImageData(rgbToRgba(rgb, width * height), width, height), 0, 0);
+  ctx.putImageData(new ImageData(toRgba(samples, width * height), width, height), 0, 0);
   const blob = await canvas.convertToBlob({ type, quality });
   // Browsers fall back to PNG for types they cannot encode (e.g. WebP in older Safari).
   if (blob.type !== type) throw new Error(`This browser cannot encode ${EXPORT_FORMATS[type === "image/webp" ? "webp" : "jpeg"].label} files.`);
@@ -71,13 +75,15 @@ export async function exportPhoto(
   const name = exportFileName(photo, s, sequence);
   if (s.format === "original") return { name, blob: original };
 
-  const { image, renderer } = await renderForExport(photo, original, develop, s.resize, options);
+  const { image, transparent, renderer } = await renderForExport(photo, original, develop, s.resize, options);
   const { width, height } = image;
   const samples = toOutputSamples(image, {
     space: s.colorSpace,
     bitDepth: effectiveBitDepth(s),
     sharpening: s.sharpening,
     watermark: renderWatermark(width, height, s.watermark),
+    // JPEG has no transparency: a removed background becomes white there.
+    alpha: transparent && EXPORT_FORMATS[s.format].alpha,
   });
   options.signal?.throwIfAborted();
 

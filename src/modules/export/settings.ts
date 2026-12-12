@@ -6,12 +6,13 @@ import type { ResizeOptions } from "./resize";
 /** File formats Export Studio writes. "original" copies the imported file unchanged. */
 export type ExportFormat = "jpeg" | "webp" | "png" | "tiff" | "original";
 
-export const EXPORT_FORMATS: Record<ExportFormat, { label: string; extension: string; mimeType: string; bitDepths: (8 | 16)[]; lossy: boolean }> = {
-  jpeg: { label: "JPEG", extension: "jpg", mimeType: "image/jpeg", bitDepths: [8], lossy: true },
-  webp: { label: "WebP", extension: "webp", mimeType: "image/webp", bitDepths: [8], lossy: true },
-  png: { label: "PNG", extension: "png", mimeType: "image/png", bitDepths: [8, 16], lossy: false },
-  tiff: { label: "TIFF", extension: "tif", mimeType: "image/tiff", bitDepths: [8, 16], lossy: false },
-  original: { label: "Original file", extension: "", mimeType: "", bitDepths: [], lossy: false },
+/** `alpha`: the format keeps transparency (a removed background). */
+export const EXPORT_FORMATS: Record<ExportFormat, { label: string; extension: string; mimeType: string; bitDepths: (8 | 16)[]; lossy: boolean; alpha: boolean }> = {
+  jpeg: { label: "JPEG", extension: "jpg", mimeType: "image/jpeg", bitDepths: [8], lossy: true, alpha: false },
+  webp: { label: "WebP", extension: "webp", mimeType: "image/webp", bitDepths: [8], lossy: true, alpha: true },
+  png: { label: "PNG", extension: "png", mimeType: "image/png", bitDepths: [8, 16], lossy: false, alpha: true },
+  tiff: { label: "TIFF", extension: "tif", mimeType: "image/tiff", bitDepths: [8, 16], lossy: false, alpha: true },
+  original: { label: "Original file", extension: "", mimeType: "", bitDepths: [], lossy: false, alpha: false },
 };
 
 export type WatermarkPosition = "topLeft" | "topRight" | "bottomLeft" | "bottomRight" | "center";

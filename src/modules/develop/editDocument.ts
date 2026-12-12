@@ -109,13 +109,15 @@ export function migrateEditDocument(data: unknown): EditDocument {
     throw new Error("Not a pep-edit document.");
   }
   if (doc.version > EDIT_VERSION) throw new Error(`Edit document version ${doc.version} is newer than this app.`);
-  // Documents saved before masks, spot removal and creative looks existed lack them; stored lists
-  // and creative values are validated (missing values get their defaults, which change nothing).
+  // Documents saved before masks, spot removal, creative looks and background replacement existed
+  // lack them; stored lists and values are validated (missing values get their defaults, which
+  // change nothing).
   const withMasks = (s: DevelopSettings | undefined) => {
     if (!s) return;
     s.masks = sanitizeMasks(s.masks);
     s.retouch = sanitizeRetouch(s.retouch);
     s.creative = mergeSettings(defaultSettings(), { creative: sanitizeSettingsPatch({ creative: s.creative }).creative ?? {} }).creative;
+    s.background = mergeSettings(defaultSettings(), { background: sanitizeSettingsPatch({ background: s.background }).background ?? {} }).background;
   };
   withMasks(doc.settings);
   doc.history?.forEach((h) => withMasks(h.settings));

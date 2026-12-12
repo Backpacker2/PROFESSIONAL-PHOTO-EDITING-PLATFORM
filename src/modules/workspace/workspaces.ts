@@ -23,6 +23,7 @@ export const PANELS = {
   detail: { title: "Detail", module: "develop" },
   effects: { title: "Effects", module: "develop" },
   creative: { title: "Creative", module: "develop" },
+  background: { title: "Background", module: "develop" },
   optics: { title: "Optics", module: "develop" },
   geometry: { title: "Geometry", module: "develop" },
   crop: { title: "Crop", module: "develop" },
@@ -68,7 +69,7 @@ export interface Workspace {
   rightWidth: number;
 }
 
-const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "creative", "optics", "geometry", "crop", "masking", "healing", "calibration"];
+const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "creative", "background", "optics", "geometry", "crop", "masking", "healing", "calibration"];
 
 function builtIn(id: string, name: string, w: Partial<Workspace> & Pick<Workspace, "right">): Workspace {
   return {
@@ -105,7 +106,7 @@ export const BUILT_IN_WORKSPACES: Workspace[] = [
     expanded: ["info"],
   }),
   builtIn("portrait", "Portrait", {
-    right: ["info", "histogram", "basic", "masking", "healing", "colorMixer", "colorGrading", "detail", "effects", "creative", "crop"],
+    right: ["info", "histogram", "basic", "masking", "healing", "colorMixer", "colorGrading", "detail", "effects", "creative", "background", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "colorMixer"],
   }),
   builtIn("landscape", "Landscape", {

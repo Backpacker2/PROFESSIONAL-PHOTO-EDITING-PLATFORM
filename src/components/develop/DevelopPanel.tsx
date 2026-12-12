@@ -12,6 +12,7 @@ import { ColorWheel } from "./ColorWheel";
 import { Histogram } from "./Histogram";
 import { HealingSection } from "./HealingPanel";
 import { MaskingSection } from "./MaskPanel";
+import { BackgroundSection } from "./BackgroundPanel";
 import { CreativeSection } from "./CreativePanel";
 import { SettingSlider, TRACKS } from "./SettingSlider";
 import { ToneCurveEditor } from "./ToneCurveEditor";
@@ -30,6 +31,7 @@ export function DevelopPanel() {
       <DetailSection />
       <EffectsSection />
       <CreativeSection />
+      <BackgroundSection />
       <OpticsSection />
       <GeometrySection />
       <CropSection />

@@ -105,6 +105,22 @@ const VARIANTS = {
       },
     ],
   },
+  aiMask: {
+    masks: [
+      {
+        id: "m5", name: "AI", visible: true, invert: false, opacity: 100,
+        components: [{ id: "c7", type: "ai", mode: "add", invert: false, target: "person" }],
+        adjust: { temperature: 30, tint: 0, exposure: 0.8, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, clarity: 0, saturation: -40 },
+      },
+    ],
+  },
+  backgroundRemove: { background: { mode: "remove" } },
+  backgroundColor: {
+    background: { mode: "color", color: "#3366cc", subject: "person" },
+    crop: { left: 0.05, top: 0.1, right: 0.9, bottom: 0.95, angle: 3 },
+    effects: { vignette: { amount: -50 }, grain: { amount: 40 } },
+  },
+  backgroundBlur: { background: { mode: "blur", blur: 70 }, creative: { glow: { amount: 40 } } },
   geometryMasks: {
     crop: { left: 0.1, top: 0.05, right: 0.85, bottom: 0.9, angle: 4 },
     geometry: { vertical: 30, rotate: 2, scale: 110 },
@@ -120,7 +136,7 @@ const VARIANTS = {
 };
 
 /** Variants whose filters downsample at larger sizes (blur pyramid, dark channel). */
-const LARGE_VARIANTS = ["creativeLight", "retouch", "retouchMoved", "rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
+const LARGE_VARIANTS = ["backgroundBlur", "backgroundColor", "creativeLight", "retouch", "retouchMoved", "rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
 
 async function runCheck(page: import("@playwright/test").Page, variants: object, width: number, height: number) {
   const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));

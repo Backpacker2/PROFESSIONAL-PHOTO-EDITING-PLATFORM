@@ -2,6 +2,33 @@ import { describe, expect, it } from "vitest";
 import { createImage } from "@/modules/develop/pipeline/image";
 import { resample, targetSize } from "./resize";
 
+describe("resample with transparency", () => {
+  it("does not let the colour of transparent pixels bleed into the edge", () => {
+    // Left half opaque red, right half fully transparent with a green colour that must not show.
+    const img = createImage(40, 4);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 40; x++) img.data.set(x < 20 ? [1, 0, 0, 1] : [0, 1, 0, 0], (y * 40 + x) * 4);
+    }
+    const out = resample(img, 13, 2);
+    for (let x = 0; x < 13; x++) {
+      const i = (1 * 13 + x) * 4;
+      const a = out.data[i + 3];
+      expect(a).toBeGreaterThanOrEqual(0);
+      expect(a).toBeLessThanOrEqual(1);
+      if (a > 0.01) expect(out.data[i + 1]).toBeLessThan(0.02); // no green
+    }
+    expect(out.data[3]).toBeCloseTo(1, 3);
+    expect(out.data[12 * 4 + 3]).toBeCloseTo(0, 3);
+  });
+
+  it("leaves opaque images opaque", () => {
+    const img = createImage(10, 10);
+    for (let i = 0; i < 100; i++) img.data.set([0.3, 0.4, 0.5, 1], i * 4);
+    const out = resample(img, 4, 4);
+    for (let i = 0; i < 16; i++) expect(out.data[i * 4 + 3]).toBe(1);
+  });
+});
+
 describe("targetSize", () => {
   it("keeps the size when resizing is off", () => {
     expect(targetSize(6000, 4000, { mode: "none", value: 100, dontEnlarge: true })).toEqual([6000, 4000]);

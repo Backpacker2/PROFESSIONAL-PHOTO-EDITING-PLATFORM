@@ -17,14 +17,14 @@ export const SHARPENING: Record<Exclude<OutputSharpening, "off">, { amount: numb
   high: { amount: 0.85, sigma: 0.8 },
 };
 
-/** Renderer output uses the sRGB curve on Rec.2020 values; this undoes the curve. */
+/** Renderer output uses the sRGB curve on Rec.2020 values; this undoes the curve (alpha is kept). */
 export function encodedWorkingToLinear(img: FloatImage): FloatImage {
   const data = new Float32Array(img.data.length);
   for (let i = 0; i < data.length; i += 4) {
     data[i] = decode(img.data[i]);
     data[i + 1] = decode(img.data[i + 1]);
     data[i + 2] = decode(img.data[i + 2]);
-    data[i + 3] = 1;
+    data[i + 3] = Math.min(1, Math.max(0, img.data[i + 3]));
   }
   return { width: img.width, height: img.height, data };
 }
@@ -41,17 +41,28 @@ export interface OutputOptions {
   bitDepth: 8 | 16;
   sharpening: OutputSharpening;
   watermark?: Watermark;
+  /**
+   * Keep transparency: interleaved RGBA samples (straight alpha) instead of RGB. Without it,
+   * transparent parts (a removed background) are flattened onto white.
+   */
+  alpha?: boolean;
 }
 
-/** Linear working-space image → interleaved RGB samples in the output space. */
+/** Linear working-space image (straight alpha) → interleaved RGB or RGBA samples in the output space. */
 export function toOutputSamples(linear: FloatImage, o: OutputOptions): Uint8Array | Uint16Array {
   const { width, height } = linear;
   const n = width * height;
   const m = conversionMatrix("rec2020", o.space);
   const encoded = new Float32Array(n * 3);
+  const alpha = new Float32Array(n);
   for (let i = 0; i < n; i++) {
+    const a = linear.data[i * 4 + 3];
+    let rgb: Vec3 = [linear.data[i * 4], linear.data[i * 4 + 1], linear.data[i * 4 + 2]];
+    // White is (1, 1, 1) in linear light in every RGB space.
+    if (!o.alpha && a < 1) rgb = [rgb[0] * a + 1 - a, rgb[1] * a + 1 - a, rgb[2] * a + 1 - a];
+    alpha[i] = o.alpha ? a : 1;
     // Out-of-gamut colours are clipped per channel (relative colorimetric).
-    const v = applyMat3(m, [linear.data[i * 4], linear.data[i * 4 + 1], linear.data[i * 4 + 2]]);
+    const v = applyMat3(m, rgb);
     encoded[i * 3] = encodeOutput(o.space, v[0]);
     encoded[i * 3 + 1] = encodeOutput(o.space, v[1]);
     encoded[i * 3 + 2] = encodeOutput(o.space, v[2]);
@@ -74,14 +85,23 @@ export function toOutputSamples(linear: FloatImage, o: OutputOptions): Uint8Arra
   if (o.watermark) {
     const { mask, color } = o.watermark;
     for (let i = 0; i < n; i++) {
-      const a = mask[i];
-      if (a <= 0) continue;
-      for (let c = 0; c < 3; c++) encoded[i * 3 + c] = encoded[i * 3 + c] * (1 - a) + color[c] * a;
+      const w = mask[i];
+      if (w <= 0) continue;
+      // The watermark is laid over the image ("over" with straight alpha; opaque images keep a = 1).
+      const a = alpha[i];
+      const outA = w + a * (1 - w);
+      for (let c = 0; c < 3; c++) encoded[i * 3 + c] = (color[c] * w + encoded[i * 3 + c] * a * (1 - w)) / outA;
+      alpha[i] = outA;
     }
   }
 
+  const channels = o.alpha ? 4 : 3;
   const max = o.bitDepth === 16 ? 65535 : 255;
-  const out = o.bitDepth === 16 ? new Uint16Array(n * 3) : new Uint8Array(n * 3);
-  for (let i = 0; i < n * 3; i++) out[i] = Math.round(Math.min(1, Math.max(0, encoded[i])) * max);
+  const out = o.bitDepth === 16 ? new Uint16Array(n * channels) : new Uint8Array(n * channels);
+  const quantize = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * max);
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) out[i * channels + c] = quantize(encoded[i * 3 + c]);
+    if (o.alpha) out[i * 4 + 3] = quantize(alpha[i]);
+  }
   return out;
 }

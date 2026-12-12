@@ -1,4 +1,6 @@
 import { conversionMatrix, type ColorSpaceId, type Mat3, type Vec3 } from "../color";
+import { BACKGROUND_MODE_IDS } from "../pipeline/background";
+import { checkerCell } from "../pipeline/convert";
 import { darkChannelFactor, estimateAtmosphere } from "../pipeline/cpuRenderer";
 import { creativeActive, Spread } from "../pipeline/creative";
 import { blurPlan, gaussianKernel } from "../pipeline/filters";
@@ -8,6 +10,8 @@ import type { RenderParams } from "../pipeline/params";
 import { RetouchPatcher } from "../pipeline/retouchOps";
 import { LUT_SIZE } from "../toneLut";
 import {
+  BACKGROUND_DOWNSAMPLE_SHADER,
+  BACKGROUND_SHADER,
   BLUR_PLANE_SHADER,
   BLUR_RGB_SHADER,
   COLOR_SHADER,
@@ -103,6 +107,8 @@ export class GlRenderer {
       lightDown: LIGHT_DOWNSAMPLE_SHADER,
       blurRgb: BLUR_RGB_SHADER,
       creative: CREATIVE_SHADER,
+      backgroundDown: BACKGROUND_DOWNSAMPLE_SHADER,
+      background: BACKGROUND_SHADER,
     };
     for (const [name, source] of Object.entries(shaders)) this.programs.set(name, this.compile(source));
   }
@@ -224,9 +230,9 @@ export class GlRenderer {
       },
     );
 
+    const usedPlanes = new Set<string>();
     let local = colored;
-    if (p.masks.length > 0) local = this.masksPass(colored, p);
-    else this.freeBrushesExcept(new Set());
+    if (p.masks.length > 0) local = this.masksPass(colored, p, usedPlanes);
     if (creativeActive(p)) local = this.creativePass(local, p);
 
     const sharp = p.sharpenAmount > 0 ? this.blurredLuma(local, p.sharpenSigma) : null;
@@ -246,7 +252,8 @@ export class GlRenderer {
       u_grainSize: p.grainSize,
       u_grainRoughness: p.grainRoughness,
     });
-    this.result = final;
+    this.result = p.bgMode !== 0 ? this.backgroundPass(final, p, usedPlanes) : final;
+    this.freeBrushesExcept(usedPlanes);
   }
 
   /** Size of the last rendered result. */
@@ -265,7 +272,11 @@ export class GlRenderer {
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
-    this.runProgram("display", { u_img: this.result.texture }, { u_toOutput: conversionMatrix("rec2020", space), u_flipY: true });
+    this.runProgram("display", { u_img: this.result.texture }, {
+      u_toOutput: conversionMatrix("rec2020", space),
+      u_flipY: true,
+      u_checkerCell: checkerCell(width, height),
+    });
   }
 
   /** Reads the last result as encoded working-space floats (RGBA, top row first). */
@@ -289,7 +300,11 @@ export class GlRenderer {
     const gl = this.gl;
     const { width, height } = this.result;
     const target = this.acquire(width, height, gl.RGBA8);
-    this.draw("display", target, { u_img: this.result.texture }, { u_toOutput: conversionMatrix("rec2020", space), u_flipY: false });
+    this.draw("display", target, { u_img: this.result.texture }, {
+      u_toOutput: conversionMatrix("rec2020", space),
+      u_flipY: false,
+      u_checkerCell: checkerCell(width, height),
+    });
     const out = new Uint8ClampedArray(width * height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
@@ -317,12 +332,9 @@ export class GlRenderer {
 
   // ---------------------------------------------------------------------------------------
 
-  /** Same as cpuRenderer.masksPass: one draw per mask component, then one per mask. */
-  private masksPass(colored: Target, p: RenderParams): Target {
-    const W = colored.width;
-    const H = colored.height;
-    const blur = p.masks.some((m) => m.adjust.clarity !== 0) ? this.blurredLuma(colored, p.claritySigma) : null;
-    const geometry = {
+  /** Uniforms that map output pixels to the source for mask components. */
+  private maskGeometry(W: number, H: number, p: RenderParams) {
+    return {
       u_outSize: [W, H] as [number, number],
       u_cropCenter: p.cropCenter,
       u_cropSize: p.cropSize,
@@ -332,7 +344,14 @@ export class GlRenderer {
       u_srcSize: this.sourceSize,
       u_aspect: p.maskAspect,
     };
-    const usedBrushes = new Set<string>();
+  }
+
+  /** Same as cpuRenderer.masksPass: one draw per mask component, then one per mask. Adds the brush planes it draws to `usedBrushes`. */
+  private masksPass(colored: Target, p: RenderParams, usedBrushes: Set<string>): Target {
+    const W = colored.width;
+    const H = colored.height;
+    const blur = p.masks.some((m) => m.adjust.clarity !== 0) ? this.blurredLuma(colored, p.claritySigma) : null;
+    const geometry = this.maskGeometry(W, H, p);
     let current = colored;
     for (const mask of p.masks) {
       let weight = colored; // ignored by the first component ("replace")
@@ -374,8 +393,41 @@ export class GlRenderer {
       if (current !== colored) this.release(current);
       current = out;
     }
-    this.freeBrushesExcept(usedBrushes);
     return current;
+  }
+
+  /** Same as background.ts backgroundPass: subject coverage, background buffers, then one combining draw. */
+  private backgroundPass(img: Target, p: RenderParams, usedPlanes: Set<string>): Target {
+    const subject = p.bgSubject;
+    if (!subject?.brush) throw new Error("No subject selection to replace the background of.");
+    const W = img.width;
+    const H = img.height;
+    const coverage = this.acquire(W, H);
+    usedPlanes.add(subject.brushVersion);
+    this.draw("maskComponent", coverage, { u_prev: img.texture, u_img: img.texture, u_brush: this.brushTexture(subject.brushVersion, subject.brush) }, {
+      ...this.maskGeometry(W, H, p),
+      u_type: subject.type,
+      u_mode: subject.mode,
+      u_invert: subject.invert,
+      u_p0: subject.p0,
+      u_p1: subject.p1,
+    });
+    const buffer = (sigma: number) => {
+      const plan = blurPlan(sigma);
+      const small = this.acquire(Math.ceil(W / plan.factor), Math.ceil(H / plan.factor));
+      this.draw("backgroundDown", small, { u_img: img.texture, u_cover: coverage.texture }, { u_factor: plan.factor });
+      return { target: this.blurRgb(small, plan.sigma), factor: plan.factor };
+    };
+    const edge = buffer(p.bgEdgeSigma);
+    const blur = p.bgMode === BACKGROUND_MODE_IDS.blur ? buffer(p.bgBlurSigma) : null;
+    const out = this.acquire(W, H);
+    this.draw(
+      "background",
+      out,
+      { u_img: img.texture, u_cover: coverage.texture, u_edge: edge.target.texture, u_blur: (blur ?? edge).target.texture },
+      { u_edgeFactor: edge.factor, u_blurFactor: (blur ?? edge).factor, u_mode: p.bgMode, u_color: p.bgColor },
+    );
+    return out;
   }
 
   /**
@@ -410,15 +462,7 @@ export class GlRenderer {
       const plan = blurPlan(sigma);
       const small = this.acquire(Math.ceil(img.width / plan.factor), Math.ceil(img.height / plan.factor));
       this.draw("lightDown", small, { u_img: img.texture }, { u_factor: plan.factor, u_kind: kind, u_threshold: threshold });
-      const kernel = gaussianKernel(plan.sigma);
-      const radius = (kernel.length - 1) / 2;
-      const padded = new Float32Array(49);
-      padded.set(kernel);
-      const tmp = this.acquire(small.width, small.height);
-      this.draw("blurRgb", tmp, { u_plane: small.texture }, { u_dir: [1, 0], u_radius: radius, u_kernel: padded });
-      const out = this.acquire(small.width, small.height);
-      this.draw("blurRgb", out, { u_plane: tmp.texture }, { u_dir: [0, 1], u_radius: radius, u_kernel: padded });
-      return { target: out, factor: plan.factor };
+      return { target: this.blurRgb(small, plan.sigma), factor: plan.factor };
     };
     const glow = p.glowAmount > 0 ? buffer(Spread.Glow, p.glowSigma, p.glowThreshold) : null;
     const hal = p.halationAmount > 0 ? buffer(Spread.Halation, p.halationSigma, 0) : null;
@@ -446,6 +490,19 @@ export class GlRenderer {
         u_duoHighlight: p.duoHighlight,
       },
     );
+    return out;
+  }
+
+  /** Separable Gaussian blur of all four channels (creative.ts blurBuffer). */
+  private blurRgb(img: Target, sigma: number): Target {
+    const kernel = gaussianKernel(sigma);
+    const radius = (kernel.length - 1) / 2;
+    const padded = new Float32Array(49);
+    padded.set(kernel);
+    const tmp = this.acquire(img.width, img.height);
+    this.draw("blurRgb", tmp, { u_plane: img.texture }, { u_dir: [1, 0], u_radius: radius, u_kernel: padded });
+    const out = this.acquire(img.width, img.height);
+    this.draw("blurRgb", out, { u_plane: tmp.texture }, { u_dir: [0, 1], u_radius: radius, u_kernel: padded });
     return out;
   }
 

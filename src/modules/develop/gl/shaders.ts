@@ -12,6 +12,8 @@
  *   maskComponent   ← maskOps.componentWeight + combineWeight (one draw per component)
  *   localAdjust     ← maskOps.maskWeight + localAdjust (one draw per mask)
  *   final           ← pixelOps.finalStage (+ noise.ts)
+ *   lightDown/blurRgb/creative ← creative.ts
+ *   backgroundDown/background  ← background.ts
  *   display         ← convert.encodedWorkingTo8 colour conversion
  * All neighbourhood reads use texelFetch with explicit clamping, so results do not depend on
  * GPU texture filtering.
@@ -506,20 +508,31 @@ void main() {
   outColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }`;
 
-/** Converts encoded working values to the display/output space. Optionally flips Y for canvases. */
+/**
+ * Converts encoded working values to the display/output space. Optionally flips Y for canvases.
+ * Transparent parts (removed background) are shown over a checkerboard (convert.ts encodedWorkingTo8).
+ */
 export const DISPLAY_SHADER = `${HEADER}${COMMON}
 uniform sampler2D u_img;
 uniform float u_toOutput[9];
 uniform bool u_flipY;
+uniform float u_checkerCell;
 void main() {
   ivec2 size = textureSize(u_img, 0);
   ivec2 p = ivec2(gl_FragCoord.xy);
   if (u_flipY) p.y = size.y - 1 - p.y;
-  vec3 l = decode3(texelFetch(u_img, p, 0).rgb);
+  vec4 texel = texelFetch(u_img, p, 0);
+  vec3 l = decode3(texel.rgb);
   vec3 o = vec3(
     u_toOutput[0] * l.r + u_toOutput[1] * l.g + u_toOutput[2] * l.b,
     u_toOutput[3] * l.r + u_toOutput[4] * l.g + u_toOutput[5] * l.b,
     u_toOutput[6] * l.r + u_toOutput[7] * l.g + u_toOutput[8] * l.b);
+  if (texel.a < 1.0) {
+    float a = clamp(texel.a, 0.0, 1.0);
+    vec2 cell = floor(vec2(p) / u_checkerCell);
+    float grey = decode1(mod(cell.x + cell.y, 2.0) < 0.5 ? 1.0 : 0.8);
+    o = clamp(o, 0.0, 1.0) * a + grey * (1.0 - a);
+  }
   outColor = vec4(clamp(encode3(o), 0.0, 1.0), 1.0);
 }`;
 
@@ -661,7 +674,7 @@ void main() {
   outColor = vec4(sum / n, 1.0);
 }`;
 
-/** Light buffer, step 2: separable Gaussian blur of an RGB texture, edge-clamped. */
+/** Light buffer, step 2: separable Gaussian blur of all four channels, edge-clamped (creative.ts blurBuffer). */
 export const BLUR_RGB_SHADER = `${HEADER}${COMMON}
 uniform sampler2D u_plane;
 uniform ivec2 u_dir;
@@ -670,12 +683,12 @@ uniform float u_kernel[49];
 void main() {
   ivec2 size = textureSize(u_plane, 0);
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 s = vec3(0.0);
+  vec4 s = vec4(0.0);
   for (int i = -24; i <= 24; i++) {
     if (i < -u_radius || i > u_radius) continue;
-    s += texelFetch(u_plane, clampPx(p + u_dir * i, size), 0).rgb * u_kernel[i + u_radius];
+    s += texelFetch(u_plane, clampPx(p + u_dir * i, size), 0) * u_kernel[i + u_radius];
   }
-  outColor = vec4(s, 1.0);
+  outColor = s;
 }`;
 
 export const CREATIVE_SHADER = `${HEADER}${COMMON}
@@ -745,4 +758,77 @@ void main() {
     outc = mix(outc, duo, u_duoAmount);
   }
   outColor = vec4(outc, 1.0);
+}`;
+
+// Background replacement (pipeline/background.ts is the reference).
+
+/** Background buffer, step 1: linear colour × weight and the weight (1 − coverage)^4, averaged over factor × factor blocks. */
+export const BACKGROUND_DOWNSAMPLE_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform sampler2D u_cover;
+uniform int u_factor;
+void main() {
+  ivec2 size = textureSize(u_img, 0);
+  ivec2 b = ivec2(gl_FragCoord.xy);
+  vec4 sum = vec4(0.0);
+  float n = 0.0;
+  for (int y = 0; y < 256; y++) {
+    if (y >= u_factor) break;
+    int yy = b.y * u_factor + y;
+    if (yy >= size.y) break;
+    for (int x = 0; x < 256; x++) {
+      if (x >= u_factor) break;
+      int xx = b.x * u_factor + x;
+      if (xx >= size.x) break;
+      float back = pow(1.0 - texelFetch(u_cover, ivec2(xx, yy), 0).r, 4.0);
+      sum += vec4(decode3(texelFetch(u_img, ivec2(xx, yy), 0).rgb) * back, back);
+      n += 1.0;
+    }
+  }
+  outColor = sum / n;
+}`;
+
+export const BACKGROUND_SHADER = `${HEADER}${COMMON}
+uniform sampler2D u_img;
+uniform sampler2D u_cover;
+uniform sampler2D u_edge;
+uniform sampler2D u_blur;
+uniform float u_edgeFactor;
+uniform float u_blurFactor;
+uniform int u_mode; // 1 remove, 2 colour, 3 blur
+uniform vec3 u_color;
+// Bilinear RGBA read of a downsampled buffer at full-resolution pixel px (creative.ts sampleBuffer).
+vec4 sampleBuffer(sampler2D tex, float factor, vec2 px) {
+  ivec2 size = textureSize(tex, 0);
+  vec2 p = clamp((px + 0.5) / factor - 0.5, vec2(0.0), vec2(size - 1));
+  ivec2 i0 = ivec2(floor(p));
+  ivec2 i1 = min(i0 + 1, size - 1);
+  vec2 f = p - vec2(i0);
+  vec4 a = texelFetch(tex, i0, 0);
+  vec4 b = texelFetch(tex, ivec2(i1.x, i0.y), 0);
+  vec4 c = texelFetch(tex, ivec2(i0.x, i1.y), 0);
+  vec4 d = texelFetch(tex, i1, 0);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// The pixel's own colour counts with weight 0.02 (background.ts OWN_WEIGHT).
+vec3 backgroundColor(sampler2D tex, float factor, vec2 px, vec3 own) {
+  vec4 v = sampleBuffer(tex, factor, px);
+  return (v.rgb + 0.02 * own) / (v.a + 0.02);
+}
+void main() {
+  vec2 px = floor(gl_FragCoord.xy);
+  vec3 rgb = texelFetch(u_img, ivec2(px), 0).rgb;
+  float a = texelFetch(u_cover, ivec2(px), 0).r;
+  if (a >= 1.0) {
+    outColor = vec4(rgb, 1.0);
+    return;
+  }
+  vec3 lin = decode3(rgb);
+  vec3 subject = clamp(lin - (1.0 - a) * backgroundColor(u_edge, u_edgeFactor, px, lin), 0.0, a);
+  if (u_mode == 1) {
+    outColor = a < 1e-3 ? vec4(rgb, max(a, 0.0)) : vec4(encode3(subject / a), a);
+    return;
+  }
+  vec3 back = u_mode == 3 ? backgroundColor(u_blur, u_blurFactor, px, lin) : u_color;
+  outColor = vec4(encode3(clamp(subject + (1.0 - a) * back, 0.0, 1.0)), 1.0);
 }`;

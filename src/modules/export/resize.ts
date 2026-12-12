@@ -69,34 +69,41 @@ function weights(srcSize: number, dstSize: number): { start: Int32Array; count: 
 
 /**
  * Resamples a float RGBA image with a separable Lanczos-3 filter (antialiased when shrinking).
- * Feed it linear-light data: resampling encoded values darkens fine detail.
+ * Feed it linear-light data: resampling encoded values darkens fine detail. Straight alpha is
+ * carried: colours are weighted by alpha (premultiplied) while filtering, so the colour of
+ * transparent pixels does not bleed into the edges.
  */
 export function resample(img: FloatImage, width: number, height: number): FloatImage {
   if (width === img.width && height === img.height) return img;
+  let hasAlpha = false;
+  for (let i = 3; i < img.data.length && !hasAlpha; i += 4) hasAlpha = img.data[i] < 1;
   const hx = weights(img.width, width);
   const hy = weights(img.height, height);
   const tmp = new Float32Array(width * img.height * 4);
   for (let y = 0; y < img.height; y++) {
     for (let x = 0; x < width; x++) {
-      let r = 0, g = 0, b = 0;
+      let r = 0, g = 0, b = 0, a = 0;
       for (let k = 0; k < hx.count; k++) {
         const sx = Math.min(img.width - 1, Math.max(0, hx.start[x] + k));
         const wk = hx.w[x * hx.count + k];
         const i = (y * img.width + sx) * 4;
-        r += img.data[i] * wk;
-        g += img.data[i + 1] * wk;
-        b += img.data[i + 2] * wk;
+        const pa = hasAlpha ? img.data[i + 3] : 1;
+        r += img.data[i] * pa * wk;
+        g += img.data[i + 1] * pa * wk;
+        b += img.data[i + 2] * pa * wk;
+        a += pa * wk;
       }
       const o = (y * width + x) * 4;
       tmp[o] = r;
       tmp[o + 1] = g;
       tmp[o + 2] = b;
+      tmp[o + 3] = a;
     }
   }
   const out = new Float32Array(width * height * 4);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      let r = 0, g = 0, b = 0;
+      let r = 0, g = 0, b = 0, a = 0;
       for (let k = 0; k < hy.count; k++) {
         const sy = Math.min(img.height - 1, Math.max(0, hy.start[y] + k));
         const wk = hy.w[y * hy.count + k];
@@ -104,13 +111,24 @@ export function resample(img: FloatImage, width: number, height: number): FloatI
         r += tmp[i] * wk;
         g += tmp[i + 1] * wk;
         b += tmp[i + 2] * wk;
+        a += tmp[i + 3] * wk;
       }
       const o = (y * width + x) * 4;
       // Lanczos rings slightly below zero at hard edges; negative light is not meaningful.
-      out[o] = Math.max(0, r);
-      out[o + 1] = Math.max(0, g);
-      out[o + 2] = Math.max(0, b);
-      out[o + 3] = 1;
+      if (!hasAlpha) {
+        out[o] = Math.max(0, r);
+        out[o + 1] = Math.max(0, g);
+        out[o + 2] = Math.max(0, b);
+        out[o + 3] = 1;
+        continue;
+      }
+      const alpha = Math.min(1, Math.max(0, a));
+      // Back to straight alpha; fully transparent pixels get black.
+      const k = alpha > 1e-6 ? 1 / Math.max(a, alpha) : 0;
+      out[o] = Math.max(0, r * k);
+      out[o + 1] = Math.max(0, g * k);
+      out[o + 2] = Math.max(0, b * k);
+      out[o + 3] = alpha;
     }
   }
   return { width, height, data: out };

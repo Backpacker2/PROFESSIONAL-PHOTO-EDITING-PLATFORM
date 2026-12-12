@@ -1,4 +1,4 @@
-import type { AiPlaneLookup } from "@/modules/ai/segmentTypes";
+import type { AiPlane, AiPlaneLookup } from "@/modules/ai/segmentTypes";
 import type { AiTarget } from "@/modules/ai/targets";
 import { decode, encode, luma, smoothstep, whiteBalanceGains, type Vec3 } from "../color";
 import { isMaskActive, type ComponentMode, type Mask, type MaskComponent } from "../masks";
@@ -85,9 +85,22 @@ export function componentParams(c: MaskComponent, aspect: [number, number], firs
       return { ...base, p0: [c.low / 100, c.high / 100, (c.smoothness / 100) * 0.3 + 0.001, 0] };
     case "ai": {
       const found = ai?.(c.target);
-      return found ? { ...base, p0: [0, 0, 0, 0], brush: found.plane, brushVersion: found.version } : null;
+      return found ? { ...aiComponentParams(found), mode: base.mode, invert: base.invert } : null;
     }
   }
+}
+
+/** Renderer parameters of an AI selection on its own (first component, not inverted). */
+export function aiComponentParams(found: AiPlane): ComponentParams {
+  return {
+    type: COMPONENT_TYPE_IDS.ai,
+    mode: COMPONENT_MODE_IDS.replace,
+    invert: false,
+    p0: [0, 0, 0, 0],
+    p1: [0, 0, 0, 0],
+    brush: found.plane,
+    brushVersion: found.version,
+  };
 }
 
 const EMPTY_PLANE: Plane = { width: 1, height: 1, data: new Float32Array(1) };

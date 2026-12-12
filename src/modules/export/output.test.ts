@@ -14,10 +14,49 @@ function solid(width: number, height: number, rgb: [number, number, number]) {
 }
 
 describe("encodedWorkingToLinear", () => {
-  it("undoes the sRGB curve", () => {
-    const lin = encodedWorkingToLinear(solid(1, 1, [encode(0.18), encode(0.5), 0]));
+  it("undoes the sRGB curve and keeps alpha", () => {
+    const img = solid(1, 1, [encode(0.18), encode(0.5), 0]);
+    img.data[3] = 0.25;
+    const lin = encodedWorkingToLinear(img);
     expect(lin.data[0]).toBeCloseTo(0.18, 5);
     expect(lin.data[1]).toBeCloseTo(0.5, 5);
+    expect(lin.data[3]).toBe(0.25);
+  });
+});
+
+describe("toOutputSamples with transparency", () => {
+  // Linear working-space mid grey, half transparent.
+  const half = () => {
+    const img = solid(2, 1, [0.2, 0.2, 0.2]);
+    img.data[3] = 0.5;
+    return img;
+  };
+
+  it("keeps straight alpha as a fourth sample when asked", () => {
+    const out = toOutputSamples(half(), { space: "srgb", bitDepth: 8, sharpening: "off", alpha: true });
+    expect(out.length).toBe(2 * 4);
+    const grey = Math.round(encodeOutput("srgb", 0.2) * 255);
+    expect(Array.from(out.slice(0, 4))).toEqual([grey, grey, grey, 128]);
+    expect(out[7]).toBe(255);
+  });
+
+  it("flattens onto white otherwise (JPEG)", () => {
+    const out = toOutputSamples(half(), { space: "srgb", bitDepth: 8, sharpening: "off" });
+    expect(out.length).toBe(2 * 3);
+    expect(out[0]).toBe(Math.round(encodeOutput("srgb", 0.5 * 0.2 + 0.5) * 255));
+  });
+
+  it("lays a watermark over transparent parts as opaque colour", () => {
+    const img = solid(1, 1, [0.2, 0.2, 0.2]);
+    img.data[3] = 0;
+    const out = toOutputSamples(img, {
+      space: "srgb",
+      bitDepth: 8,
+      sharpening: "off",
+      alpha: true,
+      watermark: { mask: Float32Array.of(0.5), color: [1, 1, 1] },
+    });
+    expect(Array.from(out)).toEqual([255, 255, 255, 128]);
   });
 });
 
