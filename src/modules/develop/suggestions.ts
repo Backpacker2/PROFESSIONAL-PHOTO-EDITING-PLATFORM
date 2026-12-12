@@ -1,8 +1,9 @@
+import { deepEqual } from "@/lib/deepEqual";
 import { createId } from "@/lib/id";
 import { segmentationInput } from "@/modules/ai/input";
 import { greyOf } from "@/modules/ai/refine";
 import { skyMask } from "@/modules/ai/sky";
-import { luma } from "./color";
+import { encode, luma } from "./color";
 import type { AutoAnalysis } from "./auto";
 import { newMask, type MaskComponent } from "./masks";
 import type { FloatImage } from "./pipeline/image";
@@ -39,7 +40,7 @@ export interface PhotoMeasures {
   tilt: number | null;
   /** Noise (standard deviation of encoded luminance, 0..1) estimated at full resolution. */
   noise: number;
-  /** Fraction of the frame that looks like sky (see ai/sky.ts). */
+  /** Fraction of the frame that looks like blue sky (the sky estimate of ai/sky.ts, blue pixels only). */
   sky: number;
 }
 
@@ -82,8 +83,13 @@ const SKY_CAST_SHARE = 0.25;
 export function measureForSuggestions(image: FloatImage, isRaw: boolean, fullWidth: number): PhotoMeasures {
   const small = segmentationInput(image, isRaw, MEASURE_SIZE);
   const sky = skyMask(small);
+  // Only blue sky counts: the sky estimate also takes bright grey for (overcast) sky, which would
+  // make white and grey studio backdrops, walls and ceilings "sky" here.
   let skySum = 0;
-  for (let i = 0; i < sky.length; i++) skySum += sky[i];
+  for (let i = 0; i < sky.length; i++) {
+    const [r, g, b] = [small.data[i * 4] / 255, small.data[i * 4 + 1] / 255, small.data[i * 4 + 2] / 255];
+    if (b >= r + 0.04 && b >= g - 0.02 && b > 0.3) skySum += sky[i];
+  }
   // Box downscaling by k divides white noise by about k.
   const reduction = Math.max(1, fullWidth / Math.max(1, image.width));
   return {
@@ -201,7 +207,8 @@ export function measureNoise(image: FloatImage): number {
   const step = Math.max(1, Math.floor((width * height) / 400_000));
   const rowLuma = (y: number, out: Float32Array) => {
     for (let x = 0, i = y * width * 4; x < width; x++, i += 4) {
-      out[x] = Math.cbrt(Math.max(0, luma(data[i], data[i + 1], data[i + 2]))) * 0.98; // close to the sRGB curve, fast
+      // The real sRGB curve: its linear toe keeps noise in deep shadows from being blown up.
+      out[x] = encode(Math.min(1, Math.max(0, luma(data[i], data[i + 1], data[i + 2]))));
     }
   };
   const above = new Float32Array(width);
@@ -246,7 +253,7 @@ export function measureNoise(image: FloatImage): number {
 // Suggestions
 // ---------------------------------------------------------------------------------------------
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const same = deepEqual;
 
 /** The suggestions for a photo, corrections first. */
 export function suggestEdits(input: SuggestionInput): Suggestion[] {
@@ -298,7 +305,7 @@ export function suggestEdits(input: SuggestionInput): Suggestion[] {
 
   // Straighten: a clear tilt of the dominant lines, while the frame is untouched.
   const tilt = measures.tilt;
-  if (tilt !== null && Math.abs(tilt) >= MIN_TILT && same(s.crop, defaults.crop) && s.geometry.rotate === 0) {
+  if (tilt !== null && Math.abs(tilt) >= MIN_TILT && same(s.crop, defaults.crop) && same(s.geometry, defaults.geometry)) {
     out.push({
       id: "straighten",
       kind: "correction",
@@ -338,7 +345,7 @@ export function suggestEdits(input: SuggestionInput): Suggestion[] {
       id: "sky",
       kind: "correction",
       title: "Bring out the sky",
-      reason: `About ${Math.round(measures.sky * 100)} % of the frame looks like sky (estimated).`,
+      reason: `About ${Math.round(measures.sky * 100)} % of the frame looks like blue sky (estimated).`,
       apply: (settings) => {
         const next = cloneSettings(settings);
         const sky: MaskComponent = { id: createId(), type: "ai", target: "sky", mode: "add", invert: false };

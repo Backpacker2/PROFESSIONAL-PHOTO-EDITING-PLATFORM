@@ -102,23 +102,37 @@ describe("tilt", () => {
   });
 
   it("straightening with the suggestion levels the horizon, without empty corners", () => {
-    const img = horizon(300, 200, 4);
-    const measures = { ...NO_MEASURES, tilt: measureTilt(greyOfImage(img), 300, 200) };
-    const suggestion = suggestEdits(input(img, { measures })).find((s) => s.id === "straighten")!;
-    expect(measures.tilt).toBeCloseTo(4, 0);
-    expect(suggestion.title).toBe(`Straighten by ${measures.tilt!.toFixed(1)}°`);
-    const settings = suggestion.apply(defaultSettings());
-    const params = buildRenderParams(settings, { isRaw: false, srcWidth: 300, srcHeight: 200, fullWidth: 300, fullHeight: 200 });
-    const out = renderCpu({ source: img, params });
-    const grey = new Float32Array(out.width * out.height);
-    for (let i = 0; i < grey.length; i++) grey[i] = out.data[i * 4 + 1];
-    expect(Math.abs(measureTilt(grey, out.width, out.height) ?? 0)).toBeLessThan(0.4);
-    // No black corners: the sky and field colours reach every corner.
-    for (const [x, y] of [[0, 0], [out.width - 1, 0], [0, out.height - 1], [out.width - 1, out.height - 1]]) {
-      expect(grey[y * out.width + x]).toBeGreaterThan(0.2);
+    for (const [w, h, degrees] of [[300, 200, 4], [200, 300, -6]]) {
+      const img = horizon(w, h, degrees);
+      const measures = { ...NO_MEASURES, tilt: measureTilt(greyOfImage(img), w, h) };
+      const suggestion = suggestEdits(input(img, { measures, size: [w, h] })).find((s) => s.id === "straighten")!;
+      expect(measures.tilt).toBeCloseTo(degrees, 0);
+      expect(suggestion.title).toBe(`Straighten by ${Math.abs(measures.tilt!).toFixed(1)}°`);
+      const settings = suggestion.apply(defaultSettings());
+      const params = buildRenderParams(settings, { isRaw: false, srcWidth: w, srcHeight: h, fullWidth: w, fullHeight: h });
+      const out = renderCpu({ source: img, params });
+      const grey = new Float32Array(out.width * out.height);
+      for (let i = 0; i < grey.length; i++) grey[i] = out.data[i * 4 + 1];
+      expect(Math.abs(measureTilt(grey, out.width, out.height) ?? 0)).toBeLessThan(0.4);
+      // No black corners: the sky and field colours reach every corner.
+      for (const [x, y] of [[0, 0], [out.width - 1, 0], [0, out.height - 1], [out.width - 1, out.height - 1]]) {
+        expect(grey[y * out.width + x]).toBeGreaterThan(0.2);
+      }
+      // The photo's shape is kept.
+      expect(out.width / out.height).toBeCloseTo(w / h, 1);
     }
-    // The photo's shape is kept.
-    expect(out.width / out.height).toBeCloseTo(1.5, 1);
+  });
+
+  it("does not suggest straightening a photo whose geometry or crop was edited", () => {
+    const img = horizon(300, 200, 4);
+    const measures = { ...NO_MEASURES, tilt: 4 };
+    expect(ids(suggestEdits(input(img, { measures })))).toContain("straighten");
+    const keystoned = defaultSettings();
+    keystoned.geometry.vertical = 20;
+    expect(ids(suggestEdits(input(img, { measures, settings: keystoned })))).not.toContain("straighten");
+    const cropped = defaultSettings();
+    cropped.crop.left = 0.1;
+    expect(ids(suggestEdits(input(img, { measures, settings: cropped })))).not.toContain("straighten");
   });
 
   it("the straight crop is the largest that fits", () => {
@@ -152,6 +166,21 @@ describe("noise", () => {
     expect(measureNoise(blocks)).toBeLessThan(0.002);
   });
 
+  it("does not blow up the faint noise of deep shadows (night sky at sRGB levels 0–3)", () => {
+    const rand = random(3);
+    // 75 % black sky with noise of about 0.8 levels, quantised like an 8-bit file; a lit ground below.
+    const night = image(400, 300, (x, y) => {
+      if (y < 225) {
+        const level = Math.max(0, Math.round(1 + 0.8 * gaussian(rand)));
+        return [level / 255, level / 255, level / 255];
+      }
+      return smooth(x, y);
+    });
+    const measured = measureNoise(night);
+    expect(measured).toBeLessThan(1.5 / 255);
+    expect(suggestEdits(input(night, { measures: { ...NO_MEASURES, noise: measured } })).map((x) => x.id)).not.toContain("noise");
+  });
+
   it("is scaled to full resolution when measured on a reduced decode", () => {
     const rand = random(5);
     const noisy = image(200, 150, (x, y) => smooth(x, y).map((v) => v + gaussian(rand) * 0.01) as Vec3);
@@ -172,6 +201,14 @@ describe("sky", () => {
     const m = measureForSuggestions(img, false, 300);
     expect(m.sky).toBeGreaterThan(0.33);
     expect(m.sky).toBeLessThan(0.47);
+  });
+
+  it("does not take white or grey backdrops for sky", () => {
+    // A red disc on white (product shot) and a portrait-style light-grey backdrop.
+    const disc = (bg: Vec3) =>
+      image(300, 200, (x, y) => (Math.hypot(x - 150, y - 110) < 50 ? [0.8, 0.15, 0.1] : bg));
+    expect(measureForSuggestions(disc([1, 1, 1]), false, 300).sky).toBe(0);
+    expect(measureForSuggestions(disc([0.8, 0.8, 0.8]), false, 300).sky).toBe(0);
   });
 });
 

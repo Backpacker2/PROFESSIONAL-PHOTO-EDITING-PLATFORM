@@ -51,8 +51,10 @@ test("suggestions measure the photo; one can be applied and Auto enhance applies
   await expect(angle).toHaveValue("0");
 
   // Auto enhance: every correction in one step; nothing left to correct.
-  await section.getByRole("button", { name: "Auto enhance" }).click();
+  // A double click adds one step.
+  await section.getByRole("button", { name: "Auto enhance" }).dblclick();
   await expect(history.locator('[aria-current="step"]')).toContainText("Auto enhance");
+  await expect(history.getByText("Auto enhance")).toHaveCount(1);
   await expect(section).toContainText("Nothing to correct was measured.");
   await expect(section.getByRole("button", { name: "Auto enhance" })).toBeDisabled();
   expect(Math.abs(Number(await angle.inputValue()))).toBeGreaterThan(2.5);

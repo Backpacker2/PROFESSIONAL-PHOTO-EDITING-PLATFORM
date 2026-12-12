@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { autoEnhance, measureForSuggestions, suggestEdits, type PhotoMeasures } from "@/modules/develop/suggestions";
+import { autoEnhance, measureForSuggestions, suggestEdits, type PhotoMeasures, type SuggestionId } from "@/modules/develop/suggestions";
+import { useCatalog } from "@/state/catalogStore";
 import { useDevelop, type DevelopSource } from "@/state/developStore";
 import { Button } from "../ui/Button";
 import { Section } from "../ui/Section";
@@ -27,7 +28,9 @@ export function SuggestionsSection() {
   const settings = useDevelop((s) => s.settings!);
   const source = useDevelop((s) => s.source);
   const analysis = useDevelop((s) => s.analysis);
-  const labels = useDevelop((s) => s.photo?.aiLabels);
+  // From the catalog, so labels found after the photo was opened (background labelling) count.
+  const photoId = useDevelop((s) => s.photo?.id);
+  const labels = useCatalog((s) => s.photos.find((p) => p.id === photoId)?.aiLabels);
   const apply = useDevelop((s) => s.apply);
 
   // Measured after the photo is on screen (about 0.1 s on a large decode), once per decode.
@@ -47,6 +50,26 @@ export function SuggestionsSection() {
   );
   const corrections = suggestions?.filter((s) => s.kind === "correction") ?? [];
 
+  /**
+   * Suggestions for the settings as they are now in the store, not as of the last render, so a
+   * second click before the panel re-renders finds nothing left to apply.
+   */
+  const current = () => {
+    const state = useDevelop.getState();
+    if (!state.settings || !source || !analysis || !measures || state.source !== source) return null;
+    const list = suggestEdits({ settings: state.settings, isRaw: source.isRaw, analysis, measures, size: [source.fullWidth, source.fullHeight], labels });
+    return { settings: state.settings, list };
+  };
+  const applyOne = (id: SuggestionId) => {
+    const now = current();
+    const suggestion = now?.list.find((s) => s.id === id);
+    if (now && suggestion) void apply(suggestion.apply(now.settings), suggestion.title);
+  };
+  const enhance = () => {
+    const now = current();
+    if (now && now.list.some((s) => s.kind === "correction")) void apply(autoEnhance(now.settings, now.list), "Auto enhance");
+  };
+
   return (
     <Section title="Suggestions" id="suggestions" testId="suggestions-section">
       <div className="space-y-2 pb-2 text-xs">
@@ -62,7 +85,7 @@ export function SuggestionsSection() {
                 variant="primary"
                 icon="wand"
                 disabled={corrections.length === 0}
-                onClick={() => void apply(autoEnhance(settings, suggestions), "Auto enhance")}
+                onClick={enhance}
                 title="Apply every correction below as one step"
               >
                 Auto enhance
@@ -79,7 +102,7 @@ export function SuggestionsSection() {
                       </p>
                       <p className="text-dim">{s.reason}</p>
                     </div>
-                    <Button onClick={() => void apply(s.apply(settings), s.title)} aria-label={`Apply: ${s.title}`}>
+                    <Button onClick={() => applyOne(s.id)} aria-label={`Apply: ${s.title}`}>
                       Apply
                     </Button>
                   </li>
