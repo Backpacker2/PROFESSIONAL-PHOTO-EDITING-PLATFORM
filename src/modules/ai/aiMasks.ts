@@ -107,7 +107,6 @@ export class AiMaskCache {
     }
   }
 
-
   /** Forgets everything (tests). */
   clear(): void {
     this.entries.clear();

@@ -14,15 +14,11 @@ import type { SegmentRequest, SegmentResponse } from "./segmentTypes";
 const segmenters = new Map<Exclude<AiSource, "sky">, Promise<ImageSegmenter>>();
 
 async function createSegmenter(source: Exclude<AiSource, "sky">): Promise<ImageSegmenter> {
+  // The library loads the runtime's loader (a classic script) with importScripts(); the bundler
+  // starts this worker as a classic script, so that works (the e2e tests load two models in one
+  // worker). In a true module worker the library's fallback, import(), would not define the
+  // loader's global and every model would fail with "ModuleFactory not set".
   const fileset = await FilesetResolver.forVisionTasks("/vendor/mediapipe");
-  // The runtime's loader is a classic script that defines `ModuleFactory`. A module worker cannot
-  // importScripts() it, so it is evaluated here (same origin, a vendored file) and the factory
-  // handed to the library the way importScripts() would.
-  if (!("ModuleFactory" in self)) {
-    const response = await fetch(fileset.wasmLoaderPath);
-    if (!response.ok) throw new Error(`The AI runtime could not be loaded (${response.status}).`);
-    (0, eval)(`${await response.text()}\n;self.ModuleFactory = ModuleFactory;`);
-  }
   const model = await fetch(`/models/${MODEL_FILES[source]}`);
   if (!model.ok) throw new Error(`The AI model ${MODEL_FILES[source]} is not available on this server (${model.status}).`);
   return ImageSegmenter.createFromOptions(fileset, {

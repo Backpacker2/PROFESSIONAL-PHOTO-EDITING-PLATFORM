@@ -93,7 +93,7 @@ Only tick a box when the feature works and has a test.
 
 ## Phase 9 — Hardening
 - [ ] Performance pass (workers, tiling, caching)
-- [ ] Security review (upload validation, rate limiting, headers). Note for the CSP: the AI worker evaluates the vendored MediaPipe loader (/vendor/mediapipe/vision_wasm_internal.js) with indirect eval, so its script-src needs 'unsafe-eval' (and WebAssembly needs 'wasm-unsafe-eval'); replace with a module build of the loader if one becomes available
+- [ ] Security review (upload validation, rate limiting, headers). Note for the CSP: the AI worker loads the vendored MediaPipe loader (/vendor/mediapipe/vision_wasm_internal.js, same origin) with importScripts() and compiles WebAssembly, so script-src needs 'self' and 'wasm-unsafe-eval' (no 'unsafe-eval')
 - [ ] Confirm the licences of the downloaded AI models (selfie multiclass, DeepLab v3) from their model cards before a commercial release
 - [ ] Colour consistency checks
 - [ ] Full test suite green; acceptance criteria re-verified
