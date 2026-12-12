@@ -12,6 +12,8 @@
  * evaluate them live in pipeline/maskOps.ts.
  */
 
+import { AI_TARGETS, type AiTarget } from "@/modules/ai/targets";
+
 export type ComponentMode = "add" | "subtract" | "intersect";
 
 export interface BrushStroke {
@@ -79,7 +81,16 @@ export interface LuminanceRangeComponent extends ComponentBase {
   smoothness: number;
 }
 
-export type MaskComponent = LinearComponent | RadialComponent | BrushComponent | ColorRangeComponent | LuminanceRangeComponent;
+/**
+ * A selection computed on the device from the photo itself (subject, people, sky…; see
+ * modules/ai). The plane is computed when the mask is first rendered and is not stored.
+ */
+export interface AiComponent extends ComponentBase {
+  type: "ai";
+  target: AiTarget;
+}
+
+export type MaskComponent = LinearComponent | RadialComponent | BrushComponent | ColorRangeComponent | LuminanceRangeComponent | AiComponent;
 export type ComponentType = MaskComponent["type"];
 
 /** The local adjustment of a mask. Sliders are -100..100 except exposure (EV). */
@@ -129,6 +140,7 @@ export const COMPONENT_LABELS: Record<ComponentType, string> = {
   brush: "Brush",
   color: "Colour range",
   luminance: "Luminance range",
+  ai: "AI selection",
 };
 
 /** Slider definitions of the local adjustments (shared by the panel and validation). */
@@ -163,6 +175,8 @@ export function newComponent(type: ComponentType, id: string, mode: ComponentMod
       return { ...base, type, sample: [0.5, 0.5, 0.5], range: 30 };
     case "luminance":
       return { ...base, type, low: 60, high: 100, smoothness: 30 };
+    case "ai":
+      return { ...base, type, target: "subject" };
   }
 }
 
@@ -195,6 +209,16 @@ export function strokeCost(s: BrushStroke): number {
     cost += (dx + pad) * (dy + pad);
   }
   return cost;
+}
+
+/** The AI targets the visible, active masks need (see isMaskActive). */
+export function aiTargetsUsed(masks: readonly Mask[] | undefined): Set<AiTarget> {
+  const out = new Set<AiTarget>();
+  for (const m of masks ?? []) {
+    if (!isMaskActive(m)) continue;
+    for (const c of m.components) if (c.type === "ai") out.add(c.target);
+  }
+  return out;
 }
 
 /** Total brush work and points of a mask list (compare with MAX_BRUSH_COST and MAX_TOTAL_POINTS). */
@@ -308,6 +332,8 @@ function sanitizeComponent(input: unknown, fallbackId: string, ids: Set<string>,
       const low = num(c.low, 0, 100, 60);
       return { ...base, type: "luminance", low, high: num(c.high, low, 100, 100), smoothness: num(c.smoothness, 0, 100, 30) };
     }
+    case "ai":
+      return { ...base, type: "ai", target: AI_TARGETS.includes(c.target as AiTarget) ? (c.target as AiTarget) : "subject" };
     default:
       return null;
   }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { AI_TARGET_LABELS, AI_TARGETS, type AiTarget } from "@/modules/ai/targets";
 import {
   COMPONENT_LABELS,
   LOCAL_SLIDERS,
@@ -38,7 +39,13 @@ const HOW_TO: Record<ComponentType, string> = {
   brush: "Paint on the photo. Alt (Option) or the Erase switch removes.",
   color: "Click “Pick colour”, then click a colour on the photo.",
   luminance: "Selects the tones between the two values.",
+  ai: "Found automatically on this device. Works best when the subject or person is large in the frame.",
 };
+
+/** Name of a part in the list: the AI target for AI selections. */
+function partLabel(c: MaskComponent): string {
+  return c.type === "ai" ? `AI: ${AI_TARGET_LABELS[c.target]}` : COMPONENT_LABELS[c.type];
+}
 
 /** Masking: local adjustments with linear/radial gradients, brush, colour and luminance ranges. */
 export function MaskingSection() {
@@ -130,10 +137,10 @@ function MaskEditor({ mask }: { mask: Mask }) {
           <li key={c.id} className={`flex items-center gap-1 rounded px-1 ${c.id === componentId ? "bg-panel-3" : "hover:bg-panel-2"}`}>
             <button type="button" className="min-w-0 flex-1 truncate py-1 text-left" aria-pressed={c.id === componentId} onClick={() => select(mask.id, c.id === componentId ? null : c.id)}>
               {i === 0 ? "" : `${MODE_LABELS[c.mode]}: `}
-              {COMPONENT_LABELS[c.type]}
+              {partLabel(c)}
               {c.invert ? " (inverted)" : ""}
             </button>
-            <IconButton icon="close" size={12} label={`Remove ${COMPONENT_LABELS[c.type]}`} onClick={() => void removeComponent(mask.id, c.id)} />
+            <IconButton icon="close" size={12} label={`Remove ${partLabel(c)}`} onClick={() => void removeComponent(mask.id, c.id)} />
           </li>
         ))}
       </ol>
@@ -238,6 +245,23 @@ function ComponentEditor({ mask, component: c, first }: { mask: Mask; component:
           Invert part
         </label>
       </div>
+      {c.type === "ai" && (
+        <label className="flex items-center gap-2 text-dim">
+          Select
+          <select
+            className="input flex-1"
+            aria-label="AI selection"
+            value={c.target}
+            onChange={(e) => set({ target: e.target.value as AiTarget }, "Mask: AI selection")}
+          >
+            {AI_TARGETS.map((t) => (
+              <option key={t} value={t}>
+                {AI_TARGET_LABELS[t]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {c.type === "radial" && slider("Feather", "feather", c.feather)}
       {c.type === "luminance" && (
         <>

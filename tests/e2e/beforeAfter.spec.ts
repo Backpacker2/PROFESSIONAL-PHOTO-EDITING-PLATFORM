@@ -86,8 +86,8 @@ test("before/after toggle and split view show the unedited photo with the same c
   const divider = page.getByTestId("split-divider");
   await expect(divider).toBeVisible();
   await expect(divider).toHaveAttribute("aria-valuenow", "50");
-  const beforeSize = await page.getByTestId("before-canvas").evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
-  expect(beforeSize).toEqual(size);
+  // The before side is rendered in the next animation frame after the divider appears.
+  await expect.poll(() => page.getByTestId("before-canvas").evaluate((c: HTMLCanvasElement) => [c.width, c.height])).toEqual(size);
   await expect.poll(() => screenGrey(page, 0.25)).toBeLessThan(140);
   expect(await screenGrey(page, 0.75)).toBeGreaterThan(200);
 

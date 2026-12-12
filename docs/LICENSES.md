@@ -9,7 +9,8 @@
 | fflate | MIT | ZIP reading/writing |
 | exifr | MIT | EXIF/XMP metadata |
 | idb | ISC | IndexedDB wrapper |
-| MediaPipe Tasks Vision | Apache-2.0 | On-device AI models |
+| MediaPipe Tasks Vision | Apache-2.0 | On-device AI runtime (WebAssembly, served from /vendor/mediapipe) |
+| MediaPipe selfie multiclass and DeepLab v3 models | Published by Google in MediaPipe's model storage; licence per their model cards (to be confirmed, see TODO) | AI selections. Downloaded at build time by `scripts/fetch-models.mjs` (checked by SHA-256), not committed. |
 | Supabase JS | MIT | Cloud backend client |
 | Stripe Node | MIT | Payments |
 
@@ -20,6 +21,7 @@ RAW sample files are downloaded by `npm run fixtures` and are not committed:
 - Canon EOS 5D Mark II CR2, Nikon NEF — from the `rawpy` project test folder (MIT).
 - Sony ARW — from the `LibRaw-Wasm` project (ISC).
 - Canon EOS M50 CR3 (RAW and C-RAW) — from the `canon_cr3` format documentation project.
+- `tests/fixtures/ai/portrait.jpg` — a MediaPipe test image from its asset storage: an official US government portrait (public domain).
 
 Lightroom preset fixtures in `tests/fixtures/presets` were written for this project following the
 published XMP / Camera Raw Settings structure; they contain no third-party preset content.

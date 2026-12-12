@@ -48,3 +48,7 @@ next-env.d.ts
 
 # runtime files copied from node_modules by scripts/copy-vendor.mjs
 /public/vendor/
+# on-device AI models downloaded by scripts/fetch-models.mjs
+/public/models/
+# AI test photos downloaded by `npm run fixtures`
+/tests/fixtures/ai/

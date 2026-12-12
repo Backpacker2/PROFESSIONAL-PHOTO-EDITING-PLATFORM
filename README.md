@@ -26,7 +26,8 @@ modified. Press `?` in the app for the keyboard shortcuts.
 ```bash
 npm run check        # lint + typecheck + unit tests
 npm run test:browser # WebGL/WASM engine tests in headless Chromium
-npm run fixtures     # downloads real RAW sample files (CR2, CR3, ARW, NEF) for RAW tests
+npm run fixtures     # downloads real RAW sample files (CR2, CR3, ARW, NEF) and the AI test portrait
+npm run models       # downloads the on-device AI models into public/models (also runs before dev and build)
 npm run test:e2e     # end-to-end tests against a production build
 ```
 
@@ -48,11 +49,12 @@ npm run test:e2e     # end-to-end tests against a production build
 | `src/modules/raw` | LibRaw (WebAssembly) RAW decoding |
 | `src/modules/hdr` | HDR merge: alignment, exposure matching, weighted merge, deghosting (in a Web Worker); half-float TIFF files for the result |
 | `src/modules/panorama` | Panorama merge: feature detection and matching, RANSAC homographies, cylindrical/perspective stitching with brightness matching, feathering and auto crop (in a Web Worker) |
+| `src/modules/ai` | On-device AI selections for masks: MediaPipe segmentation in a Web Worker, edge refinement (guided filter), sky estimate, per-photo plane cache |
 | `src/modules/export` | Export Studio: full-size render, Lanczos resize in linear light, output colour spaces with generated ICC profiles, output sharpening, watermark, EXIF/XMP writers, JPEG/WebP metadata injection, PNG and TIFF encoders (8/16-bit), export presets |
-| `tests/fixtures` | Preset and JPEG fixtures; RAW samples are downloaded by `npm run fixtures` |
+| `tests/fixtures` | Preset and JPEG fixtures; RAW samples and the AI test portrait are downloaded by `npm run fixtures` |
 | `tests/browser` | WebGL-vs-CPU engine tests in headless Chromium |
 | `tests/e2e` | End-to-end tests of the app (desktop and Pixel 7) |
-| `scripts` | Fixture download, copying of runtime files to `public/vendor` |
+| `scripts` | Fixture and AI model download, copying of runtime files to `public/vendor` |
 
-Modules that are still to come (content-aware removal, AI, sync,
+Modules that are still to come (more AI tools, sync,
 billing, Supabase migrations) are listed with their status in [docs/TODO.md](docs/TODO.md).

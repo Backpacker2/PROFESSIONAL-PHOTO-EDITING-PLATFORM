@@ -1,3 +1,5 @@
+import { aiMasks } from "@/modules/ai/aiMasks";
+import { segmentationInput } from "@/modules/ai/input";
 import { analyzeImage } from "@/modules/develop/auto";
 import { prepareFills } from "@/modules/develop/fillTask";
 import { GlRenderer } from "@/modules/develop/gl/glRenderer";
@@ -5,6 +7,7 @@ import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
 import { downscaleImage } from "@/modules/develop/pipeline/convert";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
 import { buildRenderParams, type RenderContext } from "@/modules/develop/pipeline/params";
+import { aiTargetsUsed } from "@/modules/develop/masks";
 import type { DevelopSettings } from "@/modules/develop/settings";
 import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
@@ -78,15 +81,34 @@ export async function renderForExport(
   const [width, height] = targetSize(full.outWidth, full.outHeight, resize);
   // Image statistics are measured exactly as in Develop (same decode, same proxy), so Auto
   // white balance, auto CA and Dehaze match the screen. That costs a second, smaller decode.
+  // AI masks are computed from that decode too, so they select what Develop showed.
+  let developImage: FloatImage | null = null;
+  const developDecode = async (): Promise<FloatImage> => {
+    if (!developImage) {
+      // A non-RAW image no larger than the Develop decode was just decoded the same way.
+      const sameDecode = photo.kind !== "raw" && source.width === decoded.fullWidth && Math.max(source.width, source.height) <= DEVELOP_PREVIEW_SIZE;
+      developImage = sameDecode ? source : (await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image;
+      options.signal?.throwIfAborted();
+    }
+    return developImage;
+  };
   let proxy = downscaleImage(source, STATS_PROXY_SIZE);
   let analysis: ReturnType<typeof analyzeImage> | undefined;
   if (needsImageStatistics(settings)) {
-    // A non-RAW image no larger than the Develop decode was just decoded the same way.
-    const sameDecode = photo.kind !== "raw" && source.width === decoded.fullWidth && Math.max(source.width, source.height) <= DEVELOP_PREVIEW_SIZE;
-    const developImage = sameDecode ? source : (await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image;
+    const image = await developDecode();
+    analysis = analyzeImage(image);
+    proxy = downscaleImage(image, STATS_PROXY_SIZE);
+  }
+  const aiTargets = [...aiTargetsUsed(settings.masks)];
+  const cached = aiMasks.lookup(photo.id);
+  if (aiTargets.some((t) => !cached(t))) {
+    const image = await developDecode();
+    try {
+      await aiMasks.ensure(photo.id, () => segmentationInput(image, isRaw), aiTargets, { retryFailed: true });
+    } catch (error) {
+      throw new Error(`An AI mask of this photo could not be computed: ${(error as Error).message || String(error)}`);
+    }
     options.signal?.throwIfAborted();
-    analysis = analyzeImage(developImage);
-    proxy = downscaleImage(developImage, STATS_PROXY_SIZE);
   }
   const ctx: RenderContext = {
     isRaw,
@@ -96,8 +118,11 @@ export async function renderForExport(
     fullHeight,
     autoWhiteBalance: analysis?.whiteBalance,
     autoCa: analysis?.lateralCa,
+    ai: aiMasks.lookup(photo.id),
   };
   const params = buildRenderParams(settings, ctx);
+  // Never export a photo with a mask silently left out.
+  if (params.aiPending.length > 0) throw new Error("An AI mask of this photo is missing.");
   // Remove-spot fills are computed in a worker first, so rendering does not compute them on the
   // main thread (40 large ones take seconds).
   await prepareFills(source, params.retouch, options.signal);

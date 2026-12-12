@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { aiMasks } from "@/modules/ai/aiMasks";
+import { segmentationInput } from "@/modules/ai/input";
+import { AI_TARGET_LABELS, type AiTarget } from "@/modules/ai/targets";
 import { developsAsRaw } from "@/modules/catalog/types";
 import { FillPrefetcher } from "@/modules/develop/fillTask";
 import { computeHistogram } from "@/modules/develop/histogram";
@@ -49,6 +52,10 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const [fillsDone, setFillsDone] = useState(0);
   /** Remove spots of the frame on screen are still being filled (they are not drawn yet). */
   const [fillsPending, setFillsPending] = useState(false);
+  /** Bumped when an AI mask computation finishes (or fails), to render again. */
+  const [aiDone, setAiDone] = useState(0);
+  /** AI targets the frame on screen still waits for, or why they failed. */
+  const [aiStatus, setAiStatus] = useState<{ pending: AiTarget[]; error: string | null }>({ pending: [], error: null });
   /** The image currently uploaded to the renderer. */
   const uploaded = useRef<unknown>(null);
   const rendererKind = useSyncExternalStore(noSubscribe, previewRendererKind, () => null);
@@ -173,8 +180,28 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
           return;
         }
       }
-      const ctx = useDevelop.getState().renderContext(r.sourceSize[0], r.sourceSize[1]);
-      if (!ctx) return;
+      const photoKey = useDevelop.getState().photo?.id;
+      const baseCtx = useDevelop.getState().renderContext(r.sourceSize[0], r.sourceSize[1]);
+      if (!baseCtx || !photoKey) return;
+      const ctx = { ...baseCtx, ai: aiMasks.lookup(photoKey) };
+      /**
+       * Starts computing the AI planes a frame is missing (in a worker; a running computation is
+       * not started twice). Masks that need them are left out of the frame until they arrive.
+       */
+      const requestAi = (targets: AiTarget[]) => {
+        const error = aiMasks.error(photoKey, targets);
+        setAiStatus((prev) => (prev.error === error && prev.pending.join() === targets.join() ? prev : { pending: targets, error }));
+        if (error || targets.length === 0) return;
+        const image = source.image;
+        const isRaw = source.isRaw;
+        aiMasks.ensure(photoKey, () => segmentationInput(image, isRaw), targets).then(
+          () => setAiDone((n) => n + 1),
+          (e: unknown) => {
+            console.error("AI mask failed:", e);
+            setAiDone((n) => n + 1);
+          },
+        );
+      };
       /** The parameters without remove spots whose fill is still being computed (see FillPrefetcher). */
       const withFills = (params: RenderParams) => {
         const image = r.retouchSource;
@@ -193,9 +220,13 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         }
         const shown = showBefore ? beforeSettings(settings, source.isRaw) : (preview?.settings ?? settings);
         const editing = shown === settings;
-        const { params, complete } = withFills(buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx));
+        const filled = withFills(buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx));
+        const params = filled.params;
         r.render(params);
-        setFillsPending(!complete);
+        setFillsPending(!filled.complete);
+        requestAi(params.aiPending);
+        // A frame without an AI mask that is still being computed is not complete either.
+        const complete = filled.complete && params.aiPending.length === 0;
         shownFrame.current = {
           params,
           clean: params.masks.some((m) => m.overlay) ? () => withFills(buildRenderParams(shown, ctx)).params : null,
@@ -250,7 +281,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       beforeKey.current = key;
       setBeforeReady(true);
     }
-  }, [source, settings, preview, showBefore, splitShown, framingCommitted, setHistogram, captureRequest, overlayMaskId, readCleanPixels, fillsDone]);
+  }, [source, settings, preview, showBefore, splitShown, framingCommitted, setHistogram, captureRequest, overlayMaskId, readCleanPixels, fillsDone, aiDone]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
   // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
@@ -420,6 +451,17 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             data-testid="fills-pending"
           >
             Filling removed areas…
+          </div>
+        )}
+        {status === "ready" && !message && aiStatus.pending.length > 0 && (
+          <div
+            className={`pointer-events-none absolute left-1/2 top-3 max-w-[90%] -translate-x-1/2 rounded bg-panel/90 px-3 py-1 text-xs ${aiStatus.error ? "text-danger" : "text-dim"}`}
+            role="status"
+            data-testid="ai-pending"
+          >
+            {aiStatus.error
+              ? `AI mask unavailable: ${aiStatus.error}`
+              : `Finding ${aiStatus.pending.map((t) => AI_TARGET_LABELS[t].toLowerCase()).join(", ")}…`}
           </div>
         )}
         {status === "loading" && <Centered>Decoding photo…</Centered>}

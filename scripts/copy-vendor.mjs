@@ -16,3 +16,14 @@ for (const file of ["index.js", "worker.js", "libraw.js", "libraw.wasm"]) {
 }
 const { version } = JSON.parse(readFileSync(path.join(root, "node_modules/libraw-wasm/package.json"), "utf8"));
 console.log(`copied libraw-wasm ${version} to public/vendor/libraw`);
+
+// MediaPipe Tasks Vision (WebAssembly): loaded at run time by the AI worker from
+// /vendor/mediapipe/ (see src/modules/ai/segment.worker.ts).
+const mpSource = path.join(root, "node_modules/@mediapipe/tasks-vision/wasm");
+const mpTarget = path.join(root, "public/vendor/mediapipe");
+mkdirSync(mpTarget, { recursive: true });
+for (const file of ["vision_wasm_internal.js", "vision_wasm_internal.wasm"]) {
+  cpSync(path.join(mpSource, file), path.join(mpTarget, file));
+}
+const mp = JSON.parse(readFileSync(path.join(root, "node_modules/@mediapipe/tasks-vision/package.json"), "utf8"));
+console.log(`copied @mediapipe/tasks-vision ${mp.version} to public/vendor/mediapipe`);

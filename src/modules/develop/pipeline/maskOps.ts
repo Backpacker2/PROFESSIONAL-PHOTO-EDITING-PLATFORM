@@ -1,3 +1,5 @@
+import type { AiPlaneLookup } from "@/modules/ai/segmentTypes";
+import type { AiTarget } from "@/modules/ai/targets";
 import { decode, encode, luma, smoothstep, whiteBalanceGains, type Vec3 } from "../color";
 import { isMaskActive, type ComponentMode, type Mask, type MaskComponent } from "../masks";
 import { beginBrushFrame, rasterizeBrush } from "./brushRaster";
@@ -11,7 +13,8 @@ import { samplePlane, type Plane } from "./image";
  * the globally edited colours) and applied before sharpening, vignette and grain.
  */
 
-export const COMPONENT_TYPE_IDS = { linear: 0, radial: 1, brush: 2, color: 3, luminance: 4 } as const;
+/** AI selections are drawn like brush parts: a coverage plane in image space. */
+export const COMPONENT_TYPE_IDS = { linear: 0, radial: 1, brush: 2, color: 3, luminance: 4, ai: 2 } as const;
 /** "replace" is used for the first component of a mask. */
 export const COMPONENT_MODE_IDS: Record<ComponentMode | "replace", number> = { replace: 0, add: 1, subtract: 2, intersect: 3 };
 
@@ -22,7 +25,7 @@ export interface ComponentParams {
   /** Type-specific parameters (see componentParams). */
   p0: [number, number, number, number];
   p1: [number, number, number, number];
-  /** Brush coverage in image space (brush components only). */
+  /** Coverage in image space (brush and AI components only). */
   brush: Plane | null;
   /** Identity of the brush plane contents; changes whenever the plane is redrawn. */
   brushVersion: string;
@@ -50,8 +53,11 @@ export interface MaskRenderParams {
   overlay: boolean;
 }
 
-/** Converts one stored component into renderer parameters. `aspect` = source size / long side. */
-export function componentParams(c: MaskComponent, aspect: [number, number], first: boolean): ComponentParams {
+/**
+ * Converts one stored component into renderer parameters. `aspect` = source size / long side.
+ * An AI component needs its plane from `ai`; without it the result is null (not computed yet).
+ */
+export function componentParams(c: MaskComponent, aspect: [number, number], first: boolean, ai?: AiPlaneLookup): ComponentParams | null {
   const base = {
     type: COMPONENT_TYPE_IDS[c.type],
     mode: COMPONENT_MODE_IDS[first ? "replace" : c.mode],
@@ -77,6 +83,10 @@ export function componentParams(c: MaskComponent, aspect: [number, number], firs
       return { ...base, p0: [c.sample[0], c.sample[1], c.sample[2], c.range / 100] };
     case "luminance":
       return { ...base, p0: [c.low / 100, c.high / 100, (c.smoothness / 100) * 0.3 + 0.001, 0] };
+    case "ai": {
+      const found = ai?.(c.target);
+      return found ? { ...base, p0: [0, 0, 0, 0], brush: found.plane, brushVersion: found.version } : null;
+    }
   }
 }
 
@@ -100,19 +110,38 @@ export function localParams(mask: Mask): LocalParams {
 /**
  * Renderer parameters of the masks that change something, plus the mask shown as an overlay
  * (`overlayMaskId`, preview only) even while its sliders are still at zero.
+ *
+ * A mask with an AI part whose plane `ai` does not have yet is left out (drawing it without that
+ * part would show a different selection); its targets are listed in `aiPending`.
  */
-export function buildMaskParams(masks: readonly Mask[] | undefined, aspect: [number, number], overlayMaskId?: string): MaskRenderParams[] {
+export function buildMaskParams(
+  masks: readonly Mask[] | undefined,
+  aspect: [number, number],
+  overlayMaskId?: string,
+  ai?: AiPlaneLookup,
+): { masks: MaskRenderParams[]; aiPending: AiTarget[] } {
   beginBrushFrame(); // brush planes used by this frame stay cached
-  return (masks ?? [])
-    .filter((m) => isMaskActive(m) || (m.id === overlayMaskId && m.components.length > 0))
-    .map((m) => ({
-      components: m.components.map((c, i) => componentParams(c, aspect, i === 0)),
+  const pending = new Set<AiTarget>();
+  const out: MaskRenderParams[] = [];
+  for (const m of masks ?? []) {
+    if (!(isMaskActive(m) || (m.id === overlayMaskId && m.components.length > 0))) continue;
+    const components: ComponentParams[] = [];
+    for (const [i, c] of m.components.entries()) {
+      const p = componentParams(c, aspect, i === 0, ai);
+      if (p) components.push(p);
+      else if (c.type === "ai") pending.add(c.target);
+    }
+    if (components.length < m.components.length) continue;
+    out.push({
+      components,
       invert: m.invert,
       // The overlay shows the mask's shape even when it is hidden or at zero opacity.
       opacity: m.id === overlayMaskId && !(m.visible && m.opacity > 0) ? 1 : m.opacity / 100,
       adjust: m.visible ? localParams(m) : localParams({ ...m, adjust: { ...m.adjust, ...ZERO_ADJUST } }),
       overlay: m.id === overlayMaskId,
-    }));
+    });
+  }
+  return { masks: out, aiPending: [...pending] };
 }
 
 const ZERO_ADJUST = { temperature: 0, tint: 0, exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, clarity: 0, saturation: 0 };

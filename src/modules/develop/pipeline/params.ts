@@ -9,6 +9,8 @@ import {
   type Mat3,
   type Vec3,
 } from "../color";
+import type { AiPlaneLookup } from "@/modules/ai/segmentTypes";
+import type { AiTarget } from "@/modules/ai/targets";
 import { resolveEffectiveSettings } from "../profiles";
 import { COLOR_BANDS, type DevelopSettings, type GradeWheel } from "../settings";
 import { buildToneLut } from "../toneLut";
@@ -39,6 +41,8 @@ export interface RenderContext {
   baselineExposure?: number;
   /** Develop preview only: the mask drawn as a coloured overlay. */
   overlayMaskId?: string;
+  /** AI mask planes computed for this photo so far (see modules/ai/aiMasks.ts). */
+  ai?: AiPlaneLookup;
 }
 
 export interface GradeParams {
@@ -149,6 +153,11 @@ export interface RenderParams {
 
   // Masks (local adjustments), see maskOps.ts
   masks: MaskRenderParams[];
+  /**
+   * AI targets that visible masks need but ctx.ai does not have yet; those masks are left out
+   * of `masks`. Empty when the frame is complete.
+   */
+  aiPending: AiTarget[];
   /** Source width and height divided by its long side (mask distances use this space). */
   maskAspect: [number, number];
 
@@ -275,6 +284,7 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
 
   const longSide = Math.max(ctx.fullWidth, ctx.fullHeight, 1);
   const maskAspect: [number, number] = [ctx.fullWidth / longSide, ctx.fullHeight / longSide];
+  const maskParams = buildMaskParams(s.masks, maskAspect, ctx.overlayMaskId, ctx.ai);
 
   const nr = s.detail.noiseReduction;
   const sh = s.detail.sharpening;
@@ -359,7 +369,8 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     duoShadow: hueChroma(cr.duotone.shadowHue),
     duoHighlight: hueChroma(cr.duotone.highlightHue),
 
-    masks: buildMaskParams(s.masks, maskAspect, ctx.overlayMaskId),
+    masks: maskParams.masks,
+    aiPending: maskParams.aiPending,
     maskAspect,
     retouch: s.retouch,
   };

@@ -12,7 +12,7 @@ import { defaultSettings, sanitizeSettingsPatch, SETTINGS_GROUPS } from "./setti
 const ASPECT: [number, number] = [1, 0.75];
 
 function weightAt(c: MaskComponent, u: number, v: number, rgb: [number, number, number] = [0.5, 0.5, 0.5]): number {
-  return componentWeight(componentParams(c, ASPECT, true), u * ASPECT[0], v * ASPECT[1], u, v, rgb);
+  return componentWeight(componentParams(c, ASPECT, true)!, u * ASPECT[0], v * ASPECT[1], u, v, rgb);
 }
 
 /** Flat mid-grey image (linear 0.18). */
