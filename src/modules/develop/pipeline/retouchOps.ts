@@ -1,7 +1,7 @@
 import { encode, luma, smoothstep } from "../color";
 import type { RetouchSpot } from "../retouch";
 import type { FloatImage } from "./image";
-import { cachedInpaintField, fillSources, type InpaintField } from "./inpaint";
+import { cachedInpaintField, fillSources, peekInpaintField, type InpaintField } from "./inpaint";
 
 /**
  * Retouching on the linear source image, before every other stage (like a camera-level cleanup).
@@ -178,6 +178,39 @@ function spotSeed(spot: RetouchSpot): number {
   for (const ch of `${spot.x}|${spot.y}|${spot.radius}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   return h >>> 0;
 }
+
+/** A remove spot's fill as inpaintField computes it: disc in pixels of the image, and seed. */
+export interface FillJob {
+  cx: number;
+  cy: number;
+  r: number;
+  seed: number;
+}
+
+function fillJob(spot: RetouchSpot, width: number, height: number): FillJob {
+  return { cx: spot.x * width, cy: spot.y * height, r: radiusPx(spot, width, height), seed: spotSeed(spot) };
+}
+
+/** The fill drawing `spot` on `orig` needs, when it is not remembered yet (null otherwise). */
+export function pendingFill(orig: FloatImage, spot: RetouchSpot): FillJob | null {
+  if (spot.kind !== "remove" || spot.opacity <= 0) return null;
+  const rect = spotRect(spot, orig.width, orig.height);
+  if (rect.x0 >= rect.x1 || rect.y0 >= rect.y1) return null;
+  const job = fillJob(spot, orig.width, orig.height);
+  return peekInpaintField(orig, job.cx, job.cy, job.r, job.seed) === undefined ? job : null;
+}
+
+/** The fills that drawing `spots` on `orig` would compute, each spot geometry once. */
+export function missingFills(orig: FloatImage, spots: readonly RetouchSpot[]): FillJob[] {
+  const jobs = new Map<string, FillJob>();
+  for (const spot of spots) {
+    const job = pendingFill(orig, spot);
+    if (job) jobs.set(fillJobKey(job), job);
+  }
+  return [...jobs.values()];
+}
+
+export const fillJobKey = (job: FillJob) => `${job.cx}|${job.cy}|${job.r}|${job.seed}`;
 
 /**
  * Renders one spot into `dst` (a patch of the image), limited to `clip`. Reads only `orig`, so

@@ -173,6 +173,9 @@ async function makeStripedPhoto(page: Page): Promise<string> {
 }
 
 test("a remove spot fills the blemish by continuing the texture around it, with no source area", async ({ page }) => {
+  // The fill is computed in a web worker, not while rendering.
+  const workers: string[] = [];
+  page.on("worker", (worker) => workers.push(worker.url()));
   await importFiles(page, [await makeStripedPhoto(page)]);
   await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
   await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
@@ -191,13 +194,66 @@ test("a remove spot fills the blemish by continuing the texture around it, with 
 
   await section.getByRole("radio", { name: "Remove" }).click();
   await expect(section.getByTestId("spot-tool")).toBeChecked();
+  const thumbnail = page.getByTestId("filmstrip").locator("img").first();
+  await expect(thumbnail).toHaveAttribute("src", /.+/);
+  const thumbnailBefore = await thumbnail.getAttribute("src");
   await page.mouse.click(...(await screenAt(page, BLEMISH.x, BLEMISH.y)));
   await expect(page.getByTestId("history-list").locator('[aria-current="step"]')).toContainText("Spot removal: add remove");
   await waitForRender(page);
-  expect(await error()).toBeLessThan(12);
+  await expect.poll(error, { timeout: 20_000 }).toBeLessThan(12);
+  await expect(page.getByTestId("fills-pending")).toHaveCount(0);
+  // Bundled worker URLs carry no name; nothing else on this page starts a worker.
+  expect(workers.length).toBeGreaterThan(0);
+
+  // The catalog thumbnail is captured from a frame with the fill (not one rendered before it was ready).
+  await expect(thumbnail).not.toHaveAttribute("src", thumbnailBefore ?? "", { timeout: 15_000 });
+  await page.waitForTimeout(2500); // longer than the thumbnail save delay: no later capture replaces it
+  const thumbnailError = await thumbnail.evaluate(async (img: HTMLImageElement, b) => {
+    const bitmap = await createImageBitmap(await (await fetch(img.src)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(bitmap, 0, 0);
+    const k = bitmap.width / 600;
+    const mean = (x: number, y: number) => {
+      const d = ctx.getImageData(Math.round(x * k) - 4, Math.round(y * k) - 4, 9, 9).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += (d[i] + d[i + 1] + d[i + 2]) / 3;
+      return sum / 81;
+    };
+    return Math.abs(mean(b.x, b.y) - mean(b.x, b.y - 30));
+  }, BLEMISH);
+  expect(thumbnailError).toBeLessThan(10);
   // No source circle, and no "New source" for this kind.
   const overlay = page.getByTestId("retouch-overlay");
   await expect(overlay.getByRole("button", { name: "Remove spot 1", exact: true })).toBeVisible();
   await expect(overlay.getByRole("button", { name: /^Source of/ })).toHaveCount(0);
   await expect(section.getByTestId("new-source")).toHaveCount(0);
+
+  // The export fills it the same way (its fills are computed in a worker before rendering).
+  const workersBeforeExport = workers.length;
+  await page.keyboard.press("Control+Shift+E");
+  const dialog = page.getByRole("dialog", { name: /^Export/ });
+  await page.getByLabel("Format").selectOption("png");
+  const download = page.waitForEvent("download");
+  await dialog.getByTestId("start-export").click();
+  const file = fs.readFileSync(await (await download).path());
+  const exported = await page.evaluate(
+    async ({ b64, b, columns }) => {
+      const blob = new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" });
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      const grey = (x: number, y: number) => {
+        const d = ctx.getImageData(x - 1, y - 1, 3, 3).data;
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += (d[i] + d[i + 1] + d[i + 2]) / 27;
+        return sum;
+      };
+      return Math.max(...columns.map((dx) => Math.abs(grey(b.x + dx, b.y) - grey(b.x + dx, b.y - 30))));
+    },
+    { b64: file.toString("base64"), b: BLEMISH, columns },
+  );
+  expect(exported).toBeLessThan(12);
+  expect(workers.length).toBeGreaterThan(workersBeforeExport);
 });

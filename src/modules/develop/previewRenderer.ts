@@ -16,6 +16,8 @@ export interface PreviewRenderer {
   readonly maxSize: number;
   /** Size of the image actually rendered (RenderContext.srcWidth/srcHeight must match it). */
   readonly sourceSize: [number, number];
+  /** The image retouch spots are drawn on (the uploaded source at the renderer's size). */
+  readonly retouchSource: FloatImage | null;
   setSource(image: FloatImage): void;
   /** Renders and draws to the canvas; the canvas is resized to the output size. */
   render(params: RenderParams): void;
@@ -50,6 +52,7 @@ class GlPreview implements PreviewRenderer {
   readonly maxSize: number;
   private gl: GlRenderer;
   sourceSize: [number, number] = [0, 0];
+  retouchSource: FloatImage | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.gl = new GlRenderer(canvas);
@@ -61,6 +64,7 @@ class GlPreview implements PreviewRenderer {
     const fitted = downscaleImage(image, this.maxSize);
     this.gl.setSource(fitted, downscaleImage(image, STATS_PROXY_SIZE));
     this.sourceSize = [fitted.width, fitted.height];
+    this.retouchSource = fitted;
   }
 
   render(params: RenderParams): void {
@@ -79,6 +83,7 @@ class GlPreview implements PreviewRenderer {
     // the creating effect twice on the same canvas (Strict Mode), so it is not force-lost here;
     // the browser releases it with the canvas.
     this.gl.dispose();
+    this.retouchSource = null;
   }
 }
 
@@ -91,6 +96,10 @@ class CpuPreview implements PreviewRenderer {
   sourceSize: [number, number] = [0, 0];
 
   constructor(readonly canvas: HTMLCanvasElement) {}
+
+  get retouchSource(): FloatImage | null {
+    return this.source;
+  }
 
   setSource(image: FloatImage): void {
     this.source = downscaleImage(image, CPU_PREVIEW_SIZE);

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { developsAsRaw } from "@/modules/catalog/types";
+import { FillPrefetcher } from "@/modules/develop/fillTask";
 import { computeHistogram } from "@/modules/develop/histogram";
 import { buildRenderParams, type RenderParams } from "@/modules/develop/pipeline/params";
 import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from "@/modules/develop/previewRenderer";
@@ -43,6 +44,11 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   /** What the before canvas holds, so it is only rendered again when that changes. */
   const beforeKey = useRef<{ image: unknown; settings: string } | null>(null);
   const renderer = useRef<PreviewRenderer | null>(null);
+  /** Computes remove-spot fills in the background; each finished fill renders again. */
+  const fills = useRef<FillPrefetcher | null>(null);
+  const [fillsDone, setFillsDone] = useState(0);
+  /** Remove spots of the frame on screen are still being filled (they are not drawn yet). */
+  const [fillsPending, setFillsPending] = useState(false);
   /** The image currently uploaded to the renderer. */
   const uploaded = useRef<unknown>(null);
   const rendererKind = useSyncExternalStore(noSubscribe, previewRendererKind, () => null);
@@ -96,6 +102,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
     if (!canvas) return;
     const r = createPreviewRenderer(canvas);
     renderer.current = r;
+    const prefetcher = new FillPrefetcher(() => setFillsDone((n) => n + 1));
+    fills.current = prefetcher;
     const onLost = (e: Event) => {
       e.preventDefault();
       setError("The graphics processor reset. Reload the page to continue editing.");
@@ -104,6 +112,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
     return () => {
       canvas.removeEventListener("webglcontextlost", onLost);
       r.dispose();
+      prefetcher.dispose();
+      fills.current = null;
       renderer.current = null;
       uploaded.current = null;
       beforeKey.current = null;
@@ -165,6 +175,13 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       }
       const ctx = useDevelop.getState().renderContext(r.sourceSize[0], r.sourceSize[1]);
       if (!ctx) return;
+      /** The parameters without remove spots whose fill is still being computed (see FillPrefetcher). */
+      const withFills = (params: RenderParams) => {
+        const image = r.retouchSource;
+        if (!image || !fills.current || params.retouch.length === 0) return { params, complete: true };
+        const ready = fills.current.ready(image, params.retouch);
+        return { params: ready.complete ? params : { ...params, retouch: [...ready.spots] }, complete: ready.complete };
+      };
       try {
         if (splitShown && framingCommitted) {
           try {
@@ -176,13 +193,19 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         }
         const shown = showBefore ? beforeSettings(settings, source.isRaw) : (preview?.settings ?? settings);
         const editing = shown === settings;
-        const params = buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx);
+        const { params, complete } = withFills(buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx));
         r.render(params);
-        shownFrame.current = { params, clean: params.masks.some((m) => m.overlay) ? () => buildRenderParams(shown, ctx) : null };
+        setFillsPending(!complete);
+        shownFrame.current = {
+          params,
+          clean: params.masks.some((m) => m.overlay) ? () => withFills(buildRenderParams(shown, ctx)).params : null,
+        };
         setOutSize([params.outWidth, params.outHeight]);
         setFrame(editing ? { params, srcSize: [r.sourceSize[0], r.sourceSize[1]] } : null);
         const state = useDevelop.getState();
+        // A frame still missing remove fills is not captured: the next one, with them, is.
         if (
+          complete &&
           pendingCapture.current &&
           pendingCapture.current === state.photo?.id &&
           state.source?.image === uploaded.current &&
@@ -227,7 +250,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       beforeKey.current = key;
       setBeforeReady(true);
     }
-  }, [source, settings, preview, showBefore, splitShown, framingCommitted, setHistogram, captureRequest, overlayMaskId, readCleanPixels]);
+  }, [source, settings, preview, showBefore, splitShown, framingCommitted, setHistogram, captureRequest, overlayMaskId, readCleanPixels, fillsDone]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
   // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
@@ -389,6 +412,15 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         )}
         {splitShown && status === "ready" && !message && (
           <SplitDivider rect={{ left, top, width, height }} position={splitPosition} onChange={setSplitPosition} />
+        )}
+        {status === "ready" && !message && fillsPending && (
+          <div
+            className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded bg-panel/90 px-3 py-1 text-xs text-dim"
+            role="status"
+            data-testid="fills-pending"
+          >
+            Filling removed areas…
+          </div>
         )}
         {status === "loading" && <Centered>Decoding photo…</Centered>}
         {message && (

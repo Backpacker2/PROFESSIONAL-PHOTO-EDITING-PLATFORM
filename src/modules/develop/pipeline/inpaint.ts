@@ -306,14 +306,15 @@ interface Grid {
  * per image pixel. The grid is aligned on the disc's centre (a working pixel edge lies on it) and
  * clipped to whole working pixels inside the image. Returns null when nothing can be copied from.
  */
-function buildGrid(orig: FloatImage, cx: number, cy: number, r: number, scale: number): Grid | null {
+function buildGrid(orig: FloatImage, frame: ImageFrame, cx: number, cy: number, r: number, scale: number): Grid | null {
+  const { left: originX, top: originY, fullWidth, fullHeight } = frame;
   const step = 1 / scale;
   const half = WINDOW * r + (PATCH + 2) * step;
   const reachOut = Math.ceil(half * scale);
   const left = Math.min(reachOut, Math.floor(cx * scale));
   const above = Math.min(reachOut, Math.floor(cy * scale));
-  const w = left + Math.min(reachOut, Math.floor((orig.width - cx) * scale));
-  const h = above + Math.min(reachOut, Math.floor((orig.height - cy) * scale));
+  const w = left + Math.min(reachOut, Math.floor((fullWidth - cx) * scale));
+  const h = above + Math.min(reachOut, Math.floor((fullHeight - cy) * scale));
   if (w <= 0 || h <= 0) return null;
   const x0 = cx - left * step;
   const y0 = cy - above * step;
@@ -322,13 +323,13 @@ function buildGrid(orig: FloatImage, cx: number, cy: number, r: number, scale: n
   // pixel lies inside the image and holds at least one pixel centre (step >= 1).
   const sum = new Float64Array(w * h * 3);
   const count = new Float64Array(w * h);
-  for (let y = Math.max(0, Math.floor(y0)); y < Math.min(orig.height, Math.ceil(y0 + h * step)); y++) {
+  for (let y = Math.max(0, Math.floor(y0)); y < Math.min(fullHeight, Math.ceil(y0 + h * step)); y++) {
     const j = Math.floor((y + 0.5 - y0) * scale);
     if (j < 0 || j >= h) continue;
-    for (let x = Math.max(0, Math.floor(x0)); x < Math.min(orig.width, Math.ceil(x0 + w * step)); x++) {
+    for (let x = Math.max(0, Math.floor(x0)); x < Math.min(fullWidth, Math.ceil(x0 + w * step)); x++) {
       const i = Math.floor((x + 0.5 - x0) * scale);
       if (i < 0 || i >= w) continue;
-      const s = (y * orig.width + x) * 4;
+      const s = ((y - originY) * orig.width + (x - originX)) * 4;
       const o = j * w + i;
       sum[o * 3] += orig.data[s];
       sum[o * 3 + 1] += orig.data[s + 1];
@@ -514,18 +515,55 @@ function finerScales(base: number, fine: number): number[] {
   return scales;
 }
 
+/** Where an image lies in the full photo when it is only a window cut out of it (see inpaintWindow). */
+export interface ImageFrame {
+  left: number;
+  top: number;
+  fullWidth: number;
+  fullHeight: number;
+}
+
+/** Working pixels per image pixel of the reference grid (the coarsest grid inpaintField builds). */
+function baseScale(fullWidth: number, fullHeight: number, r: number): number {
+  return Math.min(1, WORK_RADIUS / r, REFERENCE_SIZE / Math.max(fullWidth, fullHeight));
+}
+
+/**
+ * The part of a fullWidth × fullHeight photo that inpaintField reads for the disc at (cx, cy) with
+ * radius r: a window cut out to this rectangle (x1, y1 exclusive) gives the same fill as the photo.
+ */
+export function inpaintWindow(fullWidth: number, fullHeight: number, cx: number, cy: number, r: number) {
+  // Every grid reaches at most WINDOW·r + (PATCH + 3) working pixels beyond the centre (see
+  // buildGrid); the reference grid's are the largest.
+  const reach = WINDOW * r + (PATCH + 3) / baseScale(fullWidth, fullHeight, r) + 1;
+  return {
+    x0: Math.max(0, Math.floor(cx - reach)),
+    y0: Math.max(0, Math.floor(cy - reach)),
+    x1: Math.min(fullWidth, Math.ceil(cx + reach)),
+    y1: Math.min(fullHeight, Math.ceil(cy + reach)),
+  };
+}
+
 /**
  * Computes the fill of the disc at (cx, cy) with radius r (image pixels) of `orig`. Returns null
- * when there is not enough image around the disc to copy from.
+ * when there is not enough image around the disc to copy from. When `orig` is only a window of
+ * the photo, `frame` says where it lies (coordinates stay those of the full photo).
  */
-export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
+export function inpaintField(
+  orig: FloatImage,
+  cx: number,
+  cy: number,
+  r: number,
+  seed: number,
+  frame: ImageFrame = { left: 0, top: 0, fullWidth: orig.width, fullHeight: orig.height },
+): InpaintField | null {
   inpaintStats.fields++;
   // Working pixels per image pixel. The hole is at most WORK_RADIUS working pixels across its
   // radius. The pyramid is solved with working pixels no finer than 1/REFERENCE_SIZE of the long
   // side: every rendering of the photo at REFERENCE_SIZE or more (preview or export) solves a spot
   // on the same grid (same size, aligned on the spot's centre), so they pick the same texture.
   const fineScale = Math.min(1, WORK_RADIUS / r);
-  const base = buildGrid(orig, cx, cy, r, Math.min(fineScale, REFERENCE_SIZE / Math.max(orig.width, orig.height)));
+  const base = buildGrid(orig, frame, cx, cy, r, baseScale(frame.fullWidth, frame.fullHeight, r));
   if (!base) return null;
 
   const levels = [base.level];
@@ -573,7 +611,7 @@ export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number
   // previous grid's matches and searching only near them, so the copied regions stay the same.
   let grid = base;
   for (const scale of finerScales(base.scale, fineScale)) {
-    const fine = buildGrid(orig, cx, cy, r, scale);
+    const fine = buildGrid(orig, frame, cx, cy, r, scale);
     if (!fine) break;
     nnf = carryUp(grid, nnf!, fine, randomValid);
     fillInwards(fine.level, nnf, Math.ceil(fine.scale / grid.scale));
@@ -590,6 +628,40 @@ export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number
     dy[p] = Math.floor(nnf![p] / w) - Math.floor(p / w);
   }
   return { width: w, height: h, x0: grid.x0, y0: grid.y0, scaleX: grid.scale, scaleY: grid.scale, dx, dy };
+}
+
+/** One fill to compute elsewhere (a worker): the window of the photo it reads, and the spot. */
+export interface FillRequest {
+  window: FloatImage;
+  frame: ImageFrame;
+  cx: number;
+  cy: number;
+  r: number;
+  seed: number;
+}
+
+/** Cuts out the window inpaintField reads for a spot of `orig` (see inpaintWindow). */
+export function fillRequest(orig: FloatImage, cx: number, cy: number, r: number, seed: number): FillRequest {
+  const rect = inpaintWindow(orig.width, orig.height, cx, cy, r);
+  const width = rect.x1 - rect.x0;
+  const height = rect.y1 - rect.y0;
+  const data = new Float32Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const from = ((rect.y0 + y) * orig.width + rect.x0) * 4;
+    data.set(orig.data.subarray(from, from + width * 4), y * width * 4);
+  }
+  return {
+    window: { width, height, data },
+    frame: { left: rect.x0, top: rect.y0, fullWidth: orig.width, fullHeight: orig.height },
+    cx,
+    cy,
+    r,
+    seed,
+  };
+}
+
+export function runFillRequest(request: FillRequest): InpaintField | null {
+  return inpaintField(request.window, request.cx, request.cy, request.r, request.seed, request.frame);
 }
 
 /**
@@ -627,22 +699,37 @@ const fieldCache = new WeakMap<FloatImage, Map<string, InpaintField | null>>();
 /** Fills kept per image: more than the remove spots a photo can have (see REMOVE_MIN_COST). */
 const FIELD_CACHE_SIZE = 48;
 
-/** inpaintField, remembered for the last FIELD_CACHE_SIZE spots of each original image. */
-export function cachedInpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
+const fieldKey = (cx: number, cy: number, r: number, seed: number) => `${cx}|${cy}|${r}|${seed}`;
+
+/** The remembered fill of a spot of `orig` (marked most recently used); undefined when none is. */
+export function peekInpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null | undefined {
+  const cache = fieldCache.get(orig);
+  const key = fieldKey(cx, cy, r, seed);
+  if (!cache?.has(key)) return undefined;
+  const field = cache.get(key)!;
+  cache.delete(key); // most recently used last
+  cache.set(key, field);
+  return field;
+}
+
+/** Remembers a fill computed elsewhere (in a worker) for a spot of `orig`. */
+export function storeInpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number, field: InpaintField | null): void {
   let cache = fieldCache.get(orig);
   if (!cache) {
     cache = new Map();
     fieldCache.set(orig, cache);
   }
-  const key = `${cx}|${cy}|${r}|${seed}`;
-  if (cache.has(key)) {
-    const field = cache.get(key)!;
-    cache.delete(key); // most recently used last
-    cache.set(key, field);
-    return field;
-  }
-  const field = inpaintField(orig, cx, cy, r, seed);
+  const key = fieldKey(cx, cy, r, seed);
+  cache.delete(key);
   cache.set(key, field);
   if (cache.size > FIELD_CACHE_SIZE) cache.delete(cache.keys().next().value!);
+}
+
+/** inpaintField, remembered for the last FIELD_CACHE_SIZE spots of each original image. */
+export function cachedInpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
+  const known = peekInpaintField(orig, cx, cy, r, seed);
+  if (known !== undefined) return known;
+  const field = inpaintField(orig, cx, cy, r, seed);
+  storeInpaintField(orig, cx, cy, r, seed, field);
   return field;
 }

@@ -30,3 +30,61 @@ export function runInWorker<Request, Response>(
     worker.postMessage(request, transfer);
   });
 }
+
+/**
+ * A dedicated web worker that answers requests one at a time, each with a single reply, so a
+ * series of jobs reuses one worker and only one job's input is in flight at once. `create` must
+ * contain the literal `new Worker(new URL(…), …)` expression (see runInWorker). Where workers
+ * are unavailable, requests run inline through `fallback`.
+ */
+export class WorkerChannel<Request, Response> {
+  private worker: Worker | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly create: () => Worker,
+    private readonly fallback: (request: Request) => Response,
+  ) {}
+
+  /** Sends `request` after the requests before it are answered. Aborting `signal` stops the worker. */
+  run(request: Request, transfer: Transferable[], signal?: AbortSignal): Promise<Response> {
+    const job = this.queue.then(() => this.send(request, transfer, signal));
+    this.queue = job.catch(() => undefined);
+    return job;
+  }
+
+  /** Stops the worker (a later request starts a new one). */
+  close(): void {
+    this.worker?.terminate();
+    this.worker = null;
+  }
+
+  private send(request: Request, transfer: Transferable[], signal?: AbortSignal): Promise<Response> {
+    signal?.throwIfAborted();
+    if (typeof Worker === "undefined") return Promise.resolve(this.fallback(request));
+    const worker = (this.worker ??= this.create());
+    return new Promise((resolve, reject) => {
+      const settle = () => {
+        signal?.removeEventListener("abort", onAbort);
+        worker.onmessage = null;
+        worker.onerror = null;
+      };
+      const onAbort = () => {
+        settle();
+        this.close();
+        reject(signal!.reason);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      worker.onmessage = (e: MessageEvent<Response>) => {
+        settle();
+        resolve(e.data);
+      };
+      worker.onerror = (e) => {
+        settle();
+        this.close();
+        reject(new Error(e.message || "The background task stopped unexpectedly."));
+      };
+      worker.postMessage(request, transfer);
+    });
+  }
+}

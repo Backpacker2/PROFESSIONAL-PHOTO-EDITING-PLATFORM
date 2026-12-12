@@ -1,4 +1,5 @@
 import { analyzeImage } from "@/modules/develop/auto";
+import { prepareFills } from "@/modules/develop/fillTask";
 import { GlRenderer } from "@/modules/develop/gl/glRenderer";
 import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
 import { downscaleImage } from "@/modules/develop/pipeline/convert";
@@ -97,6 +98,9 @@ export async function renderForExport(
     autoCa: analysis?.lateralCa,
   };
   const params = buildRenderParams(settings, ctx);
+  // Remove-spot fills are computed in a worker first, so rendering does not compute them on the
+  // main thread (40 large ones take seconds).
+  await prepareFills(source, params.retouch, options.signal);
   options.signal?.throwIfAborted();
 
   let encoded: FloatImage | null = null;
