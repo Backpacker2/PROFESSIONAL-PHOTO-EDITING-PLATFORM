@@ -136,6 +136,8 @@ create table public.photos (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   -- SHA-256 of the original file (hex): finds the same file on other devices.
   hash text not null check (hash ~ '^[0-9a-f]{64}$'),
+  -- Size of the original as the app read it (information only: the storage limit counts the
+  -- stored files themselves, see enforce_storage_limit).
   file_size bigint not null check (file_size >= 0),
   -- Path of the original in the "originals" bucket (<user id>/<photo id>), once uploaded.
   original_path text,
