@@ -1,11 +1,12 @@
 import "fake-indexeddb/auto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getEdit, putEdit } from "@/modules/catalog/repository";
 import type { Photo } from "@/modules/catalog/types";
 import { commitEdit, createEditDocument, type EditDocument } from "@/modules/develop/editDocument";
 import { cloneSettings } from "@/modules/develop/settings";
+import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
-import { SYNCED_SNAPSHOT_NAME, useDevelop } from "./developStore";
+import { SYNCED_SNAPSHOT_NAME, pasteSettings, useDevelop } from "./developStore";
 
 /**
  * Develop and sync: sync can replace the stored edit of the photo open in Develop. Nothing
@@ -123,5 +124,86 @@ describe("Develop while sync replaces the open photo's edit", () => {
     expect(useDevelop.getState().settings?.light.exposure).toBe(-2);
     await slide(1);
     expect(snapshotsNamed(await stored())).toEqual([]);
+  });
+
+  it("quick commits that do not wait for each other's save add no snapshot", async () => {
+    const { change, commit } = useDevelop.getState();
+    const saves: Promise<void>[] = [];
+    for (const exposure of [0.25, 0.5, 0.75, 1]) {
+      change("light.exposure", exposure);
+      saves.push(commit("Exposure"));
+    }
+    await Promise.all(saves);
+    const doc = await stored();
+    expect(doc.settings.light.exposure).toBe(1);
+    expect(doc.snapshots).toEqual([]);
+    expect(doc.history).toHaveLength(5);
+  });
+
+  it("settings pasted onto the open photo while a commit is saving keep that commit", async () => {
+    useDevelop.getState().change("light.exposure", 2);
+    const saving = useDevelop.getState().commit("Exposure");
+    useDevelop.setState({ clipboard: { settings: { ...cloneSettings(useDevelop.getState().settings!), light: { ...useDevelop.getState().settings!.light, contrast: 40 } }, groups: ["light"], sourceId: "elsewhere" } });
+    useCatalog.setState({ photos: [photo] });
+    expect(await pasteSettings([photo.id])).toBe(1);
+    await saving;
+    const doc = await stored();
+    expect(doc.history.map((h) => h.label).slice(1)).toEqual(["Exposure", "Paste settings"]);
+    expect(doc.settings.light.contrast).toBe(40);
+    expect(doc.snapshots).toEqual([]);
+    expect(useDevelop.getState().doc).toEqual(doc);
+  });
+
+  it("commits queued behind a save that merged a synced edit keep its snapshot, once", async () => {
+    await slide(0.5);
+    await syncedEdit(-2);
+    const { change, commit } = useDevelop.getState();
+    change("light.exposure", 1);
+    const first = commit("Exposure");
+    change("light.exposure", 1.5);
+    const second = commit("Exposure");
+    await Promise.all([first, second]);
+    const doc = await stored();
+    expect(doc.settings.light.exposure).toBe(1.5);
+    expect(snapshotsNamed(doc).map((s) => s.settings.light.exposure)).toEqual([-2]);
+    expect(doc.snapshots).toHaveLength(1);
+  });
+
+  it("a photo opened again while its last save is pending opens with that save", async () => {
+    useDevelop.getState().change("light.exposure", 0.8);
+    const saving = useDevelop.getState().commit("Exposure");
+    useDevelop.getState().close();
+    await useDevelop.getState().open(photo);
+    await saving;
+    expect(useDevelop.getState().settings?.light.exposure).toBe(0.8);
+    await slide(1);
+    expect((await stored()).history.map((h) => h.label).slice(1)).toEqual(["Exposure", "Exposure"]);
+  });
+
+  it("settings pasted onto the open photo after a sync keep the synced edit as a snapshot", async () => {
+    await slide(0.5);
+    await syncedEdit(-2);
+    useDevelop.setState({ clipboard: { settings: cloneSettings(useDevelop.getState().settings!), groups: ["light"], sourceId: "elsewhere" } });
+    useDevelop.getState().clipboard!.settings.light.contrast = 30;
+    useCatalog.setState({ photos: [photo] });
+    await pasteSettings([photo.id]);
+    const doc = await stored();
+    expect(doc.settings.light.contrast).toBe(30);
+    expect(snapshotsNamed(doc).map((s) => s.settings.light.exposure)).toEqual([-2]);
+  });
+
+  it("after a save failed, the next save adds no snapshot", async () => {
+    await slide(0.5);
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    });
+    await slide(1);
+    expect(useDevelop.getState().saveError).toMatch(/quota/);
+    put.mockRestore();
+    await slide(1.5);
+    const doc = await stored();
+    expect(doc.settings.light.exposure).toBe(1.5);
+    expect(doc.snapshots).toEqual([]);
+    expect(doc.history.map((h) => h.label).slice(1)).toEqual(["Exposure", "Exposure", "Exposure"]);
   });
 });

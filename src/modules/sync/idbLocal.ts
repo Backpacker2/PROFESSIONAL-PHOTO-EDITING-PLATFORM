@@ -111,12 +111,12 @@ async function downloadPhoto(db: CatalogDb, id: string, next: Photo): Promise<bo
 }
 
 /**
- * An edit deleted in the cloud. The cloud deletes a photo's edit with the photo, so this happens
- * when the photo goes too, and the edit then stays here with the photo in the trash. If the
- * photo is still here and not on its way to the trash (its deletion failed or was not reached
- * in this sync, or the photo changed here and will come back), the edit is kept and its base is
- * dropped: the next sync uploads it again with the photo, or hides it once the photo is in the
- * trash. Never an edit whose photo is still here.
+ * An edit deleted in the cloud. The cloud deletes a photo's edit with the photo, and a photo
+ * deleted in the cloud stays here in the trash with its edit (its edits are not listed then).
+ * So while the photo is here in any state (its deletion failed or was not reached in this sync,
+ * the photo changed here and will come back, or another tab just moved it to the trash), the
+ * edit is kept and its base is dropped: the next sync uploads it again with the photo, or hides
+ * it with the photo in the trash. Never an edit whose photo is still here.
  */
 async function deleteEdit(db: CatalogDb, photoId: string, expected: unknown): Promise<boolean> {
   const tx = db.transaction(["edits", "photos", "syncBases"], "readwrite");
@@ -125,7 +125,7 @@ async function deleteEdit(db: CatalogDb, photoId: string, expected: unknown): Pr
     await tx.done;
     return false;
   }
-  if (photo && photo.cloudDeletedAt === undefined) {
+  if (photo) {
     await tx.objectStore("syncBases").delete(`edits/${photoId}`);
     await tx.done;
     return false;

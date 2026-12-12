@@ -111,8 +111,9 @@ function mergeRecordLists(
 export const CONFLICT_SNAPSHOT_NAME = "This device's version (sync conflict)";
 
 /**
- * Merges an edit document changed on both sides: the cloud's document, plus this device's
- * snapshots it does not have, plus a snapshot of this device's settings when they differ.
+ * Merges an edit document changed on both sides: the cloud's document, plus the snapshots this
+ * device added, plus a snapshot of this device's settings when this device changed them and
+ * they differ from the cloud's.
  * (Develop uses it the other way round, with its own edit as `remote`: see developStore.)
  */
 export function mergeEditDocuments(
@@ -128,8 +129,11 @@ export function mergeEditDocuments(
   if (base && deepEqual(base, remote)) return { value: local, conflicted: false };
   const snapshots = [...remote.snapshots];
   const known = new Set(snapshots.map((s) => s.id));
-  for (const s of local.snapshots) if (!known.has(s.id)) snapshots.push(s);
-  const conflicted = !deepEqual(local.settings, remote.settings);
+  // Snapshots added on this side (a snapshot the base had and `remote` lacks was deleted there).
+  const before = new Set(base?.snapshots.map((s) => s.id));
+  for (const s of local.snapshots) if (!known.has(s.id) && !before.has(s.id)) snapshots.push(s);
+  // This side's settings need keeping only if this side changed them.
+  const conflicted = !deepEqual(local.settings, remote.settings) && !(base && deepEqual(base.settings, local.settings));
   // Not twice: a merge interrupted before this device saved it already put it in the cloud.
   const kept = snapshots.some((x) => x.name === keptName && deepEqual(x.settings, local.settings));
   if (conflicted && !kept) snapshots.push({ id: newId(), name: keptName, createdAt: now, settings: local.settings });

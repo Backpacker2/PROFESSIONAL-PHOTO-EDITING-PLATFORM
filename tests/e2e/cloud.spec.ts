@@ -1,0 +1,156 @@
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { available, jwt, startLocalApi, type LocalApi } from "../../supabase/tests/postgrest";
+import { JPEG_A, importFiles, openApp } from "./helpers";
+
+/**
+ * Cloud sync in the app, with two browser contexts as two devices of one account. The build's
+ * cloud project (E2E_CLOUD_URL, see playwright.config.ts) is answered here: its database API by
+ * a real PostgREST on PostgreSQL with the migrations (supabase/tests/postgrest.ts), its sign-in
+ * by this test, which hands out tokens the API accepts. Skipped without those binaries.
+ */
+
+const CLOUD = process.env.E2E_CLOUD_URL ?? "http://cloud.e2e.test";
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "*",
+  "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "access-control-expose-headers": "content-range",
+};
+
+test.skip(!available(), "needs PostgreSQL and PostgREST (see supabase/README.md)");
+
+let api: LocalApi;
+test.beforeAll(async () => {
+  api = await startLocalApi();
+});
+test.afterAll(async () => {
+  await api?.stop();
+});
+
+/** Serves the cloud project for one device: sign-in for `uid`, and the database API. */
+async function connect(context: BrowserContext, uid: string, email: string, password: string): Promise<void> {
+  await context.route(`${CLOUD}/**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/rest/v1/")) {
+      const response = await route.fetch({ url: `${api.url}${url.pathname.slice("/rest/v1".length)}${url.search}` });
+      return route.fulfill({ response, headers: { ...response.headers(), ...CORS } });
+    }
+    if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "password") {
+      const body = request.postDataJSON() as { email: string; password: string };
+      if (body.email !== email || body.password !== password) {
+        return route.fulfill({
+          status: 400,
+          headers: CORS,
+          json: { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" },
+        });
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const user = { id: uid, aud: "authenticated", role: "authenticated", email, app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
+      return route.fulfill({
+        headers: CORS,
+        json: {
+          access_token: jwt({ role: "authenticated", sub: uid }),
+          token_type: "bearer",
+          expires_in: 3600,
+          expires_at: now + 3600,
+          refresh_token: "e2e-refresh",
+          user,
+        },
+      });
+    }
+    if (url.pathname === "/auth/v1/logout") return route.fulfill({ status: 204, headers: CORS });
+    return route.fulfill({ status: 404, headers: CORS, json: { msg: `not served in this test: ${url.pathname}` } });
+  });
+}
+
+async function signIn(page: Page, email: string, password: string): Promise<void> {
+  await page.getByTestId("open-cloud").click();
+  const dialog = page.getByRole("dialog", { name: "Cloud sync" });
+  await dialog.getByLabel("Email").fill(email);
+  await dialog.getByLabel("Password").fill(password);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog.getByText(`Signed in as ${email}`)).toBeVisible();
+}
+
+async function syncNow(page: Page): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Cloud sync" });
+  await expect(dialog.getByTestId("sync-now")).toHaveText("Sync now", { timeout: 30_000 });
+  await dialog.getByTestId("sync-now").click();
+  await expect(dialog.getByTestId("sync-now")).toHaveText("Sync now", { timeout: 30_000 });
+}
+
+test("syncs a catalog between two devices of one account", async ({ browser }) => {
+  const email = "owner@example.test";
+  const password = "correct horse";
+  const uid = api.createUser(email);
+
+  // Device A: a rated photo, then a wrong password, then signing in (which syncs).
+  const a = await browser.newContext();
+  await connect(a, uid, email, password);
+  const pageA = await a.newPage();
+  await openApp(pageA);
+  await importFiles(pageA, [JPEG_A]);
+  await pageA.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+  await pageA.keyboard.press("4");
+  await pageA.getByTestId("open-cloud").click();
+  const dialogA = pageA.getByRole("dialog", { name: "Cloud sync" });
+  await dialogA.getByLabel("Email").fill(email);
+  await dialogA.getByLabel("Password").fill("wrong password");
+  await dialogA.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialogA.getByRole("alert")).toContainText("Invalid login credentials");
+  await dialogA.getByLabel("Password").fill(password);
+  await dialogA.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialogA.getByTestId("sync-summary")).toContainText("sent to the cloud", { timeout: 30_000 });
+  expect(api.sql("select count(*) from public.photos").trim()).toBe("1");
+
+  // Device B: signs in and receives the photo record with its rating.
+  const b = await browser.newContext();
+  await connect(b, uid, email, password);
+  const pageB = await b.newPage();
+  await openApp(pageB);
+  await signIn(pageB, email, password);
+  await expect(pageB.getByRole("dialog", { name: "Cloud sync" }).getByTestId("sync-summary")).toContainText("received", { timeout: 30_000 });
+  await pageB.keyboard.press("Escape");
+  const tilesB = pageB.getByTestId("photo-grid").locator("[data-photo-id]");
+  await expect(tilesB).toHaveCount(1);
+  await pageB.getByLabel("Minimum rating").selectOption("4");
+  await expect(tilesB).toHaveCount(1);
+  await pageB.getByRole("button", { name: "Clear filters" }).click();
+
+  // B flags it as a pick; A sees that after its next sync, without reloading.
+  await tilesB.first().click();
+  await pageB.keyboard.press("p");
+  await pageB.getByTestId("open-cloud").click();
+  await syncNow(pageB);
+  await expect(pageB.getByTestId("sync-summary")).toContainText("1 record sent to the cloud");
+  await syncNow(pageA);
+  await expect(dialogA.getByTestId("sync-summary")).toContainText("1 record received");
+  await pageA.keyboard.press("Escape");
+  await pageA.getByLabel("Flag").selectOption("pick");
+  await expect(pageA.getByTestId("photo-grid").locator("[data-photo-id]")).toHaveCount(1);
+
+  // One tab of a browser syncs at a time.
+  const otherTab = await a.newPage();
+  await openApp(otherTab);
+  await otherTab.evaluate(() => {
+    void navigator.locks.request("photo-editing-platform/sync", () => new Promise<void>((resolve) => ((window as unknown as { release(): void }).release = resolve)));
+  });
+  await pageA.getByTestId("open-cloud").click();
+  await pageA.getByTestId("sync-now").click();
+  await expect(dialogA.getByRole("alert")).toContainText("Another tab is syncing");
+  await otherTab.evaluate(() => (window as unknown as { release(): void }).release());
+  await syncNow(pageA);
+  await expect(dialogA.getByRole("alert")).toHaveCount(0);
+  await pageA.keyboard.press("Escape");
+
+  // The sign-in is kept across a reload; signing out ends it.
+  await pageA.reload();
+  await expect(pageA.getByTestId("open-cloud")).toHaveAttribute("aria-label", /Signed in|Last sync/);
+  await pageA.getByTestId("open-cloud").click();
+  await pageA.getByRole("button", { name: "Sign out" }).click();
+  await expect(pageA.getByRole("dialog", { name: "Cloud sync" }).getByLabel("Email")).toBeVisible();
+  await a.close();
+  await b.close();
+});

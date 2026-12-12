@@ -21,6 +21,10 @@ npm run dev          # http://localhost:3000
 The catalog (photos, edits, presets) is stored in the browser (IndexedDB); originals are never
 modified. Press `?` in the app for the keyboard shortcuts.
 
+Cloud sync is optional: copy `.env.example` to `.env.local`, fill in a Supabase project's URL and
+anon key, and apply `supabase/migrations` to that project (see [supabase/README.md](supabase/README.md)).
+Without them the app works on the device only and shows no cloud features.
+
 ## Quality checks
 
 ```bash
@@ -37,7 +41,7 @@ npm run test:e2e     # end-to-end tests against a production build
 | ---- | -------- |
 | `src/app` | Next.js app entry (layout, page, PWA manifest) |
 | `src/components` | User interface: `shell` (desktop/mobile layout, shortcuts), `library`, `develop`, `presets`, `import`, `export`, `workspace`, `workflow`, `ui` (buttons, sliders, dialogs) |
-| `src/state` | UI state (zustand): catalog mirror, develop session, view, panels, workspaces, shortcuts, workflows (library and runner), thumbnails, export queue |
+| `src/state` | UI state (zustand): catalog mirror, develop session, view, panels, workspaces, shortcuts, workflows (library and runner), thumbnails, export queue, cloud account and sync |
 | `src/lib` | Small shared helpers (ids, TIFF reader and writer, file naming templates, downloads) |
 | `src/modules/develop` | Edit settings, colour science, auto adjustments, local adjustment masks, spot healing/cloning/red-eye, creative looks, background removal/replacement, edit suggestions and Auto enhance, CPU reference pipeline, WebGL renderer, edit history |
 | `src/modules/presets` | Lightroom XMP / DNG / LRTemplate / ZIP import, conversion, compatibility report, own `.pepreset` format |
@@ -50,11 +54,13 @@ npm run test:e2e     # end-to-end tests against a production build
 | `src/modules/hdr` | HDR merge: alignment, exposure matching, weighted merge, deghosting (in a Web Worker); half-float TIFF files for the result |
 | `src/modules/panorama` | Panorama merge: feature detection and matching, RANSAC homographies, cylindrical/perspective stitching with brightness matching, feathering and auto crop (in a Web Worker) |
 | `src/modules/ai` | On-device AI: selections for masks (MediaPipe segmentation in a Web Worker, edge refinement with a guided filter, sky estimate, per-photo plane cache) and content labels for search (object detection and classification, background labeller) |
+| `src/modules/sync` | Cloud sync: the sync engine (per-record bases, three-way merge, conditional writes), the IndexedDB and Supabase sides, the Supabase client |
 | `src/modules/export` | Export Studio: full-size render, Lanczos resize in linear light, output colour spaces with generated ICC profiles, output sharpening, watermark, EXIF/XMP writers, JPEG/WebP metadata injection, PNG and TIFF encoders (8/16-bit), export presets |
 | `tests/fixtures` | Preset and JPEG fixtures; RAW samples and the AI test portrait are downloaded by `npm run fixtures` |
 | `tests/browser` | WebGL-vs-CPU engine tests in headless Chromium |
 | `tests/e2e` | End-to-end tests of the app (desktop and Pixel 7) |
+| `supabase` | Cloud schema (migrations with RLS, plans, storage) and its tests (PGlite; PostgREST on PostgreSQL) |
 | `scripts` | Fixture and AI model download, copying of runtime files to `public/vendor` |
 
-Modules that are still to come (more AI tools, sync,
-billing, Supabase migrations) are listed with their status in [docs/TODO.md](docs/TODO.md).
+Modules that are still to come (more AI tools, transferring photos through the cloud, billing)
+are listed with their status in [docs/TODO.md](docs/TODO.md).

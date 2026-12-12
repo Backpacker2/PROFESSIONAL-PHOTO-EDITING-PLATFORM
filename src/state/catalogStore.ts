@@ -80,6 +80,17 @@ export const useCatalog = create<CatalogState>((set, get) => ({
   },
 
   async reload() {
+    // A change made while the catalog is read (it updates the mirror itself) must not be undone
+    // by an older read: read again until nothing changed meanwhile.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const before = get();
+      const next = await readCatalog();
+      const now = get();
+      if (now.photos === before.photos && now.albums === before.albums && now.presets === before.presets && now.editedIds === before.editedIds) {
+        set(next);
+        return;
+      }
+    }
     set(await readCatalog());
   },
 

@@ -13,6 +13,7 @@ import { PhotoGrid } from "../library/PhotoGrid";
 import { SourcesPanel } from "../library/SourcesPanel";
 import { PresetPanel } from "../presets/PresetPanel";
 import { IconButton } from "../ui/Button";
+import { CloudButton } from "../cloud/CloudButton";
 import { SectionScope } from "../ui/Section";
 import { exportSelection } from "./photoActions";
 import { Icon, type IconName } from "../ui/Icon";
@@ -71,6 +72,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
                 {photos.length} photo{photos.length === 1 ? "" : "s"}
               </span>
               <IconButton icon="export" label="Export" disabled={!activeId} onClick={exportSelection} />
+              <CloudButton />
             </>
           )}
         </header>

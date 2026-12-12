@@ -51,6 +51,7 @@ const PATHS = {
   info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01",
   warning: "M12 4 2 20h20zM12 10v4M12 17h.01",
   wand: "M15 4V2M15 10V8M11 6h2M17 6h2M4 20 14 10M16.5 3.5l1 1",
+  cloud: "M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z",
   camera: "M4 7h3l2-3h6l2 3h3v12H4zM12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
 } as const;
 

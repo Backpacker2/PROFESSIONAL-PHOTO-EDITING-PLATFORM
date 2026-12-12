@@ -8,6 +8,7 @@ import { BUILT_IN_WORKSPACES, visiblePanels } from "@/modules/workspace/workspac
 import { useActiveWorkspace, useWorkspaces } from "@/state/workspaceStore";
 import { useWorkflows } from "@/state/workflowStore";
 import { WorkspaceDialog } from "../workspace/WorkspaceDialog";
+import { CloudButton } from "../cloud/CloudButton";
 import { Button, IconButton } from "../ui/Button";
 import { exportSelection } from "./photoActions";
 
@@ -96,6 +97,7 @@ export function TopBar({ onImport, onHelp }: { onImport(): void; onHelp(): void 
             </optgroup>
           )}
         </select>
+        <CloudButton />
         <IconButton icon="settings" label="Customize workspace" onClick={() => setCustomizing(true)} />
         <IconButton icon="info" label="Keyboard shortcuts (?)" onClick={onHelp} />
         <IconButton icon="panelLeft" label="Left panel" active={leftOpen && !leftEmpty} disabled={leftEmpty} onClick={() => togglePanel("left")} />

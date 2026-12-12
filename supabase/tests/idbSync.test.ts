@@ -157,3 +157,13 @@ it("a photo in this device's trash after a cloud delete leaves it when another d
   expect(back.rating).toBe(5);
   expect(await sync(idbLocal(deviceB), cloud)).toMatchObject({ uploaded: 0, downloaded: 0, deferred: 0 });
 });
+
+it("keeps the edit of a photo another tab just moved to the trash", async () => {
+  await editedPhotoDeletedInCloud();
+  const local = idbLocal(deviceB);
+  const edit = (await local.bases("edits")).get("p1")!.value;
+  // This tab listed the edit; another tab's sync then moved the photo to the trash.
+  await updatePhotos(deviceB, ["p1"], () => ({ deletedAt: 1, cloudDeletedAt: 1 }));
+  expect(await local.replace("edits", "p1", edit, undefined)).toBe(false);
+  expect((await getEdit(deviceB, "p1"))?.settings.light.exposure).toBe(1.5);
+});

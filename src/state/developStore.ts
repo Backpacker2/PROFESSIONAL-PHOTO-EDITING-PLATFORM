@@ -92,22 +92,52 @@ let openToken = 0;
 export const SYNCED_SNAPSHOT_NAME = "Version from another device (sync)";
 
 /**
- * The edit document of the photo open in Develop as Develop last read or wrote it. Sync can
- * replace the stored document while the photo is open; `save` then sees the difference.
+ * The edit document of the photo open in Develop as Develop last read or wrote it (for
+ * `reloadEdit`: a stored document that differs was written by sync).
  */
 let known: { photoId: string; doc: EditDocument | undefined } | null = null;
+
+/**
+ * Where each of Develop's in-memory documents came from: the document it was derived from
+ * (`parentOf`), and whether a save of it failed (`notStored`). A new photo's first document is
+ * not stored either, but as a base it merges like nothing stored (default settings, no snapshots). A save compares what is stored with what its document
+ * was derived from, when it runs, so a quick series of commits never looks like a change by sync.
+ */
+const parentOf = new WeakMap<EditDocument, EditDocument>();
+const notStored = new WeakSet<EditDocument>();
 
 /** Saves run one after another, so each compares with what the previous one wrote. */
 let saving: Promise<unknown> = Promise.resolve();
 
+/** Runs `task` after the saves queued before it, and keeps later saves after it. */
+function queued<T>(task: () => Promise<T>): Promise<T> {
+  const run = saving.then(task);
+  saving = run.catch(() => undefined);
+  return run;
+}
+
+/** Records that `doc` was made from `parent` (an in-memory document of the open photo). */
+function derive(doc: EditDocument, parent: EditDocument | null | undefined): EditDocument {
+  if (parent && parent !== doc) parentOf.set(doc, parent);
+  return doc;
+}
+
+/** The stored document `doc` was made from, if known: its nearest ancestor that was saved. */
+function storedBasis(doc: EditDocument): { doc: EditDocument | undefined } | undefined {
+  let parent = parentOf.get(doc);
+  while (parent && notStored.has(parent)) parent = parentOf.get(parent);
+  return parent ? { doc: parent } : undefined;
+}
+
 /**
- * Stores an edit document and returns what was stored. `basis` is the stored document `doc`
- * was made from, when that may be older than what is stored now (Develop's in-memory one): if
- * sync replaced the document since, the two are merged: `doc` wins and the synced settings
- * are kept as a snapshot, so neither edit is lost.
+ * Stores an edit document and returns what was stored. For a document Develop derived from
+ * another (see `derive`): if the stored document is no longer the one it was made from, someone
+ * else wrote it (sync), and the two are merged: `doc` wins, the stored version's own snapshots
+ * are kept and its settings become a snapshot when they differ, so neither edit is lost.
  */
-async function save(doc: EditDocument, photo: Photo, basis?: { doc: EditDocument | undefined }): Promise<EditDocument> {
-  const run = saving.then(async () => {
+async function save(doc: EditDocument, photo: Photo): Promise<EditDocument> {
+  return queued(async () => {
+    const basis = storedBasis(doc);
     const db = await getDb();
     const tx = db.transaction("edits", "readwrite");
     const raw = await tx.store.get(photo.id);
@@ -116,19 +146,17 @@ async function save(doc: EditDocument, photo: Photo, basis?: { doc: EditDocument
       basis && current && !deepEqual(current, basis.doc)
         ? mergeEditDocuments(basis.doc, current, doc, Date.now(), createId, SYNCED_SNAPSHOT_NAME).value
         : doc;
-    await tx.store.put(next);
-    await tx.done;
+    try {
+      await tx.store.put(next);
+      await tx.done;
+    } catch (error) {
+      notStored.add(doc);
+      throw error;
+    }
     if (known?.photoId === photo.id) known = { photoId: photo.id, doc: next };
     useCatalog.getState().markEdited(photo.id, edits.isEdited(next, developsAsRaw(photo)));
     return next;
   });
-  saving = run.catch(() => undefined);
-  return run;
-}
-
-/** The open photo's stored document as Develop knows it, as a `basis` for `save`. */
-function basisFor(photoId: string): { doc: EditDocument | undefined } | undefined {
-  return known?.photoId === photoId ? { doc: known.doc } : undefined;
 }
 
 export const useDevelop = create<DevelopState>((set, get) => {
@@ -136,9 +164,10 @@ export const useDevelop = create<DevelopState>((set, get) => {
   async function store(doc: EditDocument): Promise<void> {
     const photo = get().photo;
     if (!photo) return;
+    derive(doc, get().doc);
     set({ doc, settings: cloneSettings(doc.settings), preview: null });
     try {
-      const stored = await save(doc, photo, basisFor(photo.id));
+      const stored = await save(doc, photo);
       if (get().saveError) set({ saveError: null });
       // Merged with a synced version: show the result, unless the user has moved on.
       if (stored !== doc && get().doc === doc) set({ doc: stored, settings: cloneSettings(stored.settings) });
@@ -166,7 +195,8 @@ export const useDevelop = create<DevelopState>((set, get) => {
       set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null, saveError: null });
       try {
         const db = await getDb();
-        const stored = await getEdit(db, photo.id);
+        // Read after pending saves (a save of this photo from before it was closed included).
+        const stored = await queued(() => getEdit(db, photo.id));
         const doc = stored ?? edits.createEditDocument(photo.id, developsAsRaw(photo));
         if (token !== openToken) return;
         known = { photoId: photo.id, doc: stored };
@@ -285,7 +315,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
     },
 
     async reloadEdit() {
-      const run = saving.then(async () => {
+      await queued(async () => {
         const photo = get().photo;
         if (!photo || known?.photoId !== photo.id) return;
         const stored = await getEdit(await getDb(), photo.id);
@@ -297,8 +327,6 @@ export const useDevelop = create<DevelopState>((set, get) => {
         known = { photoId: photo.id, doc: stored };
         set({ doc: stored, settings: cloneSettings(stored.settings), preview: null });
       });
-      saving = run.catch(() => undefined);
-      await run;
     },
 
     renderContext(srcWidth, srcHeight) {
@@ -332,8 +360,13 @@ export async function pasteSettings(photoIds: string[]): Promise<number> {
   for (const id of photoIds) {
     const photo = photos.find((p) => p.id === id);
     if (!photo) continue;
-    const doc = (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
-    const next = await save(edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings"), photo);
+    // The open photo starts from its in-memory document, like applyPresetToPhotos (a commit may
+    // still be saving); its save then merges with anything sync stored meanwhile.
+    const open = useDevelop.getState();
+    const fromOpen = open.photo?.id === id ? open.doc : null;
+    const doc = fromOpen ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
+    const pasted = edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings");
+    const next = await save(derive(pasted, fromOpen), photo);
     changed++;
     // Keep the open photo in sync when it is one of the targets.
     if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings) });
@@ -368,7 +401,7 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
       const settings = applyPreset(doc.settings, preset, amount, analysis);
       if (deepEqual(settings, doc.settings)) continue;
       const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
-      const next = await save(edits.commitEdit(doc, settings, label), photo, fromOpen ? basisFor(id) : undefined);
+      const next = await save(derive(edits.commitEdit(doc, settings, label), fromOpen), photo);
       changed++;
       // Keep the open photo in sync when it is one of the targets.
       if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });

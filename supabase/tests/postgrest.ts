@@ -59,6 +59,8 @@ export function jwt(claims: { role: string; sub?: string }): string {
 export const MAX_ROWS = 5;
 
 export interface LocalApi {
+  /** The API's address (PostgREST at the root, where Supabase serves it under /rest/v1). */
+  url: string;
   /** A Supabase client signed in as `uid`; `afterRequest` gets the URL of each request after its response arrives. */
   clientFor(uid: string, afterRequest?: (url: string) => void): SupabaseClient;
   /** A Supabase client that sends `token` as its access token (to test rejected tokens). */
@@ -132,6 +134,7 @@ export async function startLocalApi(): Promise<LocalApi> {
   };
   let users = 0;
   return {
+    url,
     clientFor: (uid, afterRequest) => clientWithToken(jwt({ role: "authenticated", sub: uid }), afterRequest),
     clientWithToken,
     createUser(email) {

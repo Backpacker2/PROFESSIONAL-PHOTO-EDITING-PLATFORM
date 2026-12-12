@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSnapshot, commitEdit, createEditDocument } from "@/modules/develop/editDocument";
+import { addSnapshot, commitEdit, createEditDocument, deleteSnapshot } from "@/modules/develop/editDocument";
 import { cloneSettings } from "@/modules/develop/settings";
 import { CONFLICT_SNAPSHOT_NAME, mergeEditDocuments, mergeJson } from "./merge";
 
@@ -97,5 +97,24 @@ describe("mergeEditDocuments", () => {
     const local = withExposure(doc, 1);
     expect(mergeEditDocuments(doc, local, doc, 0, () => "x")).toEqual({ value: local, conflicted: false });
     expect(mergeEditDocuments(doc, doc, local, 0, () => "x")).toEqual({ value: local, conflicted: false });
+  });
+
+  it("keeps a snapshot deleted on the other side deleted, and adds only snapshots added here", () => {
+    const base = addSnapshot(doc, "Old");
+    const old = base.snapshots[0].id;
+    const local = addSnapshot(withExposure(base, 1), "New here");
+    const remote = deleteSnapshot(withExposure(base, -1), old);
+    const { value } = mergeEditDocuments(base, local, remote, 1000, () => "snap-1");
+    expect(value.snapshots.map((x) => x.name)).toEqual(["New here", CONFLICT_SNAPSHOT_NAME]);
+  });
+
+  it("keeps no settings snapshot when this side did not change the settings", () => {
+    const base = withExposure(doc, 0.5);
+    const local = addSnapshot(base, "Only a snapshot here");
+    const remote = withExposure(base, -1);
+    const { value, conflicted } = mergeEditDocuments(base, local, remote, 1000, () => "snap-1");
+    expect(conflicted).toBe(false);
+    expect(value.settings.light.exposure).toBe(-1);
+    expect(value.snapshots.map((x) => x.name)).toEqual(["Only a snapshot here"]);
   });
 });
