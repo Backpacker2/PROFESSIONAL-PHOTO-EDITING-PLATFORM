@@ -7,7 +7,8 @@
 --     run the migrations as `migrator`, a role with the same attributes. It owns the public
 --     schema, so the SECURITY DEFINER functions run as a non-superuser here, as on Supabase;
 --   * auth.users (owned by supabase_auth_admin) and auth.uid(), which reads the signed-in
---     user's id from the request's JWT claims the way Supabase's does;
+--     user's id from the request's JWT claims the way Supabase's does (the PGlite tests set
+--     request.jwt.claim.sub; PostgREST sets request.jwt.claims);
 --   * storage.buckets and storage.objects (owned by supabase_storage_admin, RLS on) and
 --     storage.foldername();
 --   * Supabase's default privileges for the API roles on the public schema.
@@ -34,10 +35,14 @@ create table auth.users (
 alter table auth.users owner to supabase_auth_admin;
 grant select, references, trigger on auth.users to migrator;
 
+-- Supabase's definition: the `sub` claim of the request's JWT, as PostgREST sets it.
 create function auth.uid() returns uuid
 language sql stable
 as $$
-  select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+  select coalesce(
+    nullif(current_setting('request.jwt.claim.sub', true), ''),
+    (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
+  )::uuid
 $$;
 alter function auth.uid() owner to supabase_auth_admin;
 

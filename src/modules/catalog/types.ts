@@ -63,6 +63,11 @@ export interface Photo {
   copyName?: string;
   /** Soft-delete timestamp (photo is in the trash). */
   deletedAt?: number;
+  /**
+   * Set when the photo was deleted in the cloud from another device: it is kept in this
+   * device's trash (its original may exist only here) and left out of sync until restored.
+   */
+  cloudDeletedAt?: number;
   /** Content labels for search, found on the device (see modules/ai/labels.ts). */
   aiLabels?: string[];
   /** LABELS_VERSION the labels were made with (absent: not labelled yet). */

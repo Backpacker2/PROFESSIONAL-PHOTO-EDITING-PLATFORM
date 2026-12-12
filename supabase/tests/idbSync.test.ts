@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { beforeEach, expect, it } from "vitest";
 import { openCatalog, type CatalogDb } from "@/modules/catalog/db";
-import { addPhoto, getEdit, getValue, listPhotos, putEdit, setValue, updatePhotos } from "@/modules/catalog/repository";
+import { addPhoto, getEdit, getValue, listPhotos, putEdit, restorePhotos, setValue, updatePhotos } from "@/modules/catalog/repository";
 import type { Photo } from "@/modules/catalog/types";
 import { createEditDocument } from "@/modules/develop/editDocument";
 import { sync, type RemoteSide } from "@/modules/sync/engine";
@@ -69,18 +69,25 @@ it("syncs an IndexedDB catalog to another device and back", async () => {
   expect((await listPhotos(deviceA))[0].rating).toBe(3);
 });
 
-it("a photo deleted on another device is removed here with its original, previews and edit", async () => {
+it("a photo deleted on another device goes to the trash here, out of sync until restored", async () => {
   await addPhoto(deviceA, photo("p1"), new Blob([new Uint8Array([1])]), { thumbnail: new Blob(), preview: new Blob() });
-  await putEdit(deviceA, createEditDocument("p1", false));
   await sync(idbLocal(deviceA), cloud);
-  // Device B has the same photo with its file (imported there too, then synced).
-  await addPhoto(deviceB, photo("p1"), new Blob([new Uint8Array([1])]), { thumbnail: new Blob(), preview: new Blob() });
   await sync(idbLocal(deviceB), cloud);
+  // B has the photo record but not its file; A deletes it everywhere.
   await t.asService("delete from public.photos");
-  expect(await sync(idbLocal(deviceB), cloud)).toMatchObject({ deletedHere: 1, errors: [] });
-  expect(await deviceB.count("photos")).toBe(0);
-  expect(await deviceB.count("originals")).toBe(0);
-  expect(await deviceB.count("previews")).toBe(0);
-  expect(await deviceB.count("edits")).toBe(0);
-  expect(await deviceB.count("syncBases")).toBe(0);
+  expect(await sync(idbLocal(deviceA), cloud)).toMatchObject({ deletedHere: 1, errors: [] });
+  const [trashed] = await listPhotos(deviceA);
+  expect(trashed.deletedAt).toBeDefined();
+  expect(trashed.cloudDeletedAt).toBeDefined();
+  // Its file, previews and edit are still here; nothing is uploaded again.
+  expect(await deviceA.count("originals")).toBe(1);
+  expect(await deviceA.count("previews")).toBe(1);
+  expect(await getEdit(deviceA, "p1")).toBeDefined();
+  expect(await sync(idbLocal(deviceA), cloud)).toMatchObject({ uploaded: 0, deletedHere: 0, errors: [] });
+  expect((await t.asService("select count(*)::int as n from public.photos")).rows).toEqual([{ n: 0 }]);
+  // Restoring it syncs it again, with its edit.
+  await restorePhotos(deviceA, ["p1"]);
+  expect(await sync(idbLocal(deviceA), cloud)).toMatchObject({ uploaded: 2, errors: [] });
+  expect((await sync(idbLocal(deviceB), cloud)).errors).toEqual([]);
+  expect((await listPhotos(deviceB)).map((p) => p.id)).toEqual(["p1"]);
 });

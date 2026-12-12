@@ -1,14 +1,14 @@
 import { deepEqual } from "@/lib/deepEqual";
 import type { CatalogDb, KeyValue } from "@/modules/catalog/db";
-import { originalIdOf } from "@/modules/catalog/repository";
 import type { LocalSide, SyncBase } from "./engine";
 import { SYNCED_SETTING_KEYS, type SyncKind } from "./tables";
 
 /**
  * This device's side of the sync: the local catalog in IndexedDB (modules/catalog/db.ts).
  * Each replace reads, compares and writes in one transaction, so it cannot overwrite an edit
- * that was saved in between. Values are compared and handed to the engine as JSON. Settings are the synced keys of the key/value store. A photo
- * deleted on another device is deleted here with everything that belongs to it.
+ * that was saved in between. Values are compared and handed to the engine as JSON. Settings are
+ * the synced keys of the key/value store. A photo deleted on another device is moved to the
+ * trash here (see deletePhoto).
  */
 
 type RecordStore = "photos" | "edits" | "albums" | "presets";
@@ -41,7 +41,9 @@ export function idbLocal(db: CatalogDb, settingKeys: readonly string[] = SYNCED_
         return out;
       }
       const values = (await db.getAll(STORES[kind])) as unknown[];
-      return new Map(values.map((v) => [keyOf(kind, v), json(v)]));
+      // Photos deleted in the cloud and kept in the trash here are out of sync, with their edits.
+      const detached = new Set((await db.getAll("photos")).filter((p) => p.cloudDeletedAt !== undefined).map((p) => p.id));
+      return new Map(values.filter((v) => !detached.has(keyOf(kind, v))).map((v) => [keyOf(kind, v), json(v)]));
     },
 
     async replace(kind, key, expected, next) {
@@ -88,23 +90,20 @@ export function idbLocal(db: CatalogDb, settingKeys: readonly string[] = SYNCED_
 }
 
 /**
- * A photo deleted on another device: removed here like a permanent delete (with its previews,
- * edit, and its original unless a virtual copy still uses it), if it is still as expected.
+ * A photo deleted on another device. Originals are not stored in the cloud yet, so the file on
+ * this device may be the only copy: the photo is moved to this device's trash (with its edit
+ * and previews) and left out of sync, instead of being deleted. Restoring it syncs it again;
+ * emptying the trash deletes it. Only if it is still as expected.
  */
 async function deletePhoto(db: CatalogDb, id: string, expected: unknown): Promise<boolean> {
-  const tx = db.transaction(["photos", "originals", "previews", "edits"], "readwrite");
-  const photos = tx.objectStore("photos");
-  const current = await photos.get(id);
+  const tx = db.transaction("photos", "readwrite");
+  const current = await tx.store.get(id);
   if (!current || !deepEqual(json(current), expected)) {
     await tx.done;
     return false;
   }
-  const fileId = originalIdOf(current);
-  const stillUsed = (await photos.getAll()).some((p) => p.id !== id && originalIdOf(p) === fileId);
-  await photos.delete(id);
-  await tx.objectStore("previews").delete(id);
-  await tx.objectStore("edits").delete(id);
-  if (!stillUsed) await tx.objectStore("originals").delete(fileId);
+  const now = Date.now();
+  await tx.store.put({ ...current, deletedAt: current.deletedAt ?? now, cloudDeletedAt: now });
   await tx.done;
   return true;
 }

@@ -89,7 +89,8 @@ export async function trashPhotos(db: CatalogDb, ids: string[]): Promise<void> {
 }
 
 export async function restorePhotos(db: CatalogDb, ids: string[]): Promise<void> {
-  await updatePhotos(db, ids, () => ({ deletedAt: undefined }));
+  // A photo deleted in the cloud from another device is synced again (uploaded) once restored.
+  await updatePhotos(db, ids, () => ({ deletedAt: undefined, cloudDeletedAt: undefined }));
 }
 
 /**

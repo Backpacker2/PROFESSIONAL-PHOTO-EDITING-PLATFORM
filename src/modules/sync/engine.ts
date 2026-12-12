@@ -67,7 +67,8 @@ export interface SyncReport {
   merged: number;
   /** Records where both sides changed the same thing; the cloud's value was kept (see merge.ts). */
   conflicts: Array<{ kind: SyncKind; key: string }>;
-  /** Records that could not be synced this time (e.g. a plan limit), with the reason. */
+  /** Records that could not be synced this time (e.g. a plan limit), with the reason; key "*"
+   *  stands for the whole kind. */
   errors: Array<{ kind: SyncKind; key: string; message: string }>;
   /** Records skipped because they changed during the sync; they are synced next time. */
   deferred: number;
@@ -101,7 +102,12 @@ export async function sync(local: LocalSide, remote: RemoteSide, options: SyncOp
   const now = options.now ?? Date.now;
   const newId = options.newId ?? (() => crypto.randomUUID());
   for (const kind of options.kinds ?? SYNC_KINDS) {
-    await syncKind(kind, local, remote, report, now, newId);
+    try {
+      await syncKind(kind, local, remote, report, now, newId);
+    } catch (error) {
+      // The kind could not be listed or read (e.g. offline); the other kinds still sync.
+      report.errors.push({ kind, key: "*", message: (error as Error).message || String(error) });
+    }
   }
   return report;
 }

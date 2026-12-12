@@ -287,6 +287,21 @@ describe("sync between two devices", () => {
     expect((await sync(a, cloud, options)).errors.map((e) => e.key)).toEqual(["p2", "p2"]);
   });
 
+  it("a kind the cloud cannot list is reported and left alone; the other kinds still sync", async () => {
+    a.set("photos", "p1", photo("p1"));
+    a.set("albums", "al1", { id: "al1", name: "Trip" });
+    await sync(a, cloud, options);
+    const offlineAlbums: RemoteSide = {
+      ...cloud,
+      revisions: (kind) => (kind === "albums" ? Promise.reject(new Error("Listing albums: network down")) : cloud.revisions(kind)),
+    };
+    a.set("photos", "p1", photo("p1", { rating: 4 }));
+    const report = await sync(a, offlineAlbums, options);
+    expect(report.errors).toEqual([{ kind: "albums", key: "*", message: "Listing albums: network down" }]);
+    expect(report.uploaded).toBe(1);
+    expect(a.get("albums", "al1")).toEqual({ id: "al1", name: "Trip" });
+  });
+
   it("another account's devices see none of it", async () => {
     a.set("photos", "p1", photo("p1"));
     await sync(a, cloud, options);

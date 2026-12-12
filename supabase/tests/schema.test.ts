@@ -108,17 +108,30 @@ describe("synced catalog", () => {
   });
 
   it("every change raises the revision, so a stale write matches nothing (conflict)", async () => {
-    expect((await addPhoto(alice, "p1")).rows).toEqual([{ revision: 1 }]);
+    const first = (await addPhoto(alice, "p1")).rows[0].revision as number;
     const write = (seen: number) =>
       t.asUser(alice, "update public.photos set record = '{\"rating\":5}' where id = 'p1' and revision = $1 returning revision", [seen]);
-    expect((await write(1)).rows).toEqual([{ revision: 2 }]);
-    // A second device that last saw revision 1 changes nothing and learns of the conflict.
-    expect((await write(1)).rows).toEqual([]);
+    const second = (await write(first)).rows[0].revision as number;
+    expect(second).toBeGreaterThan(first);
+    // A second device that last saw the first revision changes nothing and learns of the conflict.
+    expect((await write(first)).rows).toEqual([]);
     // The client cannot set the revision itself.
-    await t.asUser(alice, "update public.photos set revision = 100 where id = 'p1'");
-    expect((await t.asUser(alice, "select revision from public.photos")).rows).toEqual([{ revision: 3 }]);
+    await t.asUser(alice, "update public.photos set revision = 1000000 where id = 'p1'");
+    const third = (await t.asUser(alice, "select revision from public.photos")).rows[0].revision as number;
+    expect(third).toBeGreaterThan(second);
+    expect(third).toBeLessThan(1000000);
     // Not even the server can move a row to another owner.
     await expect(t.asService("update public.photos set user_id = $1", [bob])).rejects.toThrow(/owner of a row cannot change/);
+  });
+
+  it("a row deleted and created again never repeats an old revision", async () => {
+    const first = (await addPhoto(alice, "p1")).rows[0].revision as number;
+    await t.asUser(alice, "delete from public.photos where id = 'p1'");
+    const again = (await addPhoto(alice, "p1")).rows[0].revision as number;
+    // A device that still holds the first revision as its base sees the row as changed.
+    expect(again).toBeGreaterThan(first);
+    // Users cannot draw from the sequence themselves.
+    await expect(t.asUser(alice, "select nextval('public.sync_revision')")).rejects.toThrow(/permission denied/);
   });
 
   it("records have a size limit, so the database cannot be used as free storage", async () => {

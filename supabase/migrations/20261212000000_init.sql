@@ -6,8 +6,8 @@
 -- (modules/catalog): a few columns the server needs (owner, file size, storage path, trash
 -- state) plus the full local record as JSON, so the app's own format stays the source of truth.
 --
--- Sync conflicts are detected with a revision per row: every update raises it by one, and a
--- client updates a row only "where revision = <the revision it last saw>". An update that
+-- Sync conflicts are detected with a revision per row: every write gives it a new, higher one,
+-- and a client updates a row only "where revision = <the revision it last saw>". An update that
 -- matches no row means someone else changed it first.
 
 -- ---------------------------------------------------------------------------------------------
@@ -105,26 +105,30 @@ create trigger on_auth_user_created
 -- Synced catalog
 -- ---------------------------------------------------------------------------------------------
 
--- Sets the revision (1 on insert, +1 on every update) and the change time, and keeps a row's
--- owner and key from changing. The trigger's argument names the key column.
+-- Revisions come from one sequence, so they only ever grow: a row that is deleted and created
+-- again never repeats a revision a device may still hold for the old row.
+create sequence public.sync_revision;
+
+-- Sets a new revision on every insert and update and the change time, and keeps a row's owner
+-- and key from changing. The trigger's argument names the key column.
 create function public.bump_revision()
 returns trigger
 language plpgsql
+security definer
+set search_path = ''
 as $$
 declare
   key text := tg_argv[0];
 begin
-  if tg_op = 'INSERT' then
-    new.revision := 1;
-  else
+  if tg_op = 'UPDATE' then
     if new.user_id is distinct from old.user_id then
       raise exception 'the owner of a row cannot change' using errcode = '42501';
     end if;
     if (to_jsonb(new) ->> key) is distinct from (to_jsonb(old) ->> key) then
       raise exception 'the % of a row cannot change', key using errcode = '42501';
     end if;
-    new.revision := old.revision + 1;
   end if;
+  new.revision := nextval('public.sync_revision');
   new.updated_at := now();
   return new;
 end;
@@ -305,6 +309,7 @@ grant select, insert, update, delete on public.photos, public.edits, public.albu
 revoke execute on function public.plan_of(uuid) from public, anon, authenticated;
 revoke execute on function public.my_plan() from public, anon;
 grant execute on function public.my_plan() to authenticated;
+revoke all on sequence public.sync_revision from anon, authenticated;
 revoke execute on function public.handle_new_user(), public.bump_revision(),
   public.enforce_photo_limit(), public.lock_account(uuid) from public, anon, authenticated;
 
