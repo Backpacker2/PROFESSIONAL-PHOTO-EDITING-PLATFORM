@@ -15,7 +15,9 @@ import { ShortcutsDialog } from "./ShortcutsDialog";
 import { ExportDialog } from "../export/ExportDialog";
 import { RenameDialog, useRename } from "../library/RenameDialog";
 import { HdrDialog } from "../library/HdrDialog";
+import { PanoramaDialog } from "../library/PanoramaDialog";
 import { useHdrDialog } from "@/state/hdrMerge";
+import { usePanoramaDialog } from "@/state/panoramaMerge";
 import { ExportQueue } from "../export/ExportQueue";
 import { WorkflowDialog } from "../workflow/WorkflowDialog";
 import { WorkflowRunner } from "../workflow/WorkflowRunner";
@@ -52,6 +54,7 @@ export function AppShell() {
   const closeExport = useExport((s) => s.closeDialog);
   const renameIds = useRename((s) => s.photoIds);
   const hdrIds = useHdrDialog((s) => s.photoIds);
+  const panoramaIds = usePanoramaDialog((s) => s.photoIds);
   const [importing, setImporting] = useState<CollectedFiles | null | undefined>(undefined);
   const [dropping, setDropping] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -154,6 +157,9 @@ export function AppShell() {
       {exportIds && <ExportDialog photoIds={exportIds} onClose={closeExport} />}
       {renameIds && <RenameDialog photoIds={inShownOrder(renameIds, photos)} onClose={() => useRename.getState().close()} />}
       {hdrIds && <HdrDialog photoIds={inShownOrder(hdrIds, photos)} onClose={() => useHdrDialog.getState().close()} />}
+      {panoramaIds && (
+        <PanoramaDialog photoIds={inShownOrder(panoramaIds, photos)} onClose={() => usePanoramaDialog.getState().close()} />
+      )}
       <ExportQueue />
       {workflowDialogOpen && <WorkflowDialog visiblePhotoIds={photos.map((p) => p.id)} onClose={() => useWorkflows.getState().closeDialog()} />}
       <WorkflowRunner />

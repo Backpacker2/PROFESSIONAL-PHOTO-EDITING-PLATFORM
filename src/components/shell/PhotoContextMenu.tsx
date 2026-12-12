@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useCatalog } from "@/state/catalogStore";
 import { useView } from "@/state/viewStore";
-import { deletePermanently, duplicate, exportSelection, mergeSelectionToHdr, renameSelection, stackSelection, trashOrRestore, unstackSelection, virtualCopy } from "./photoActions";
+import { deletePermanently, duplicate, exportSelection, mergeSelectionToHdr, mergeSelectionToPanorama, renameSelection, stackSelection, trashOrRestore, unstackSelection, virtualCopy } from "./photoActions";
 
 interface MenuState {
   x: number;
@@ -77,6 +77,7 @@ export function PhotoContextMenu({ children }: { children: React.ReactNode }) {
               {item("Export…", exportSelection, "menu-export")}
               {item("Rename…", renameSelection, "menu-rename")}
               {item("Merge to HDR…", mergeSelectionToHdr, "menu-hdr")}
+              {item("Merge to panorama…", mergeSelectionToPanorama, "menu-panorama")}
               <div className="my-1 border-t border-line" />
               {item("Create virtual copy", virtualCopy, "menu-virtual-copy")}
               {item("Duplicate (new original)", duplicate, "menu-duplicate")}

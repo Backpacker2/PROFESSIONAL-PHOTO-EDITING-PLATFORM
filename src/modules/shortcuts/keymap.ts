@@ -41,6 +41,7 @@ export const SHORTCUT_ACTIONS = {
   "photo.export": { label: "Export the selection", defaults: ["Mod+Shift+E"] },
   "photo.rename": { label: "Rename the selection", defaults: ["F2"] },
   "photo.hdr": { label: "Merge the selection to HDR", defaults: ["Shift+H"] },
+  "photo.panorama": { label: "Merge the selection to a panorama", defaults: ["Shift+M"] },
   "app.help": { label: "Keyboard shortcuts", defaults: ["?"] },
 } as const satisfies Record<string, { label: string; defaults: readonly string[] }>;
 

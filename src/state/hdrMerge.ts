@@ -1,14 +1,10 @@
 "use client";
 
 import { create } from "zustand";
-import { getOriginal } from "@/modules/catalog/repository";
 import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { mergeInWorker } from "@/modules/hdr/hdrTask";
 import { MAX_HDR_PHOTOS, MIN_HDR_PHOTOS, type HdrOptions } from "@/modules/hdr/merge";
-import { decodeForDevelop } from "@/modules/import/decode";
-import { useCatalog } from "./catalogStore";
-import { getDb } from "./db";
-import { useView } from "./viewStore";
+import { addMergedPhoto, decodeOriginals, decodeSizeWithin, mergedMetadata } from "./mergeSteps";
 
 /** Longest side HDR merges work at. */
 export const HDR_MAX_SIZE = 4096;
@@ -20,10 +16,7 @@ export const HDR_PIXEL_BUDGET = 36_000_000;
 
 /** Long side to decode each of `count` exposures of `photo`'s size at, within the budgets. */
 export function hdrDecodeSize(photo: Pick<Photo, "width" | "height">, count: number): number {
-  const long = Math.max(photo.width, photo.height);
-  if (!long) return Math.min(HDR_MAX_SIZE, Math.floor(Math.sqrt(HDR_PIXEL_BUDGET / count)));
-  const scale = Math.min(1, Math.sqrt(HDR_PIXEL_BUDGET / count / (photo.width * photo.height)));
-  return Math.max(256, Math.min(HDR_MAX_SIZE, Math.floor(long * scale)));
+  return decodeSizeWithin(photo, count, HDR_MAX_SIZE, HDR_PIXEL_BUDGET);
 }
 
 /** Which photos the HDR merge dialog is open for (null: closed). */
@@ -46,46 +39,12 @@ export function hdrSelectionProblem(count: number): string | null {
 export async function mergeToHdr(photos: Photo[], options: HdrOptions, onProgress: (step: string) => void, signal?: AbortSignal): Promise<Photo> {
   const problem = hdrSelectionProblem(photos.length);
   if (problem) throw new Error(problem);
-  const db = await getDb();
-  const images = [];
-  const size = hdrDecodeSize(photos[0], photos.length);
-  for (let i = 0; i < photos.length; i++) {
-    signal?.throwIfAborted();
-    onProgress(`Decoding ${i + 1} of ${photos.length}…`);
-    const blob = await getOriginal(db, photos[i]);
-    if (!blob) throw new Error(`The original of ${photos[i].fileName} is missing.`);
-    images.push((await decodeForDevelop(blob, photos[i].kind, size)).image);
-  }
+  const images = await decodeOriginals(photos, hdrDecodeSize(photos[0], photos.length), onProgress, signal);
   onProgress(options.align ? "Aligning and merging…" : "Merging…");
-  const first = photos[0];
-  const response = await mergeInWorker(
-    {
-      images,
-      options,
-      meta: {
-        make: first.metadata.make,
-        model: first.metadata.model,
-        captureDate: first.metadata.captureDate,
-        // RAW brackets stay scene-referred: the result is developed like a RAW file.
-        sceneReferred: photos.every(developsAsRaw),
-      },
-    },
-    signal,
-  );
+  // RAW brackets stay scene-referred: the result is developed like a RAW file.
+  const response = await mergeInWorker({ images, options, meta: mergedMetadata(photos, developsAsRaw) }, signal);
   if (!response.ok) throw new Error(response.error);
-
   signal?.throwIfAborted();
   onProgress("Adding to the catalog…");
-  const dot = first.fileName.lastIndexOf(".");
-  const name = `${dot > 0 ? first.fileName.slice(0, dot) : first.fileName}-HDR.tif`;
-  const catalog = useCatalog.getState();
-  const report = await catalog.importFiles([{ name, blob: new Blob([response.bytes as BlobPart], { type: "image/tiff" }) }], {
-    folder: first.folder,
-    skipDuplicates: false,
-  });
-  catalog.dismissImportReport();
-  const merged = report.imported[0];
-  if (!merged) throw new Error(report.failed[0]?.error ?? "The merged photo could not be added to the catalog.");
-  useView.getState().select(merged.id, "replace");
-  return merged;
+  return addMergedPhoto(photos[0], "-HDR", response.bytes, signal);
 }

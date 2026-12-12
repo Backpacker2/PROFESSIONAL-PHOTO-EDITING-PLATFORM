@@ -2,6 +2,7 @@ import type { ColorLabel, PickFlag } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
 import { useExport } from "@/state/exportStore";
 import { useHdrDialog } from "@/state/hdrMerge";
+import { usePanoramaDialog } from "@/state/panoramaMerge";
 import { useView } from "@/state/viewStore";
 import { useRename } from "../library/RenameDialog";
 
@@ -27,6 +28,7 @@ export const renameSelection = () => useRename.getState().open(targetIds());
 
 /** Opens the Merge to HDR dialog for the selection. */
 export const mergeSelectionToHdr = () => useHdrDialog.getState().open(targetIds());
+export const mergeSelectionToPanorama = () => usePanoramaDialog.getState().open(targetIds());
 
 /** Opens Export Studio for the selection. */
 export const exportSelection = () => useExport.getState().openDialog(targetIds());

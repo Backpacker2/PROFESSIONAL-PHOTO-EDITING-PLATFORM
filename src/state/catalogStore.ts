@@ -70,8 +70,8 @@ export const useCatalog = create<CatalogState>((set, get) => ({
         repo.listPresets(db),
         repo.listEdits(db),
       ]);
-      const kinds = new Map(photos.map((p) => [p.id, p.kind]));
-      const editedIds = new Set(edits.filter((doc) => isEdited(doc, kinds.get(doc.photoId) === "raw")).map((doc) => doc.photoId));
+      const asRaw = new Map(photos.map((p) => [p.id, developsAsRaw(p)]));
+      const editedIds = new Set(edits.filter((doc) => isEdited(doc, asRaw.get(doc.photoId) === true)).map((doc) => doc.photoId));
       set({ status: "ready", photos, albums, presets, editedIds });
     } catch (error) {
       set({ status: "error", error: (error as Error).message });
