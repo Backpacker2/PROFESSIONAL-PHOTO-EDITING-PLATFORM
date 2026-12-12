@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Photo } from "@/modules/catalog/types";
 import { sync } from "@/modules/sync/engine";
 import { MemoryLocal } from "@/modules/sync/memoryLocal";
-import { supabaseRemote } from "@/modules/sync/supabaseRemote";
+import { FETCH_CHUNK_EDITS, supabaseRemote } from "@/modules/sync/supabaseRemote";
 import { MAX_ROWS, available, startLocalApi, type LocalApi } from "./postgrest";
 
 /**
@@ -105,6 +105,25 @@ describe.skipIf(!available())("Supabase adapter (PostgREST + PostgreSQL)", () =>
     const listed = await remote.revisions("albums");
     // al0 may or may not be listed (it existed when the first page was read); al3 must be.
     expect([...listed.keys()].filter((k) => k !== "al0").sort()).toEqual(["al1", "al2", "al3", "al4", "al5", "al6", "al7"]);
+  });
+
+  it("reads edit documents a few at a time (they can be large)", async () => {
+    const uid = api.createUser("edits@example.test");
+    const ids = Array.from({ length: FETCH_CHUNK_EDITS + 3 }, (_, i) => `e${i}`);
+    const setup = supabaseRemote(api.clientFor(uid));
+    for (const id of ids) {
+      await setup.insert("photos", id, photo(id));
+      await setup.insert("edits", id, { photoId: id, settings: {} });
+    }
+    const asked: number[] = [];
+    const remote = supabaseRemote(
+      api.clientFor(uid, (url) => {
+        const list = /photo_id=in\.\(([^)]*)\)/.exec(url);
+        if (list) asked.push(list[1].split(",").length);
+      }),
+    );
+    expect((await remote.fetch("edits", ids)).size).toBe(ids.length);
+    expect(Math.max(...asked)).toBe(FETCH_CHUNK_EDITS);
   });
 
   it("fails rather than return a partial listing", async () => {

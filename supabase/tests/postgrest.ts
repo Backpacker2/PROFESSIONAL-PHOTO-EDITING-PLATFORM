@@ -59,10 +59,10 @@ export function jwt(claims: { role: string; sub?: string }): string {
 export const MAX_ROWS = 5;
 
 export interface LocalApi {
-  /** A Supabase client signed in as `uid`; `afterRequest` runs after each response arrives. */
-  clientFor(uid: string, afterRequest?: () => void): SupabaseClient;
+  /** A Supabase client signed in as `uid`; `afterRequest` gets the URL of each request after its response arrives. */
+  clientFor(uid: string, afterRequest?: (url: string) => void): SupabaseClient;
   /** A Supabase client that sends `token` as its access token (to test rejected tokens). */
-  clientWithToken(token: string, afterRequest?: () => void): SupabaseClient;
+  clientWithToken(token: string, afterRequest?: (url: string) => void): SupabaseClient;
   createUser(email: string): string;
   /** Runs SQL as the database superuser (test setup only). */
   sql(statement: string): string;
@@ -119,10 +119,10 @@ export async function startLocalApi(): Promise<LocalApi> {
 
   // Supabase serves PostgREST under /rest/v1; this server serves it at the root.
   const rewrite: typeof fetch = (input, init) => fetch(String(input instanceof Request ? input.url : input).replace("/rest/v1", ""), init);
-  const clientWithToken = (token: string, afterRequest?: () => void): SupabaseClient => {
+  const clientWithToken = (token: string, afterRequest?: (url: string) => void): SupabaseClient => {
     const send: typeof fetch = async (input, init) => {
       const response = await rewrite(input, init);
-      afterRequest?.();
+      afterRequest?.(decodeURIComponent(String(input instanceof Request ? input.url : input)));
       return response;
     };
     return createClient(url, jwt({ role: "anon" }), {

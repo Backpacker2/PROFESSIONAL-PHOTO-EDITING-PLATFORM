@@ -113,6 +113,7 @@ export const CONFLICT_SNAPSHOT_NAME = "This device's version (sync conflict)";
 /**
  * Merges an edit document changed on both sides: the cloud's document, plus this device's
  * snapshots it does not have, plus a snapshot of this device's settings when they differ.
+ * (Develop uses it the other way round, with its own edit as `remote`: see developStore.)
  */
 export function mergeEditDocuments(
   base: EditDocument | undefined,
@@ -120,6 +121,7 @@ export function mergeEditDocuments(
   remote: EditDocument,
   now: number,
   newId: () => string,
+  keptName: string = CONFLICT_SNAPSHOT_NAME,
 ): Merged<EditDocument> {
   if (deepEqual(local, remote)) return { value: local, conflicted: false };
   if (base && deepEqual(base, local)) return { value: remote, conflicted: false };
@@ -129,7 +131,7 @@ export function mergeEditDocuments(
   for (const s of local.snapshots) if (!known.has(s.id)) snapshots.push(s);
   const conflicted = !deepEqual(local.settings, remote.settings);
   // Not twice: a merge interrupted before this device saved it already put it in the cloud.
-  const kept = snapshots.some((x) => x.name === CONFLICT_SNAPSHOT_NAME && deepEqual(x.settings, local.settings));
-  if (conflicted && !kept) snapshots.push({ id: newId(), name: CONFLICT_SNAPSHOT_NAME, createdAt: now, settings: local.settings });
+  const kept = snapshots.some((x) => x.name === keptName && deepEqual(x.settings, local.settings));
+  if (conflicted && !kept) snapshots.push({ id: newId(), name: keptName, createdAt: now, settings: local.settings });
   return { value: { ...remote, snapshots, updatedAt: Math.max(remote.updatedAt, now) }, conflicted };
 }

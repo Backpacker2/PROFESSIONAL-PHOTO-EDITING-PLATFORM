@@ -16,10 +16,12 @@ import {
   type DevelopSettings,
   type SettingsGroupId,
 } from "@/modules/develop/settings";
-import { getEdit, getOriginal, putEdit } from "@/modules/catalog/repository";
+import { getEdit, getOriginal } from "@/modules/catalog/repository";
 import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
 import { applyPreset } from "@/modules/presets/apply";
+import { mergeEditDocuments } from "@/modules/sync/merge";
+import { createId } from "@/lib/id";
 import type { Preset } from "@/modules/presets/types";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
@@ -76,14 +78,57 @@ interface DevelopState {
   setHistogram(histogram: Histogram | null): void;
   setPreview(preview: { label: string; settings: DevelopSettings } | null): void;
   renderContext(srcWidth: number, srcHeight: number): RenderContext | null;
+  /**
+   * After a sync: shows the open photo's stored edit when sync replaced it and nothing is being
+   * changed here. An edit in progress keeps its place; its next save merges (see `save`).
+   */
+  reloadEdit(): Promise<void>;
 }
 
 /** Guards against a slow decode of photo A finishing after photo B was opened. */
 let openToken = 0;
 
-async function save(doc: EditDocument, photo: Photo): Promise<void> {
-  await putEdit(await getDb(), doc);
-  useCatalog.getState().markEdited(photo.id, edits.isEdited(doc, developsAsRaw(photo)));
+/** Name of the snapshot that keeps a synced edit Develop's own edit replaced (see `save`). */
+export const SYNCED_SNAPSHOT_NAME = "Version from another device (sync)";
+
+/**
+ * The edit document of the photo open in Develop as Develop last read or wrote it. Sync can
+ * replace the stored document while the photo is open; `save` then sees the difference.
+ */
+let known: { photoId: string; doc: EditDocument | undefined } | null = null;
+
+/** Saves run one after another, so each compares with what the previous one wrote. */
+let saving: Promise<unknown> = Promise.resolve();
+
+/**
+ * Stores an edit document and returns what was stored. `basis` is the stored document `doc`
+ * was made from, when that may be older than what is stored now (Develop's in-memory one): if
+ * sync replaced the document since, the two are merged: `doc` wins and the synced settings
+ * are kept as a snapshot, so neither edit is lost.
+ */
+async function save(doc: EditDocument, photo: Photo, basis?: { doc: EditDocument | undefined }): Promise<EditDocument> {
+  const run = saving.then(async () => {
+    const db = await getDb();
+    const tx = db.transaction("edits", "readwrite");
+    const raw = await tx.store.get(photo.id);
+    const current = raw ? edits.migrateEditDocument(raw) : undefined;
+    const next =
+      basis && current && !deepEqual(current, basis.doc)
+        ? mergeEditDocuments(basis.doc, current, doc, Date.now(), createId, SYNCED_SNAPSHOT_NAME).value
+        : doc;
+    await tx.store.put(next);
+    await tx.done;
+    if (known?.photoId === photo.id) known = { photoId: photo.id, doc: next };
+    useCatalog.getState().markEdited(photo.id, edits.isEdited(next, developsAsRaw(photo)));
+    return next;
+  });
+  saving = run.catch(() => undefined);
+  return run;
+}
+
+/** The open photo's stored document as Develop knows it, as a `basis` for `save`. */
+function basisFor(photoId: string): { doc: EditDocument | undefined } | undefined {
+  return known?.photoId === photoId ? { doc: known.doc } : undefined;
 }
 
 export const useDevelop = create<DevelopState>((set, get) => {
@@ -93,8 +138,10 @@ export const useDevelop = create<DevelopState>((set, get) => {
     if (!photo) return;
     set({ doc, settings: cloneSettings(doc.settings), preview: null });
     try {
-      await save(doc, photo);
+      const stored = await save(doc, photo, basisFor(photo.id));
       if (get().saveError) set({ saveError: null });
+      // Merged with a synced version: show the result, unless the user has moved on.
+      if (stored !== doc && get().doc === doc) set({ doc: stored, settings: cloneSettings(stored.settings) });
     } catch (error) {
       // The edit stays on screen; the user is told it is not stored.
       set({ saveError: (error as Error).message || String(error) });
@@ -119,8 +166,10 @@ export const useDevelop = create<DevelopState>((set, get) => {
       set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null, saveError: null });
       try {
         const db = await getDb();
-        const doc = (await getEdit(db, photo.id)) ?? edits.createEditDocument(photo.id, developsAsRaw(photo));
+        const stored = await getEdit(db, photo.id);
+        const doc = stored ?? edits.createEditDocument(photo.id, developsAsRaw(photo));
         if (token !== openToken) return;
+        known = { photoId: photo.id, doc: stored };
         set({ doc, settings: cloneSettings(doc.settings) });
 
         const original = await getOriginal(db, photo);
@@ -147,6 +196,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
 
     close() {
       openToken++;
+      known = null;
       set({ photo: null, status: "idle", doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null, saveError: null });
     },
 
@@ -234,6 +284,23 @@ export const useDevelop = create<DevelopState>((set, get) => {
       set({ preview });
     },
 
+    async reloadEdit() {
+      const run = saving.then(async () => {
+        const photo = get().photo;
+        if (!photo || known?.photoId !== photo.id) return;
+        const stored = await getEdit(await getDb(), photo.id);
+        if (!stored || deepEqual(stored, known.doc) || get().photo?.id !== photo.id) return;
+        const { doc, settings } = get();
+        // Unchanged here: the document is what Develop last read or wrote (none yet: not saved).
+        const untouched = doc && settings && deepEqual(settings, doc.settings) && (known.doc === undefined || deepEqual(doc, known.doc));
+        if (!untouched) return;
+        known = { photoId: photo.id, doc: stored };
+        set({ doc: stored, settings: cloneSettings(stored.settings), preview: null });
+      });
+      saving = run.catch(() => undefined);
+      await run;
+    },
+
     renderContext(srcWidth, srcHeight) {
       const { source, analysis } = get();
       if (!source) return null;
@@ -266,8 +333,7 @@ export async function pasteSettings(photoIds: string[]): Promise<number> {
     const photo = photos.find((p) => p.id === id);
     if (!photo) continue;
     const doc = (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
-    const next = edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings");
-    await save(next, photo);
+    const next = await save(edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings"), photo);
     changed++;
     // Keep the open photo in sync when it is one of the targets.
     if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings) });
@@ -291,8 +357,8 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
       // The photo open in Develop starts from its in-memory document: it may hold an edit whose
       // save is still in flight (or failed), which the stored copy does not have yet.
       const open = useDevelop.getState();
-      const doc =
-        (open.photo?.id === id ? open.doc : null) ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
+      const fromOpen = open.photo?.id === id ? open.doc : null;
+      const doc = fromOpen ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
       let analysis: AutoAnalysis | undefined;
       if (preset.adaptive?.autoTone) {
         const original = await getOriginal(db, photo);
@@ -302,8 +368,7 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
       const settings = applyPreset(doc.settings, preset, amount, analysis);
       if (deepEqual(settings, doc.settings)) continue;
       const label = amount === 1 ? `Preset: ${preset.name}` : `Preset: ${preset.name} (${Math.round(amount * 100)} %)`;
-      const next = edits.commitEdit(doc, settings, label);
-      await save(next, photo);
+      const next = await save(edits.commitEdit(doc, settings, label), photo, fromOpen ? basisFor(id) : undefined);
       changed++;
       // Keep the open photo in sync when it is one of the targets.
       if (useDevelop.getState().photo?.id === id) useDevelop.setState({ doc: next, settings: cloneSettings(next.settings), preview: null });

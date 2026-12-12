@@ -91,3 +91,69 @@ it("a photo deleted on another device goes to the trash here, out of sync until 
   expect((await sync(idbLocal(deviceB), cloud)).errors).toEqual([]);
   expect((await listPhotos(deviceB)).map((p) => p.id)).toEqual(["p1"]);
 });
+
+/** B has p1 with an edit (exposure 1.5), synced; then p1 is deleted in the cloud (with its edit). */
+async function editedPhotoDeletedInCloud(): Promise<void> {
+  await addPhoto(deviceA, photo("p1"), new Blob([new Uint8Array([1])]), { thumbnail: new Blob(), preview: new Blob() });
+  const doc = createEditDocument("p1", false);
+  doc.settings.light.exposure = 1.5;
+  await putEdit(deviceA, doc);
+  await sync(idbLocal(deviceA), cloud);
+  await sync(idbLocal(deviceB), cloud);
+  expect((await getEdit(deviceB, "p1"))?.settings.light.exposure).toBe(1.5);
+  await t.asService("delete from public.photos");
+}
+
+it("keeps a photo's edit when the photo's deletion is not reached in the same sync (photos not listed)", async () => {
+  await editedPhotoDeletedInCloud();
+  const local = idbLocal(deviceB);
+  const offlinePhotos: RemoteSide = {
+    ...cloud,
+    revisions: (kind) => (kind === "photos" ? Promise.reject(new Error("offline")) : cloud.revisions(kind)),
+  };
+  expect((await sync(local, offlinePhotos)).errors.map((e) => e.key)).toEqual(["*"]);
+  expect((await getEdit(deviceB, "p1"))?.settings.light.exposure).toBe(1.5);
+  // Next time the photo goes to the trash with its edit; restored, both are back in the cloud.
+  expect(await sync(local, cloud)).toMatchObject({ deletedHere: 1, errors: [] });
+  expect((await getEdit(deviceB, "p1"))?.settings.light.exposure).toBe(1.5);
+  await restorePhotos(deviceB, ["p1"]);
+  expect(await sync(local, cloud)).toMatchObject({ uploaded: 2, errors: [] });
+  expect((await t.asService("select count(*)::int as n from public.edits")).rows).toEqual([{ n: 1 }]);
+});
+
+it("keeps a photo's edit when the photo changed here during the sync and comes back", async () => {
+  await editedPhotoDeletedInCloud();
+  const local = idbLocal(deviceB);
+  const racing = {
+    ...local,
+    async replace(kind: Parameters<typeof local.replace>[0], key: string, expected: unknown, next: unknown) {
+      // The user rates the photo just before the sync would move it to the trash.
+      if (kind === "photos" && next === undefined) await updatePhotos(deviceB, [key], () => ({ rating: 4 }));
+      return local.replace(kind, key, expected, next);
+    },
+  };
+  expect(await sync(racing, cloud)).toMatchObject({ deletedHere: 0, errors: [] });
+  expect((await getEdit(deviceB, "p1"))?.settings.light.exposure).toBe(1.5);
+  // The changed photo beats the delete and goes back to the cloud, with its edit.
+  expect(await sync(local, cloud)).toMatchObject({ uploaded: 2, errors: [] });
+  const { rows } = await t.asService("select document from public.edits");
+  expect((rows[0] as { document: { settings: { light: { exposure: number } } } }).document.settings.light.exposure).toBe(1.5);
+});
+
+it("a photo in this device's trash after a cloud delete leaves it when another device brings it back", async () => {
+  await addPhoto(deviceA, photo("p1"), new Blob([new Uint8Array([1])]), { thumbnail: new Blob(), preview: new Blob() });
+  await sync(idbLocal(deviceA), cloud);
+  await sync(idbLocal(deviceB), cloud);
+  await t.asService("delete from public.photos");
+  await sync(idbLocal(deviceB), cloud);
+  expect((await listPhotos(deviceB))[0].cloudDeletedAt).toBeDefined();
+  // A changed the photo before it heard of the delete: its change wins and re-creates it.
+  await updatePhotos(deviceA, ["p1"], () => ({ rating: 5 }));
+  expect(await sync(idbLocal(deviceA), cloud)).toMatchObject({ uploaded: 1 });
+  expect(await sync(idbLocal(deviceB), cloud)).toMatchObject({ downloaded: 1, deferred: 0, errors: [] });
+  const [back] = await listPhotos(deviceB);
+  expect(back.deletedAt).toBeUndefined();
+  expect(back.cloudDeletedAt).toBeUndefined();
+  expect(back.rating).toBe(5);
+  expect(await sync(idbLocal(deviceB), cloud)).toMatchObject({ uploaded: 0, downloaded: 0, deferred: 0 });
+});

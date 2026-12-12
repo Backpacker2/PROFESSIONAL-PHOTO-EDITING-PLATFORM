@@ -10,8 +10,13 @@ import { TABLES, type SyncKind } from "./tables";
 
 /** Rows asked for per request when listing (Supabase returns at most its `max_rows`, 1000 by default). */
 const PAGE = 1000;
-/** Keys per request when fetching records (keeps the URL short). */
+/**
+ * Keys per request when fetching records: keeps the URL short and a response's size bounded.
+ * The schema caps each record's stored (compressed) size: photos 256 KiB, edit documents
+ * 8 MiB; as JSON text an edit document can be several times that, so edits go 10 at a time.
+ */
 const FETCH_CHUNK = 100;
+export const FETCH_CHUNK_EDITS = 10;
 
 /** Postgres' unique-violation code: a record with this key exists already. */
 const UNIQUE_VIOLATION = "23505";
@@ -54,7 +59,7 @@ export function supabaseRemote(client: SupabaseClient, pageSize = PAGE): RemoteS
       // are asked for again; a request that returns nothing means the rest were deleted.
       let pending = keys;
       while (pending.length > 0) {
-        const ask = pending.slice(0, FETCH_CHUNK);
+        const ask = pending.slice(0, kind === "edits" ? FETCH_CHUNK_EDITS : FETCH_CHUNK);
         const { data, error } = await client.from(table).select(`key:${keyColumn}, revision, value:${valueColumn}`).in(keyColumn, ask);
         if (error) throw fail(`Reading ${table}`, error);
         const rows = (data ?? []) as unknown as Row[];

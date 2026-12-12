@@ -26,6 +26,8 @@ interface CatalogState {
   lastImport: ImportReport | null;
 
   load(): Promise<void>;
+  /** Reads the catalog again without a loading state (after a sync changed it). */
+  reload(): Promise<void>;
   importFiles(files: ImportFile[], options: ImportOptions): Promise<ImportReport>;
   dismissImportReport(): void;
   update(ids: string[], patch: (photo: Photo) => Partial<Photo>): Promise<void>;
@@ -50,6 +52,14 @@ function replaceById<T extends { id: string }>(list: T[], updated: T[]): T[] {
   return list.map((item) => byId.get(item.id) ?? item);
 }
 
+async function readCatalog(): Promise<Pick<CatalogState, "photos" | "albums" | "presets" | "editedIds">> {
+  const db = await getDb();
+  const [photos, albums, presets, edits] = await Promise.all([repo.listPhotos(db), repo.listAlbums(db), repo.listPresets(db), repo.listEdits(db)]);
+  const asRaw = new Map(photos.map((p) => [p.id, developsAsRaw(p)]));
+  const editedIds = new Set(edits.filter((doc) => isEdited(doc, asRaw.get(doc.photoId) === true)).map((doc) => doc.photoId));
+  return { photos, albums, presets, editedIds };
+}
+
 export const useCatalog = create<CatalogState>((set, get) => ({
   status: "idle",
   photos: [],
@@ -63,19 +73,14 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     if (get().status === "loading") return;
     set({ status: "loading", error: undefined });
     try {
-      const db = await getDb();
-      const [photos, albums, presets, edits] = await Promise.all([
-        repo.listPhotos(db),
-        repo.listAlbums(db),
-        repo.listPresets(db),
-        repo.listEdits(db),
-      ]);
-      const asRaw = new Map(photos.map((p) => [p.id, developsAsRaw(p)]));
-      const editedIds = new Set(edits.filter((doc) => isEdited(doc, asRaw.get(doc.photoId) === true)).map((doc) => doc.photoId));
-      set({ status: "ready", photos, albums, presets, editedIds });
+      set({ status: "ready", ...(await readCatalog()) });
     } catch (error) {
       set({ status: "error", error: (error as Error).message });
     }
+  },
+
+  async reload() {
+    set(await readCatalog());
   },
 
   async importFiles(files, options) {

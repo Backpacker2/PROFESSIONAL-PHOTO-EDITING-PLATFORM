@@ -1,5 +1,6 @@
 import { deepEqual } from "@/lib/deepEqual";
 import type { CatalogDb, KeyValue } from "@/modules/catalog/db";
+import type { Photo } from "@/modules/catalog/types";
 import type { LocalSide, SyncBase } from "./engine";
 import { SYNCED_SETTING_KEYS, type SyncKind } from "./tables";
 
@@ -41,8 +42,10 @@ export function idbLocal(db: CatalogDb, settingKeys: readonly string[] = SYNCED_
         return out;
       }
       const values = (await db.getAll(STORES[kind])) as unknown[];
+      if (kind !== "photos" && kind !== "edits") return new Map(values.map((v) => [keyOf(kind, v), json(v)]));
       // Photos deleted in the cloud and kept in the trash here are out of sync, with their edits.
-      const detached = new Set((await db.getAll("photos")).filter((p) => p.cloudDeletedAt !== undefined).map((p) => p.id));
+      const photos = kind === "photos" ? (values as Photo[]) : await db.getAll("photos");
+      const detached = new Set(photos.filter((p) => p.cloudDeletedAt !== undefined).map((p) => p.id));
       return new Map(values.filter((v) => !detached.has(keyOf(kind, v))).map((v) => [keyOf(kind, v), json(v)]));
     },
 
@@ -61,6 +64,8 @@ export function idbLocal(db: CatalogDb, settingKeys: readonly string[] = SYNCED_
         return true;
       }
       if (kind === "photos" && next === undefined) return deletePhoto(db, key, expected);
+      if (kind === "photos" && expected === undefined) return downloadPhoto(db, key, next as Photo);
+      if (kind === "edits" && next === undefined) return deleteEdit(db, key, expected);
       const store = STORES[kind];
       if (next !== undefined && keyOf(kind, next) !== key) throw new Error(`A ${kind} record does not match its key ${key}.`);
       const tx = db.transaction(store, "readwrite");
@@ -87,6 +92,47 @@ export function idbLocal(db: CatalogDb, settingKeys: readonly string[] = SYNCED_
       else await db.delete("syncBases", id);
     },
   };
+}
+
+/**
+ * A photo new in the cloud. If this device still has it in the trash because it was deleted in
+ * the cloud before, another device brought it back: it leaves the trash with the cloud's record.
+ */
+async function downloadPhoto(db: CatalogDb, id: string, next: Photo): Promise<boolean> {
+  const tx = db.transaction("photos", "readwrite");
+  const current = await tx.store.get(id);
+  if (current && current.cloudDeletedAt === undefined) {
+    await tx.done;
+    return false;
+  }
+  await tx.store.put(next);
+  await tx.done;
+  return true;
+}
+
+/**
+ * An edit deleted in the cloud. The cloud deletes a photo's edit with the photo, so this happens
+ * when the photo goes too, and the edit then stays here with the photo in the trash. If the
+ * photo is still here and not on its way to the trash (its deletion failed or was not reached
+ * in this sync, or the photo changed here and will come back), the edit is kept and its base is
+ * dropped: the next sync uploads it again with the photo, or hides it once the photo is in the
+ * trash. Never an edit whose photo is still here.
+ */
+async function deleteEdit(db: CatalogDb, photoId: string, expected: unknown): Promise<boolean> {
+  const tx = db.transaction(["edits", "photos", "syncBases"], "readwrite");
+  const [current, photo] = await Promise.all([tx.objectStore("edits").get(photoId), tx.objectStore("photos").get(photoId)]);
+  if (!deepEqual(json(current), expected)) {
+    await tx.done;
+    return false;
+  }
+  if (photo && photo.cloudDeletedAt === undefined) {
+    await tx.objectStore("syncBases").delete(`edits/${photoId}`);
+    await tx.done;
+    return false;
+  }
+  await tx.objectStore("edits").delete(photoId);
+  await tx.done;
+  return true;
 }
 
 /**
