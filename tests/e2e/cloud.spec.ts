@@ -100,6 +100,8 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   const password = "correct horse";
   const uid = api.createUser(email);
   const owner = { uid, email, password };
+  // The owner's plan stores original files.
+  api.sql(`insert into public.subscriptions (user_id, plan_id, status) values ('${uid}', 'professional', 'active')`);
   const other = { uid: api.createUser("other@example.test"), email: "other@example.test", password: "another secret" };
 
   // Device A: a rated photo, then a wrong password, then signing in (which syncs).
@@ -120,6 +122,7 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await dialogA.getByRole("button", { name: "Sign in" }).click();
   await expect(dialogA.getByTestId("sync-summary")).toContainText("sent to the cloud", { timeout: 30_000 });
   await expect(dialogA.getByTestId("sync-summary")).toContainText("1 photo preview sent to the cloud");
+  await expect(dialogA.getByTestId("sync-summary")).toContainText("1 original file sent to the cloud");
   expect(api.sql("select count(*) from public.photos").trim()).toBe("1");
   expect(api.sql("select count(*) from storage.objects where bucket_id = 'previews'").trim()).toBe("2");
 
@@ -189,6 +192,12 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await expect(dialogA.getByTestId("sync-summary")).not.toContainText("deleted");
   expect(api.sql(`select count(*) from public.photos where user_id = '${other.uid}'`).trim()).toBe("1");
   expect(api.sql(`select count(*) from public.photos where user_id = '${uid}'`).trim()).toBe("1");
+
+  // B opens the photo in Develop: its original comes from the cloud and develops here.
+  await pageB.keyboard.press("Escape");
+  await tilesB.first().dblclick();
+  await expect(pageB.getByTestId("develop-canvas")).toBeVisible({ timeout: 30_000 });
+  await expect(pageB.getByTestId("viewport")).not.toContainText("missing");
   await a.close();
   await b.close();
 });

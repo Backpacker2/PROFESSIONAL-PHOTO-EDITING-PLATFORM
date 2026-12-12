@@ -118,8 +118,7 @@ describe("synced catalog", () => {
     // The client cannot set the revision itself.
     await t.asUser(alice, "update public.photos set revision = 1000000 where id = 'p1'");
     const third = (await t.asUser(alice, "select revision from public.photos")).rows[0].revision as number;
-    expect(third).toBeGreaterThan(second);
-    expect(third).toBeLessThan(1000000);
+    expect(third).toBe(second);
     // Not even the server can move a row to another owner.
     await expect(t.asService("update public.photos set user_id = $1", [bob])).rejects.toThrow(/owner of a row cannot change/);
   });
@@ -357,5 +356,64 @@ describe("preview versions", () => {
     await t.asUser(alice, "insert into public.photo_previews (photo_id, rendered_from) values ('p3', 1)");
     await expect(t.asUser(alice, "update public.photo_previews set user_id = $1", [bob])).rejects.toThrow(/permission denied/);
     await expect(t.asUser(alice, "update public.photo_previews set photo_id = 'p4'")).rejects.toThrow(/row-level security/);
+  });
+});
+
+describe("original transfer", () => {
+  const upload = (uid: string, name: string, size: number) =>
+    t.asUser(uid, "insert into storage.objects (bucket_id, name, metadata) values ('originals', $1, $2)", [name, { size }]);
+  const revisionOf = async (uid: string, id: string) =>
+    (await t.asUser(uid, "select revision::int as r, updated_at::text as at from public.photos where id = $1", [id])).rows[0];
+
+  it("setting a photo's original path keeps its revision; any other change raises it", async () => {
+    await addPhoto(alice, "p1");
+    const before = await revisionOf(alice, "p1");
+    await t.asUser(alice, "update public.photos set original_path = $1 where id = 'p1'", [`${alice}/p1`]);
+    expect(await revisionOf(alice, "p1")).toEqual(before);
+    // A device that read the row before can still write its record.
+    expect((await t.asUser(alice, "update public.photos set record = '{\"rating\":2}' where id = 'p1' and revision = $1 returning id", [before.r])).rows).toHaveLength(1);
+    const after = await revisionOf(alice, "p1");
+    expect(after.r).toBeGreaterThan(before.r as number);
+    // Together with another column it is a change.
+    await t.asUser(alice, "update public.photos set original_path = null, file_size = 7 where id = 'p1'");
+    expect((await revisionOf(alice, "p1")).r).toBeGreaterThan(after.r as number);
+    // Other tables keep raising it on every update.
+    await t.asUser(alice, "insert into public.albums (id, record) values ('a1', '{}')");
+    const album = (await t.asUser(alice, "select revision::int as r from public.albums")).rows[0].r as number;
+    await t.asUser(alice, "update public.albums set record = '{}'");
+    expect((await t.asUser(alice, "select revision::int as r from public.albums")).rows[0].r).toBeGreaterThan(album);
+  });
+
+  it("lists which of the user's photos have their original stored, the plan's room and orphans", async () => {
+    await subscribe(alice, "professional");
+    await t.asService("update public.plans set storage_bytes = $1 where id = 'professional'", [10 * MB]);
+    await addPhoto(alice, "p1", { original: true });
+    await addPhoto(alice, "p2", { original: true });
+    await addPhoto(alice, "p3");
+    await upload(alice, `${alice}/p1`, 3 * MB);
+    const states = async (uid: string) => (await t.asUser(uid, "select photo_id, stored from public.original_states() order by photo_id")).rows;
+    expect(await states(alice)).toEqual([
+      { photo_id: "p1", stored: true },
+      { photo_id: "p2", stored: false },
+      { photo_id: "p3", stored: false },
+    ]);
+    expect((await t.asUser(alice, "select limit_bytes::int as l, used_bytes::int as u from public.original_storage()")).rows).toEqual([{ l: 10 * MB, u: 3 * MB }]);
+    // Bob sees none of it; on the free plan his limit is 0.
+    expect(await states(bob)).toEqual([]);
+    expect((await t.asUser(bob, "select limit_bytes::int as l, used_bytes::int as u from public.original_storage()")).rows).toEqual([{ l: 0, u: 0 }]);
+    expect((await t.asUser(bob, "select * from public.orphaned_originals()")).rows).toEqual([]);
+    // The photo row goes: its stored file is an orphan (for Alice only) until deleted.
+    expect((await t.asUser(alice, "select * from public.orphaned_originals()")).rows).toEqual([]);
+    await t.asUser(alice, "delete from public.photos where id = 'p1'");
+    expect((await t.asUser(alice, "select * from public.orphaned_originals()")).rows).toEqual([{ name: `${alice}/p1` }]);
+    expect((await t.asUser(bob, "select * from public.orphaned_originals()")).rows).toEqual([]);
+    expect((await t.asUser(alice, "delete from storage.objects where name = $1", [`${alice}/p1`])).affectedRows).toBe(1);
+    expect((await t.asUser(alice, "select used_bytes::int as u from public.original_storage()")).rows).toEqual([{ u: 0 }]);
+    // Unlimited plans report no limit; anonymous callers may not ask.
+    await t.asService("update public.plans set storage_bytes = null where id = 'professional'");
+    expect((await t.asUser(alice, "select limit_bytes from public.original_storage()")).rows).toEqual([{ limit_bytes: null }]);
+    for (const fn of ["original_states", "original_storage", "orphaned_originals"]) {
+      await expect(t.asAnon(`select * from public.${fn}()`)).rejects.toThrow(/permission denied/);
+    }
   });
 });

@@ -1,11 +1,10 @@
 "use client";
 
-import { getOriginal } from "@/modules/catalog/repository";
+import { loadOriginal } from "./originals";
 import type { Photo } from "@/modules/catalog/types";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
 import { decodeForDevelop } from "@/modules/import/decode";
 import { useCatalog } from "./catalogStore";
-import { getDb } from "./db";
 import { useView } from "./viewStore";
 
 /**
@@ -23,12 +22,11 @@ export function decodeSizeWithin(photo: Pick<Photo, "width" | "height">, count: 
 
 /** Decodes the photos' originals to linear images of at most `size` px on the long side. */
 export async function decodeOriginals(photos: Photo[], size: number, onProgress: (step: string) => void, signal?: AbortSignal): Promise<FloatImage[]> {
-  const db = await getDb();
   const images: FloatImage[] = [];
   for (let i = 0; i < photos.length; i++) {
     signal?.throwIfAborted();
     onProgress(`Decoding ${i + 1} of ${photos.length}…`);
-    const blob = await getOriginal(db, photos[i]);
+    const blob = await loadOriginal(photos[i]);
     if (!blob) throw new Error(`The original of ${photos[i].fileName} is missing.`);
     images.push((await decodeForDevelop(blob, photos[i].kind, size)).image);
   }

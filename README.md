@@ -54,7 +54,7 @@ npm run test:e2e     # end-to-end tests against a production build
 | `src/modules/hdr` | HDR merge: alignment, exposure matching, weighted merge, deghosting (in a Web Worker); half-float TIFF files for the result |
 | `src/modules/panorama` | Panorama merge: feature detection and matching, RANSAC homographies, cylindrical/perspective stitching with brightness matching, feathering and auto crop (in a Web Worker) |
 | `src/modules/ai` | On-device AI: selections for masks (MediaPipe segmentation in a Web Worker, edge refinement with a guided filter, sky estimate, per-photo plane cache) and content labels for search (object detection and classification, background labeller) |
-| `src/modules/sync` | Cloud sync: the sync engine (per-record bases, three-way merge, conditional writes), the IndexedDB and Supabase sides, the Supabase client |
+| `src/modules/sync` | Cloud sync: the sync engine (per-record bases, three-way merge, conditional writes), the IndexedDB and Supabase sides, the transfer of previews and original files, the Supabase client |
 | `src/modules/export` | Export Studio: full-size render, Lanczos resize in linear light, output colour spaces with generated ICC profiles, output sharpening, watermark, EXIF/XMP writers, JPEG/WebP metadata injection, PNG and TIFF encoders (8/16-bit), export presets |
 | `tests/fixtures` | Preset and JPEG fixtures; RAW samples and the AI test portrait are downloaded by `npm run fixtures` |
 | `tests/browser` | WebGL-vs-CPU engine tests in headless Chromium |
@@ -62,5 +62,5 @@ npm run test:e2e     # end-to-end tests against a production build
 | `supabase` | Cloud schema (migrations with RLS, plans, storage) and its tests (PGlite; PostgREST on PostgreSQL) |
 | `scripts` | Fixture and AI model download, copying of runtime files to `public/vendor` |
 
-Modules that are still to come (more AI tools, transferring photos through the cloud, billing)
+Modules that are still to come (more AI tools, billing)
 are listed with their status in [docs/TODO.md](docs/TODO.md).

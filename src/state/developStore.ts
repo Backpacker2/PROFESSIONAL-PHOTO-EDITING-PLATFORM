@@ -16,7 +16,8 @@ import {
   type DevelopSettings,
   type SettingsGroupId,
 } from "@/modules/develop/settings";
-import { getEdit, getOriginal } from "@/modules/catalog/repository";
+import { getEdit } from "@/modules/catalog/repository";
+import { loadOriginal } from "./originals";
 import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
 import { applyPreset } from "@/modules/presets/apply";
@@ -202,7 +203,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
         known = { photoId: photo.id, doc: stored };
         set({ doc, settings: cloneSettings(doc.settings) });
 
-        const original = await getOriginal(db, photo);
+        const original = await loadOriginal(photo);
         if (!original) throw new Error("The original file of this photo is missing from the catalog.");
         const decoded = await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE);
         if (token !== openToken) return;
@@ -397,7 +398,7 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
     try {
       let analysis: AutoAnalysis | undefined;
       if (preset.adaptive?.autoTone) {
-        const original = await getOriginal(db, photo);
+        const original = await loadOriginal(photo);
         if (!original) throw new Error(`The original file of ${photo.fileName} is missing.`);
         analysis = analyzeImage((await decodeForDevelop(original, photo.kind, DEVELOP_PREVIEW_SIZE)).image);
       }

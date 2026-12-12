@@ -10,8 +10,8 @@ Row Level Security. Apply it to a Supabase project with the Supabase CLI (`supab
 default privileges, `auth.users`/`auth.uid()`, `storage.buckets`/`storage.objects`). The tests run
 with the other unit tests (`npm test`).
 
-`tests/supabaseRemote.test.ts` and `tests/supabasePreviews.test.ts` test the app's Supabase
-adapters through `@supabase/supabase-js` against a real PostgREST server on a local Postgres 16
+`tests/supabaseRemote.test.ts`, `tests/supabasePreviews.test.ts` and
+`tests/supabaseOriginals.test.ts` test the app's Supabase adapters through `@supabase/supabase-js` against a real PostgREST server on a local Postgres 16
 with the same migrations; Storage requests are answered there by a stand-in
 (`tests/storageStub.ts`) that writes `storage.objects` as the signed-in user, so the bucket
 policies decide, and keeps the files in memory: it is not the real Storage server. They need the

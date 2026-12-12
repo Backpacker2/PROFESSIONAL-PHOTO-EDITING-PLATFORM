@@ -35,8 +35,12 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
+/** Files (an original can be hundreds of MB) get longer than other requests. */
+const FILE_TIMEOUT_MS = 30 * 60_000;
+
 const fetchWithTimeout: typeof fetch = (input, init) => {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const timeout = AbortSignal.timeout(url.includes("/storage/v1/object/") ? FILE_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
   const signal = init?.signal ? anySignal([init.signal, timeout]) : timeout;
   return fetch(input, { ...init, signal });
 };

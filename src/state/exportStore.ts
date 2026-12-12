@@ -4,7 +4,8 @@ import { Zip, ZipPassThrough } from "fflate";
 import { create } from "zustand";
 import { createId } from "@/lib/id";
 import { uniqueNames } from "@/lib/naming";
-import { getEdit, getOriginal, getValue, setValue } from "@/modules/catalog/repository";
+import { getEdit, getValue, setValue } from "@/modules/catalog/repository";
+import { loadOriginal } from "./originals";
 import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { defaultSettingsFor } from "@/modules/develop/settings";
 import { exportFileName, exportPhoto } from "@/modules/export/exportPhoto";
@@ -124,7 +125,7 @@ export const useExport = create<ExportState>((set, get) => {
     for (const [i, photo] of photos.entries()) {
       if (controller.signal.aborted) break;
       try {
-        const original = await getOriginal(db, photo);
+        const original = await loadOriginal(photo);
         if (!original) throw new Error("The original file is missing from the catalog.");
         const develop = (await getEdit(db, photo.id))?.settings ?? defaultSettingsFor(developsAsRaw(photo));
         const file = await exportPhoto(photo, original, develop, job.settings, i + 1, { signal: controller.signal });

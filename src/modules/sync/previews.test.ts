@@ -6,7 +6,8 @@ import type { Photo } from "@/modules/catalog/types";
 import { commitEdit, createEditDocument, type EditDocument } from "@/modules/develop/editDocument";
 import { cloneSettings } from "@/modules/develop/settings";
 import { idbPreviews } from "./idbPreviews";
-import { signedInOnly, syncPreviews, type PreviewFiles, type PreviewsRemote } from "./previews";
+import { syncPreviews, type PreviewFiles, type PreviewsRemote } from "./previews";
+import { signedInOnly } from "./signedIn";
 
 /** The cloud's preview store in memory: files and the version each photo's files show. */
 class MemoryPreviews implements PreviewsRemote {
@@ -195,7 +196,7 @@ describe("preview transfer", () => {
       await upload(...args);
       signedIn = false; // signed out (or in as someone else) after the first upload
     };
-    const report = await syncPreviews(idbPreviews(a), signedInOnly(cloud, () => signedIn));
+    const report = await syncPreviews(idbPreviews(a), signedInOnly<PreviewsRemote>(cloud, () => signedIn));
     expect(report.uploaded).toBe(1);
     expect(report.errors).toEqual([{ photoId: "*", message: "The signed-in account changed during the sync." }]);
     expect(cloud.files.size).toBe(1);

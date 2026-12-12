@@ -5,13 +5,18 @@ import type { Session } from "@supabase/supabase-js";
 import { cloudClient, cloudConfig } from "@/modules/sync/cloud";
 import { AccountMismatchError, switchAccount, syncAs, type SyncAccount, type SyncReport } from "@/modules/sync/engine";
 import { idbLocal } from "@/modules/sync/idbLocal";
+import { idbOriginals } from "@/modules/sync/idbOriginals";
 import { idbPreviews } from "@/modules/sync/idbPreviews";
-import { signedInOnly, syncPreviews, type PreviewsReport } from "@/modules/sync/previews";
+import { syncOriginals, type OriginalsRemote, type OriginalsReport } from "@/modules/sync/originals";
+import { syncPreviews, type PreviewsReport } from "@/modules/sync/previews";
+import { signedInOnly } from "@/modules/sync/signedIn";
+import { supabaseOriginals } from "@/modules/sync/supabaseOriginals";
 import { supabasePreviews } from "@/modules/sync/supabasePreviews";
 import { supabaseRemote } from "@/modules/sync/supabaseRemote";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { useDevelop } from "./developStore";
+import { setOriginalSource } from "./originals";
 import { forgetPreviews } from "./thumbnails";
 
 /**
@@ -31,6 +36,9 @@ interface SyncState {
   notice: string | null;
   /** The account this catalog syncs with, when another one is signed in (nothing was synced). */
   mismatch: SyncAccount | null;
+  /** Whether syncs upload original files (on plans that store them); a choice of this browser. */
+  uploadOriginals: boolean;
+  setUploadOriginals(on: boolean): void;
 
   /** Restores a saved sign-in and follows sign-in changes (call once, in the browser). */
   init(): void;
@@ -42,9 +50,20 @@ interface SyncState {
   switchToSignedIn(): Promise<CloudReport | null>;
 }
 
-/** What a sync did: the records (catalog, edits, albums, presets, settings) and the previews. */
+/** What a sync did: the records (catalog, edits, albums, presets, settings), previews and originals. */
 export interface CloudReport extends SyncReport {
   previews: PreviewsReport;
+  originals: OriginalsReport;
+}
+
+const UPLOAD_ORIGINALS_KEY = "pep-upload-originals";
+
+function readUploadOriginals(): boolean {
+  try {
+    return typeof localStorage === "undefined" || localStorage.getItem(UPLOAD_ORIGINALS_KEY) !== "false";
+  } catch {
+    return true;
+  }
 }
 
 const userOf = (session: Session | null) => (session?.user ? { id: session.user.id, email: session.user.email ?? "" } : null);
@@ -62,11 +81,29 @@ export const useSync = create<SyncState>((set, get) => ({
   error: null,
   notice: null,
   mismatch: null,
+  uploadOriginals: readUploadOriginals(),
+
+  setUploadOriginals(on) {
+    try {
+      localStorage.setItem(UPLOAD_ORIGINALS_KEY, String(on));
+    } catch {
+      // kept for this page only
+    }
+    set({ uploadOriginals: on });
+  },
 
   init() {
     const client = cloudClient();
     if (!client || initialized) return;
     initialized = true;
+    // Originals this device lacks come from the cloud of the account this catalog syncs with.
+    setOriginalSource(async (photo) => {
+      const user = get().user;
+      if (!user) return null;
+      const bound = await idbLocal(await getDb()).account();
+      if (bound?.id !== user.id) return null;
+      return supabaseOriginals(client, user.id).download(photo.virtualCopyOf ?? photo.id);
+    });
     void client.auth.getSession().then(({ data }) => set({ user: userOf(data.session) }));
     client.auth.onAuthStateChange((_event, session) => {
       const user = userOf(session);
@@ -140,7 +177,11 @@ async function sync(switching: boolean): Promise<CloudReport | null> {
       const records = await syncAs(idbLocal(db), supabaseRemote(client), account, stillSignedIn);
       // Then the previews, which follow the edits just synced.
       const previews = await syncPreviews(idbPreviews(db, forgetPreviews), signedInOnly(supabasePreviews(client, account.id), stillSignedIn));
-      return { ...records, previews };
+      // Then the originals (uploads only: another device downloads one when it needs it).
+      const originals = await syncOriginals(idbOriginals(db), signedInOnly<OriginalsRemote>(supabaseOriginals(client, account.id), stillSignedIn), {
+        upload: get().uploadOriginals,
+      });
+      return { ...records, previews, originals };
     };
     // One tab at a time: two syncs of one catalog would compare against each other's writes.
     const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;

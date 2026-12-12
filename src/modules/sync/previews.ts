@@ -1,3 +1,5 @@
+import { AccountChangedError } from "./signedIn";
+
 /**
  * Moves photo previews (the thumbnail and the larger preview JPEG) through the cloud, so a photo
  * synced from another device shows in the library here. Previews show a photo with its edit; the
@@ -52,32 +54,6 @@ export interface PreviewsReport {
   removed: number;
   /** Per photo; photoId "*" when the transfer as a whole failed. */
   errors: Array<{ photoId: string; message: string }>;
-}
-
-/** The signed-in account changed during the transfer: it stops (see `signedInOnly`). */
-export class AccountChangedError extends Error {
-  constructor() {
-    super("The signed-in account changed during the sync.");
-    this.name = "AccountChangedError";
-  }
-}
-
-/**
- * `remote` for as long as `stillSignedIn()`: once the signed-in account changed, every call
- * rejects, so nothing of one account is written to another's previews (see engine.syncAs).
- */
-export function signedInOnly(remote: PreviewsRemote, stillSignedIn: () => boolean): PreviewsRemote {
-  const check =
-    <A extends unknown[], R>(call: (...args: A) => Promise<R>) =>
-    (...args: A): Promise<R> =>
-      stillSignedIn() ? call(...args) : Promise.reject(new AccountChangedError());
-  return {
-    versions: check(remote.versions.bind(remote)),
-    upload: check(remote.upload.bind(remote)),
-    download: check(remote.download.bind(remote)),
-    orphans: check(remote.orphans.bind(remote)),
-    remove: check(remote.remove.bind(remote)),
-  };
 }
 
 export async function syncPreviews(local: PreviewsLocal, remote: PreviewsRemote): Promise<PreviewsReport> {

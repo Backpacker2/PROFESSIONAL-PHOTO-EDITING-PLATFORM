@@ -42,8 +42,9 @@ function SignIn() {
     >
       <p className="text-dim">
         Sign in to keep your catalog, edits, albums and presets in sync between your devices. Previews of your photos are synced too, so
-        they show on your other devices; the original image files are not uploaded yet, so a photo can only be developed and exported
-        on a device that has its original.
+        they show on your other devices. On plans with cloud storage the original files are uploaded as well, and another device
+        downloads one when you open the photo there; otherwise a photo can only be developed and exported on a device that has its
+        original.
       </p>
       <Field label="Email">
         <input className="input w-full" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
@@ -83,6 +84,7 @@ function Account({ email }: { email: string }) {
   const error = useSync((s) => s.error);
   const notice = useSync((s) => s.notice);
   const mismatch = useSync((s) => s.mismatch);
+  const uploadOriginals = useSync((s) => s.uploadOriginals);
   return (
     <div className="space-y-3 text-xs">
       <p>
@@ -96,6 +98,10 @@ function Account({ email }: { email: string }) {
           Sign out
         </Button>
       </div>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={uploadOriginals} onChange={(e) => useSync.getState().setUploadOriginals(e.target.checked)} />
+        Upload original files when syncing (uses your plan&apos;s cloud storage)
+      </label>
       {error && (
         <p className="text-danger" role="alert">
           Sync failed: {error}
@@ -124,8 +130,29 @@ function Account({ email }: { email: string }) {
 const KIND_NAMES = { photos: "photo", edits: "edit", albums: "album", presets: "preset", settings: "setting" } as const;
 const KIND_TITLES = { photos: "Photos", edits: "Edits", albums: "Albums", presets: "Presets", settings: "Settings" } as const;
 
-/** Preview errors listed one by one (a plan limit can refuse many photos alike). */
-const MAX_PREVIEW_ERRORS = 5;
+/** File errors listed one by one per kind (a plan limit can refuse many photos alike). */
+const MAX_FILE_ERRORS = 5;
+
+const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+
+/** Per-photo errors of a file transfer, those of the transfer as a whole ("*") first, cut short. */
+function FileErrors({ errors, whole, one, many }: { errors: Array<{ photoId: string; message: string }>; whole: string; one: string; many: string }) {
+  const sorted = [...errors.filter((e) => e.photoId === "*"), ...errors.filter((e) => e.photoId !== "*")];
+  return (
+    <>
+      {sorted.slice(0, MAX_FILE_ERRORS).map((e, i) => (
+        <li key={`${one}${i}`}>
+          {e.photoId === "*" ? whole : one}: {e.message}
+        </li>
+      ))}
+      {errors.length > MAX_FILE_ERRORS && (
+        <li>
+          …and {errors.length - MAX_FILE_ERRORS} more {many} could not be transferred.
+        </li>
+      )}
+    </>
+  );
+}
 
 function Summary({ at, report }: { at: number; report: CloudReport }) {
   const counts = [
@@ -140,14 +167,18 @@ function Summary({ at, report }: { at: number; report: CloudReport }) {
     [report.previews.uploaded, "sent to the cloud"],
     [report.previews.downloaded, "received"],
   ] as const;
+  const { originals } = report;
+  const files = [
+    ...images.filter(([n]) => n > 0).map(([n, what]) => `${n} photo ${n === 1 ? "preview" : "previews"} ${what}`),
+    ...(originals.uploaded > 0 ? [`${originals.uploaded} original ${originals.uploaded === 1 ? "file" : "files"} sent to the cloud (${megabytes(originals.bytes)})`] : []),
+    ...(originals.removed > 0 ? [`${originals.removed} original ${originals.removed === 1 ? "file" : "files"} of photos deleted in the cloud deleted there`] : []),
+  ];
   const changed = counts.filter(([n]) => n > 0);
-  const imagesChanged = images.filter(([n]) => n > 0);
-  // Errors of the transfer as a whole ("*") first: the list of photo errors is cut short.
-  const previewErrors = [...report.previews.errors.filter((e) => e.photoId === "*"), ...report.previews.errors.filter((e) => e.photoId !== "*")];
+  const errors = report.errors.length + report.previews.errors.length + originals.errors.length;
   return (
     <section className="space-y-1.5 rounded border border-line p-2" data-testid="sync-summary" aria-label="Last sync">
       <p className="text-dim">Last sync at {new Date(at).toLocaleTimeString()}</p>
-      {changed.length === 0 && imagesChanged.length === 0 ? (
+      {changed.length === 0 && files.length === 0 ? (
         <p>Everything was already in sync.</p>
       ) : (
         <ul className="list-inside list-disc">
@@ -156,10 +187,8 @@ function Summary({ at, report }: { at: number; report: CloudReport }) {
               {n} {n === 1 ? "record" : "records"} {what}
             </li>
           ))}
-          {imagesChanged.map(([n, what]) => (
-            <li key={`previews ${what}`}>
-              {n} photo {n === 1 ? "preview" : "previews"} {what}
-            </li>
+          {files.map((line) => (
+            <li key={line}>{line}</li>
           ))}
         </ul>
       )}
@@ -169,19 +198,22 @@ function Summary({ at, report }: { at: number; report: CloudReport }) {
           {report.conflicts.some((c) => c.kind === "edits") ? "; for edits this device's version is a snapshot" : ""}.
         </p>
       )}
-      {(report.errors.length > 0 || report.previews.errors.length > 0) && (
+      {originals.notUploaded > 0 && (
+        <p>
+          {originals.notUploaded} original {originals.notUploaded === 1 ? "file does" : "files do"} not fit your plan&apos;s cloud storage
+          and stayed on this device only.
+        </p>
+      )}
+      {originals.planStoresNone && <p className="text-dim">Your plan does not store original files in the cloud: they stay on this device.</p>}
+      {errors > 0 && (
         <ul className="space-y-0.5 text-danger" role="alert">
           {report.errors.map((e, i) => (
             <li key={i}>
               {e.key === "*" ? KIND_TITLES[e.kind] : `A ${KIND_NAMES[e.kind]}`}: {e.message}
             </li>
           ))}
-          {previewErrors.slice(0, MAX_PREVIEW_ERRORS).map((e, i) => (
-            <li key={`p${i}`}>{e.photoId === "*" ? "Photo previews" : "A photo preview"}: {e.message}</li>
-          ))}
-          {report.previews.errors.length > MAX_PREVIEW_ERRORS && (
-            <li>…and {report.previews.errors.length - MAX_PREVIEW_ERRORS} more photo previews could not be transferred.</li>
-          )}
+          <FileErrors errors={report.previews.errors} whole="Photo previews" one="A photo preview" many="photo previews" />
+          <FileErrors errors={originals.errors} whole="Original files" one="An original file" many="original files" />
         </ul>
       )}
     </section>
