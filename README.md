@@ -46,11 +46,12 @@ npm run test:e2e     # end-to-end tests against a production build
 | `src/modules/shortcuts` | Keyboard commands, default keys, user keymap with conflict handling |
 | `src/modules/workflow` | Workflow steps (manual and automatic), built-in workflows, photo filters, `.peworkflow` file format |
 | `src/modules/raw` | LibRaw (WebAssembly) RAW decoding |
+| `src/modules/hdr` | HDR merge: alignment, exposure matching, weighted merge, deghosting (in a Web Worker); half-float TIFF files for the result |
 | `src/modules/export` | Export Studio: full-size render, Lanczos resize in linear light, output colour spaces with generated ICC profiles, output sharpening, watermark, EXIF/XMP writers, JPEG/WebP metadata injection, PNG and TIFF encoders (8/16-bit), export presets |
 | `tests/fixtures` | Preset and JPEG fixtures; RAW samples are downloaded by `npm run fixtures` |
 | `tests/browser` | WebGL-vs-CPU engine tests in headless Chromium |
 | `tests/e2e` | End-to-end tests of the app (desktop and Pixel 7) |
 | `scripts` | Fixture download, copying of runtime files to `public/vendor` |
 
-Modules that are still to come (content-aware removal, HDR, panorama, AI, sync,
+Modules that are still to come (content-aware removal, panorama, AI, sync,
 billing, Supabase migrations) are listed with their status in [docs/TODO.md](docs/TODO.md).

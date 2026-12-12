@@ -40,6 +40,7 @@ export const SHORTCUT_ACTIONS = {
   "settings.paste": { label: "Paste settings onto the selection", defaults: ["Mod+Shift+V"] },
   "photo.export": { label: "Export the selection", defaults: ["Mod+Shift+E"] },
   "photo.rename": { label: "Rename the selection", defaults: ["F2"] },
+  "photo.hdr": { label: "Merge the selection to HDR", defaults: ["Mod+H"] },
   "app.help": { label: "Keyboard shortcuts", defaults: ["?"] },
 } as const satisfies Record<string, { label: string; defaults: readonly string[] }>;
 

@@ -113,6 +113,14 @@ describe("retouch spots", () => {
     for (const p of patches) expect(Math.max(p.x1 - p.x0, p.y1 - p.y0)).toBeLessThanOrEqual(PATCH_TILE);
   });
 
+  it("computes a heal correction once per spot, however many tiles the spot covers", () => {
+    const big: FloatImage = { width: 1200, height: 800, data: new Float32Array(1200 * 800 * 4).fill(0.4) };
+    const before = retouchStats.correctionNodes;
+    // Radius 300 px: the spot covers about nine 256 px tiles.
+    expect(new RetouchPatcher(big).update([newSpot("heal", "h", 0.5, 0.5, 0.25, 0.2, 0.5)]).length).toBeGreaterThan(4);
+    expect(retouchStats.correctionNodes - before).toBe(33 * 33);
+  });
+
   it("heals a large spot from a coarse correction grid, not a kernel sum per pixel", () => {
     const big: FloatImage = { width: 2400, height: 1600, data: new Float32Array(2400 * 1600 * 4).fill(0.3) };
     const before = retouchStats.correctionNodes;

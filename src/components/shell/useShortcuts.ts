@@ -7,7 +7,7 @@ import { pasteSettings, useDevelop } from "@/state/developStore";
 import { comboFromEvent, commandFor, type ShortcutId } from "@/modules/shortcuts/keymap";
 import { useShortcutMap } from "@/state/shortcutStore";
 import { useView } from "@/state/viewStore";
-import { exportSelection, renameSelection, setFlag, setLabel, setRating, trashOrRestore, virtualCopy } from "./photoActions";
+import { exportSelection, mergeSelectionToHdr, renameSelection, setFlag, setLabel, setRating, trashOrRestore, virtualCopy } from "./photoActions";
 
 /** Groups copied by Ctrl+Shift+C: everything except the photo-specific crop and geometry. */
 const QUICK_COPY_GROUPS = SETTINGS_GROUPS.map((g) => g.id).filter((id) => !PHOTO_SPECIFIC_GROUPS.includes(id));
@@ -156,6 +156,9 @@ function runCommand(command: ShortcutId, { photos, onOpen, onHelp }: CommandCont
       return;
     case "photo.rename":
       renameSelection();
+      return;
+    case "photo.hdr":
+      mergeSelectionToHdr();
       return;
     case "app.help":
       onHelp();

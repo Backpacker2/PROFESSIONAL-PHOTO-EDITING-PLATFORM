@@ -1,6 +1,7 @@
 import type { ColorLabel, PickFlag } from "@/modules/catalog/types";
 import { useCatalog } from "@/state/catalogStore";
 import { useExport } from "@/state/exportStore";
+import { useHdrDialog } from "@/state/hdrMerge";
 import { useView } from "@/state/viewStore";
 import { useRename } from "../library/RenameDialog";
 
@@ -23,6 +24,9 @@ export const setLabel = (label: ColorLabel) =>
 
 /** Opens the batch rename dialog for the selection. */
 export const renameSelection = () => useRename.getState().open(targetIds());
+
+/** Opens the Merge to HDR dialog for the selection. */
+export const mergeSelectionToHdr = () => useHdrDialog.getState().open(targetIds());
 
 /** Opens Export Studio for the selection. */
 export const exportSelection = () => useExport.getState().openDialog(targetIds());

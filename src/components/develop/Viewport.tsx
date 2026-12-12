@@ -82,6 +82,12 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const framingCommitted =
     !!settings && !!committed && deepEqual(settings.crop, committed.crop) && deepEqual(settings.geometry, committed.geometry);
   const [beforeReady, setBeforeReady] = useState(false);
+  // Another photo: hide the before canvas at once, it still holds the previous photo.
+  const [beforeSource, setBeforeSource] = useState(source);
+  if (beforeSource !== source) {
+    setBeforeSource(source);
+    setBeforeReady(false);
+  }
 
   // Create the renderer for the canvas React owns.
   useEffect(() => {
@@ -159,7 +165,14 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       const ctx = useDevelop.getState().renderContext(r.sourceSize[0], r.sourceSize[1]);
       if (!ctx) return;
       try {
-        if (splitShown && framingCommitted) renderBefore(r, ctx);
+        if (splitShown && framingCommitted) {
+          try {
+            renderBefore(r, ctx);
+          } catch (e) {
+            // Only the before side is lost; the edit itself is still shown.
+            console.error("Rendering the before side failed:", e);
+          }
+        }
         const shown = showBefore ? beforeSettings(settings, source.isRaw) : (preview?.settings ?? settings);
         const editing = shown === settings;
         const params = buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx);

@@ -164,11 +164,14 @@ function correctionGrid(border: ReturnType<typeof borderDifference>, r: number):
   return { n, step, values };
 }
 
+type CorrectionGrid = ReturnType<typeof correctionGrid>;
+
 /**
  * Renders one spot into `dst` (a patch of the image), limited to `clip`. Reads only `orig`, so
- * the result does not depend on other spots except through the blending order.
+ * the result does not depend on other spots except through the blending order. `grids` caches
+ * heal corrections per spot, so a spot drawn into several patches (tiles) computes its once.
  */
-export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip: Rect): void {
+export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip: Rect, grids?: Map<RetouchSpot, CorrectionGrid>): void {
   const { width, height } = orig;
   const inClip = intersect(spotRect(spot, width, height), clip);
   const area = inClip && intersect(inClip, dst);
@@ -180,7 +183,11 @@ export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip
   const sy = spot.sy * height;
   const inner = r * (1 - spot.feather / 100);
   const opacity = spot.opacity / 100;
-  const grid = spot.kind === "heal" ? correctionGrid(borderDifference(orig, cx, cy, sx, sy, r), r) : null;
+  let grid = spot.kind === "heal" ? (grids?.get(spot) ?? null) : null;
+  if (spot.kind === "heal" && !grid) {
+    grid = correctionGrid(borderDifference(orig, cx, cy, sx, sy, r), r);
+    grids?.set(spot, grid);
+  }
   const darken = 1 - 0.85 * (spot.darken / 100);
   const patch = [0, 0, 0];
   const data = dst.data;
@@ -308,9 +315,10 @@ export class RetouchPatcher {
     for (let i = start; i < endNew; i++) dirty.push(spotRect(spots[i], width, height));
     this.applied = keys;
     this.appliedSpots = spots.map((s) => ({ ...s }));
+    const grids = new Map<RetouchSpot, CorrectionGrid>();
     return tilePatches(dirty.filter((r) => r.x0 < r.x1 && r.y0 < r.y1)).map((rect) => {
       const patch = copyPatch(this.original, rect);
-      for (const spot of spots) renderSpot(this.original, patch, spot, rect);
+      for (const spot of spots) renderSpot(this.original, patch, spot, rect, grids);
       return patch;
     });
   }

@@ -2,6 +2,7 @@ import * as UTIF from "utif";
 import type { FileKind, Photo } from "@/modules/catalog/types";
 import { downscaleImage, srgb8ToWorking } from "@/modules/develop/pipeline/convert";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
+import { isFloatTiff, readHdrTiff } from "@/modules/hdr/hdrTiff";
 import { decodeRaw, readRawPreview } from "@/modules/raw/rawDecoder";
 
 /**
@@ -109,6 +110,17 @@ export interface ImportedImageInfo {
 
 /** Produces previews and the developed pixel size for a newly imported file. */
 export async function prepareImport(blob: Blob, kind: FileKind): Promise<ImportedImageInfo> {
+  const floatTiff = kind === "tiff" ? await readFloatTiff(blob) : null;
+  if (floatTiff) {
+    // Floating-point (HDR) TIFF: previews are developed with default settings, like RAW files.
+    const { renderDefaultPreview } = await import("./rawPreview");
+    const bitmap = await renderDefaultPreview(downscaleImage(floatTiff, PREVIEW_SIZE), false);
+    try {
+      return { width: floatTiff.width, height: floatTiff.height, ...(await previewsFromBitmap(bitmap)) };
+    } finally {
+      bitmap.close();
+    }
+  }
   if (kind !== "raw") {
     const bitmap = await decodeBitmap(blob, kind);
     try {
@@ -171,6 +183,8 @@ export async function decodeForDevelop(blob: Blob, kind: FileKind, maxSize = Inf
     const fullHeight = maxSize <= 3000 ? image.height * 2 : image.height;
     return { image: downscaleImage(image, maxSize), fullWidth, fullHeight };
   }
+  const floatTiff = kind === "tiff" ? await readFloatTiff(blob) : null;
+  if (floatTiff) return { image: downscaleImage(floatTiff, maxSize), fullWidth: floatTiff.width, fullHeight: floatTiff.height };
   const bitmap = await decodeBitmap(blob, kind);
   try {
     const { canvas, ctx } = drawScaled(bitmap, maxSize);
@@ -179,4 +193,10 @@ export async function decodeForDevelop(blob: Blob, kind: FileKind, maxSize = Inf
   } finally {
     bitmap.close();
   }
+}
+
+/** A floating-point (HDR) TIFF decoded to the working space, or null for any other TIFF. */
+async function readFloatTiff(blob: Blob): Promise<FloatImage | null> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return isFloatTiff(bytes) ? readHdrTiff(bytes) : null;
 }

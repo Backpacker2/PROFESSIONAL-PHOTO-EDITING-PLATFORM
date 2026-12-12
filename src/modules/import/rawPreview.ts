@@ -4,11 +4,14 @@ import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
 import { defaultSettingsFor } from "@/modules/develop/settings";
 
-/** Renders a RAW image with default settings into a bitmap (used when a RAW has no embedded preview). */
-export async function renderDefaultPreview(image: FloatImage): Promise<ImageBitmap> {
+/**
+ * Renders a linear image with default settings into a bitmap: RAW files without an embedded
+ * preview, and floating-point (HDR) TIFFs.
+ */
+export async function renderDefaultPreview(image: FloatImage, isRaw = true): Promise<ImageBitmap> {
   const small = downscaleImage(image, 1600);
-  const params = buildRenderParams(defaultSettingsFor(true), {
-    isRaw: true,
+  const params = buildRenderParams(defaultSettingsFor(isRaw), {
+    isRaw,
     srcWidth: small.width,
     srcHeight: small.height,
     fullWidth: image.width,
