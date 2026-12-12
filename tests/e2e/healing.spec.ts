@@ -145,3 +145,59 @@ test("heal and red-eye spots repair the photo, can be moved, undone, deleted and
   await waitForRender(page);
   expect(Math.abs(grey(await rgbAt(page, BLEMISH.x, BLEMISH.y)) - around)).toBeLessThan(8);
 });
+
+/** Vertical stripes (12 px apart) with a dark blemish of radius 7 px at BLEMISH. */
+async function makeStripedPhoto(page: Page): Promise<string> {
+  const dataUrl = await page.evaluate(
+    ([w, h, b]) => {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d")!;
+      for (let x = 0; x < w; x++) {
+        const v = Math.round(110 + 60 * Math.sin((x * 2 * Math.PI) / 12));
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, 0, 1, h);
+      }
+      ctx.fillStyle = "rgb(20,20,20)";
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      return c.toDataURL("image/png");
+    },
+    [W, H, BLEMISH] as const,
+  );
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "remove-")), "stripes.png");
+  fs.writeFileSync(file, Buffer.from(dataUrl.split(",")[1], "base64"));
+  return file;
+}
+
+test("a remove spot fills the blemish by continuing the texture around it, with no source area", async ({ page }) => {
+  await importFiles(page, [await makeStripedPhoto(page)]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+  const section = page.getByTestId("healing-section");
+  await section.getByRole("button", { name: /^Healing/ }).click();
+  const grey = (rgb: number[]) => (rgb[0] + rgb[1] + rgb[2]) / 3;
+  // The stripes are vertical: the same column 30 px higher is what the blemish should look like.
+  const columns = [-4, -2, 0, 2, 4];
+  const wanted = await Promise.all(columns.map(async (dx) => grey(await rgbAt(page, BLEMISH.x + dx, BLEMISH.y - 30))));
+  const error = async () => {
+    let worst = 0;
+    for (const [k, dx] of columns.entries()) worst = Math.max(worst, Math.abs(grey(await rgbAt(page, BLEMISH.x + dx, BLEMISH.y)) - wanted[k]));
+    return worst;
+  };
+  expect(await error()).toBeGreaterThan(50);
+
+  await section.getByRole("radio", { name: "Remove" }).click();
+  await expect(section.getByTestId("spot-tool")).toBeChecked();
+  await page.mouse.click(...(await screenAt(page, BLEMISH.x, BLEMISH.y)));
+  await expect(page.getByTestId("history-list").locator('[aria-current="step"]')).toContainText("Spot removal: add remove");
+  await waitForRender(page);
+  expect(await error()).toBeLessThan(12);
+  // No source circle, and no "New source" for this kind.
+  const overlay = page.getByTestId("retouch-overlay");
+  await expect(overlay.getByRole("button", { name: "Remove spot 1", exact: true })).toBeVisible();
+  await expect(overlay.getByRole("button", { name: /^Source of/ })).toHaveCount(0);
+  await expect(section.getByTestId("new-source")).toHaveCount(0);
+});

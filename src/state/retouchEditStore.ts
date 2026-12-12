@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { createId } from "@/lib/id";
-import { MAX_RETOUCH_AREA, newSpot, retouchArea, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop/retouch";
+import { hasSource, MAX_RETOUCH_AREA, newSpot, retouchArea, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop/retouch";
 import { findSpotSource } from "@/modules/develop/pipeline/retouchOps";
 import { cloneSettings } from "@/modules/develop/settings";
 import { useDevelop } from "./developStore";
@@ -104,7 +104,7 @@ function autoSource(x: number, y: number, radius: number): { sx: number; sy: num
 /** Places a spot of the tool's kind at image position (x, y). */
 export async function addSpot(x: number, y: number): Promise<void> {
   const { tool } = useRetouchEdit.getState();
-  const { sx, sy } = tool.kind === "redEye" ? { sx: x, sy: y } : autoSource(x, y, tool.radius);
+  const { sx, sy } = hasSource(tool.kind) ? autoSource(x, y, tool.radius) : { sx: x, sy: y };
   const spot: RetouchSpot = { ...newSpot(tool.kind, createId(), x, y, tool.radius, sx, sy), feather: tool.feather, opacity: tool.opacity };
   const fits = retouchArea([...spotsNow(), spot]) <= MAX_RETOUCH_AREA;
   useRetouchEdit.setState({ limit: !fits });
@@ -116,7 +116,7 @@ export async function addSpot(x: number, y: number): Promise<void> {
 /** Picks a new source for a heal or clone spot automatically. */
 export async function findNewSource(id: string): Promise<void> {
   const spot = spotsNow().find((s) => s.id === id);
-  if (!spot || spot.kind === "redEye") return;
+  if (!spot || !hasSource(spot.kind)) return;
   await commitSpots(updateSpot(id, autoSource(spot.x, spot.y, spot.radius)), "Spot removal: new source");
 }
 

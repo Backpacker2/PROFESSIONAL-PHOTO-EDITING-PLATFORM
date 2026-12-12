@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { SPOT_LABELS, type RetouchSpot } from "@/modules/develop/retouch";
+import { hasSource, SPOT_LABELS, type RetouchSpot } from "@/modules/develop/retouch";
 import { imageToOutput, outputToImage } from "@/modules/develop/pipeline/geometry";
 import type { RenderParams } from "@/modules/develop/pipeline/params";
 import { useDevelop } from "@/state/developStore";
@@ -81,7 +81,7 @@ export function RetouchOverlay({
         return updateSpot(
           spot.id,
           part === "spot"
-            ? { x: clamp(spot.x + du), y: clamp(spot.y + dv), ...(spot.kind === "redEye" ? { sx: clamp(spot.x + du), sy: clamp(spot.y + dv) } : {}) }
+            ? { x: clamp(spot.x + du), y: clamp(spot.y + dv), ...(hasSource(spot.kind) ? {} : { sx: clamp(spot.x + du), sy: clamp(spot.y + dv) }) }
             : { sx: clamp(spot.sx + du), sy: clamp(spot.sy + dv) },
         );
       },
@@ -119,7 +119,7 @@ export function RetouchOverlay({
         const active = s.id === selectedId;
         const stroke = active ? "stroke-accent" : "stroke-white";
         const name = `${SPOT_LABELS[s.kind]} spot ${i + 1}`;
-        const source = s.kind === "redEye" ? null : toOut(s.sx, s.sy);
+        const source = hasSource(s.kind) ? toOut(s.sx, s.sy) : null;
         return (
           <g key={s.id}>
             {source && (

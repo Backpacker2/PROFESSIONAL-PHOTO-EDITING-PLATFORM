@@ -1,12 +1,17 @@
 /**
- * Retouching: spot healing, cloning and red-eye correction.
+ * Retouching: spot healing, cloning, content-aware removal and red-eye correction.
  *
  * Spots live in image space (normalised 0..1 over the uncropped source), so they stay on the same
  * content when the crop or rotation changes. Each spot is computed from the original pixels only
  * (see pipeline/retouchOps.ts); overlapping spots are blended in list order.
  */
 
-export type SpotKind = "heal" | "clone" | "redEye";
+export type SpotKind = "heal" | "clone" | "remove" | "redEye";
+
+/** Kinds that copy from a source area the user can move (the others work on the spot alone). */
+export function hasSource(kind: SpotKind): boolean {
+  return kind === "heal" || kind === "clone";
+}
 
 export interface RetouchSpot {
   id: string;
@@ -20,7 +25,7 @@ export interface RetouchSpot {
   feather: number;
   /** 0..100 */
   opacity: number;
-  /** Centre of the area copied from (heal and clone; unused for red-eye). */
+  /** Centre of the area copied from (heal and clone; unused for remove and red-eye). */
   sx: number;
   sy: number;
   /** 0..100: how much a red-eye correction darkens the pupil. */
@@ -44,10 +49,14 @@ export function retouchArea(spots: readonly RetouchSpot[]): number {
 export const SPOT_LABELS: Record<SpotKind, string> = {
   heal: "Heal",
   clone: "Clone",
+  remove: "Remove",
   redEye: "Red eye",
 };
 
-/** Starting values per kind. Heal blends its colour into the surroundings, so it needs less feather. */
+/**
+ * Starting values per kind. Heal blends its colour into the surroundings, so it needs less
+ * feather; a removal is built to continue its surroundings, so a narrow edge keeps the blemish out.
+ */
 export function newSpot(kind: SpotKind, id: string, x: number, y: number, radius: number, sx = x, sy = y): RetouchSpot {
   return {
     id,
@@ -55,7 +64,7 @@ export function newSpot(kind: SpotKind, id: string, x: number, y: number, radius
     x,
     y,
     radius,
-    feather: kind === "clone" ? 50 : kind === "heal" ? 30 : 40,
+    feather: kind === "clone" ? 50 : kind === "heal" ? 30 : kind === "remove" ? 15 : 40,
     opacity: 100,
     sx,
     sy,
@@ -63,7 +72,7 @@ export function newSpot(kind: SpotKind, id: string, x: number, y: number, radius
   };
 }
 
-const KINDS: readonly SpotKind[] = ["heal", "clone", "redEye"];
+const KINDS: readonly SpotKind[] = ["heal", "clone", "remove", "redEye"];
 const num = (v: unknown, min: number, max: number, fallback: number): number =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
 

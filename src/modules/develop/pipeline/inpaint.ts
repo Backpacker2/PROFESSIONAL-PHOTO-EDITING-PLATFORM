@@ -1,0 +1,402 @@
+import { encode } from "../color";
+import type { FloatImage } from "./image";
+
+/**
+ * Content-aware fill of a disc ("Remove" spots): the disc is filled with texture copied from its
+ * surroundings, chosen so that the result continues the structure around it.
+ *
+ * Method (after Wexler, Shechtman & Irani, "Space-Time Completion of Video", 2007, with the
+ * PatchMatch search of Barnes et al., 2009):
+ * - A window of WINDOW radii around the disc is resampled so the disc is at most WORK_RADIUS
+ *   pixels across its radius (large spots are solved at a reduced scale), in perceptual
+ *   (gamma-encoded) values, and halved into a pyramid.
+ * - On the coarsest level the hole starts as a smooth fill from its border. On every level, each
+ *   7 × 7 patch that overlaps the hole is matched to the most similar patch lying entirely
+ *   outside it (PatchMatch: propagation from neighbours plus random search), and each hole pixel
+ *   becomes the average of what the overlapping patches' matches say it should be. Repeated, this
+ *   converges to a fill whose every patch looks like some patch of the surroundings.
+ * - The matches are carried up to the next level and refined there.
+ * - The result is a field of offsets: for every working pixel of the hole, where in the image
+ *   its texture comes from. Rendering copies full-resolution original pixels along these offsets
+ *   (blending the offsets of the four nearest working pixels), so the fill keeps full detail.
+ *
+ * Everything is computed from the original pixels and a seed taken from the spot, so the same
+ * spot on the same image gives the same fill.
+ */
+
+/** Largest hole radius (working pixels) that is solved directly; larger spots are scaled down. */
+export const WORK_RADIUS = 40;
+/** Patch radius: patches are 7 × 7. */
+const PATCH = 3;
+/** Source window around the disc, in radii (texture is copied from within it). */
+const WINDOW = 3;
+/** The coarsest level keeps the hole at least this big (working pixels of radius). */
+const MIN_LEVEL_RADIUS = 4;
+/** A coarser level is used only with at least this many patches to copy from. */
+const MIN_SOURCES = 64;
+/** Fill/match rounds per level (the coarsest level gets twice as many). */
+const ROUNDS = 4;
+
+/** Work counters, so tests can check how much was computed without timing it. */
+export const inpaintStats = { fields: 0, patchDistances: 0 };
+
+/** Where the fill of a disc comes from: offsets per working pixel (NaN outside the hole). */
+export interface InpaintField {
+  /** Working grid size. */
+  width: number;
+  height: number;
+  /** Image position of the grid's top-left corner, and working pixels per image pixel along x and y. */
+  x0: number;
+  y0: number;
+  scaleX: number;
+  scaleY: number;
+  /** Offsets to the source, in working pixels. */
+  dx: Float32Array;
+  dy: Float32Array;
+}
+
+interface Level {
+  w: number;
+  h: number;
+  /** Encoded RGB, 3 values a pixel; hole pixels hold the current estimate. */
+  img: Float32Array;
+  hole: Uint8Array;
+  /** Pixels whose patch overlaps the hole: the patches that are matched. */
+  targets: Int32Array;
+  inTarget: Uint8Array;
+  /** Patch centres that may be copied from (patch entirely inside the level and outside the hole). */
+  valid: Uint8Array;
+  validList: Int32Array;
+}
+
+/** A small deterministic random generator (LCG), seeded from the spot. */
+function random(seed: number): () => number {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function makeLevel(w: number, h: number, img: Float32Array, hole: Uint8Array): Level {
+  // Dilate the hole by the patch radius (square): every patch centred there overlaps the hole.
+  const rows = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let any = 0;
+      for (let k = Math.max(0, x - PATCH); k <= Math.min(w - 1, x + PATCH) && !any; k++) any = hole[y * w + k];
+      rows[y * w + x] = any;
+    }
+  }
+  const inTarget = new Uint8Array(w * h);
+  const targets: number[] = [];
+  const validList: number[] = [];
+  const valid = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let any = 0;
+      for (let k = Math.max(0, y - PATCH); k <= Math.min(h - 1, y + PATCH) && !any; k++) any = rows[k * w + x];
+      const i = y * w + x;
+      if (any) {
+        inTarget[i] = 1;
+        targets.push(i);
+      } else if (x >= PATCH && y >= PATCH && x < w - PATCH && y < h - PATCH) {
+        valid[i] = 1;
+        validList.push(i);
+      }
+    }
+  }
+  return { w, h, img, hole, targets: Int32Array.from(targets), inTarget, valid, validList: Int32Array.from(validList) };
+}
+
+/** Halves a level: averages 2 × 2 blocks; a coarse pixel is in the hole when any of its children is. */
+function halve(level: Level): Level {
+  const w = Math.ceil(level.w / 2);
+  const h = Math.ceil(level.h / 2);
+  const img = new Float32Array(w * h * 3);
+  const hole = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let n = 0;
+      const o = (y * w + x) * 3;
+      for (let j = 2 * y; j < Math.min(level.h, 2 * y + 2); j++) {
+        for (let i = 2 * x; i < Math.min(level.w, 2 * x + 2); i++) {
+          const s = j * level.w + i;
+          if (level.hole[s]) hole[y * w + x] = 1;
+          img[o] += level.img[s * 3];
+          img[o + 1] += level.img[s * 3 + 1];
+          img[o + 2] += level.img[s * 3 + 2];
+          n++;
+        }
+      }
+      img[o] /= n;
+      img[o + 1] /= n;
+      img[o + 2] /= n;
+    }
+  }
+  return makeLevel(w, h, img, hole);
+}
+
+/** Squared difference of the patches at p (target, may reach outside the level) and q (valid source); stops past `limit`. */
+function patchDistance(level: Level, p: number, q: number, limit: number): number {
+  inpaintStats.patchDistances++;
+  const { w, h, img } = level;
+  const px = p % w;
+  const py = (p - px) / w;
+  const dq = q - p;
+  let sum = 0;
+  for (let dy = -PATCH; dy <= PATCH; dy++) {
+    const y = py + dy;
+    if (y < 0 || y >= h) continue;
+    for (let dx = -PATCH; dx <= PATCH; dx++) {
+      const x = px + dx;
+      if (x < 0 || x >= w) continue;
+      const a = (y * w + x) * 3;
+      const b = a + dq * 3;
+      const d0 = img[a] - img[b];
+      const d1 = img[a + 1] - img[b + 1];
+      const d2 = img[a + 2] - img[b + 2];
+      sum += d0 * d0 + d1 * d1 + d2 * d2;
+    }
+    if (sum > limit) return sum;
+  }
+  return sum;
+}
+
+/** One PatchMatch pass over the targets: propagation from the previous neighbours, then random search. */
+function patchMatch(level: Level, nnf: Int32Array, dist: Float64Array, rand: () => number, reverse: boolean): void {
+  const { w, h, targets, valid, inTarget } = level;
+  const step = reverse ? -1 : 1;
+  const try_ = (p: number, q: number) => {
+    if (q < 0 || q >= w * h || !valid[q]) return;
+    const d = patchDistance(level, p, q, dist[p]);
+    if (d < dist[p]) {
+      dist[p] = d;
+      nnf[p] = q;
+    }
+  };
+  for (let t = reverse ? targets.length - 1 : 0; reverse ? t >= 0 : t < targets.length; t += step) {
+    const p = targets[t];
+    const x = p % w;
+    // Propagation: the neighbour's match, shifted by one pixel.
+    const nx = x - step;
+    if (nx >= 0 && nx < w && inTarget[p - step]) {
+      const q = nnf[p - step] + step;
+      if (q % w === (nnf[p - step] % w) + step) try_(p, q); // not wrapped into another row
+    }
+    const ny = p - step * w;
+    if (ny >= 0 && ny < w * h && inTarget[ny]) try_(p, nnf[ny] + step * w);
+    // Random search around the current match, in shrinking windows.
+    for (let radius = Math.max(w, h); radius >= 1; radius >>= 1) {
+      const q0 = nnf[p];
+      const qx = (q0 % w) + Math.round((rand() * 2 - 1) * radius);
+      const qy = Math.floor(q0 / w) + Math.round((rand() * 2 - 1) * radius);
+      if (qx >= 0 && qy >= 0 && qx < w && qy < h) try_(p, qy * w + qx);
+    }
+  }
+}
+
+/** Sets every hole pixel to the mean of what the patches overlapping it propose (their matches). */
+function vote(level: Level, nnf: Int32Array): void {
+  const { w, h, img, hole, inTarget } = level;
+  const next = new Float32Array(img);
+  for (let p = 0; p < w * h; p++) {
+    if (!hole[p]) continue;
+    const px = p % w;
+    const py = (p - px) / w;
+    let n = 0;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (let dy = -PATCH; dy <= PATCH; dy++) {
+      const cy = py - dy;
+      if (cy < 0 || cy >= h) continue;
+      for (let dx = -PATCH; dx <= PATCH; dx++) {
+        const cx = px - dx;
+        if (cx < 0 || cx >= w) continue;
+        const c = cy * w + cx;
+        if (!inTarget[c]) continue;
+        const s = (nnf[c] + dy * w + dx) * 3;
+        r += img[s];
+        g += img[s + 1];
+        b += img[s + 2];
+        n++;
+      }
+    }
+    if (n) {
+      next[p * 3] = r / n;
+      next[p * 3 + 1] = g / n;
+      next[p * 3 + 2] = b / n;
+    }
+  }
+  img.set(next);
+}
+
+/** Initial fill of the coarsest hole: repeatedly averages the known 8-neighbours (inwards from the border). */
+function fillFromBorder(level: Level): void {
+  const { w, h, img, hole } = level;
+  const known = Uint8Array.from(hole, (v) => 1 - v);
+  for (let changed = true; changed; ) {
+    changed = false;
+    const done: number[] = [];
+    for (let p = 0; p < w * h; p++) {
+      if (known[p]) continue;
+      const x = p % w;
+      const y = (p - x) / w;
+      let n = 0;
+      const sum = [0, 0, 0];
+      for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) {
+        for (let i = Math.max(0, x - 1); i <= Math.min(w - 1, x + 1); i++) {
+          const q = j * w + i;
+          if (!known[q]) continue;
+          for (let c = 0; c < 3; c++) sum[c] += img[q * 3 + c];
+          n++;
+        }
+      }
+      if (n) {
+        for (let c = 0; c < 3; c++) img[p * 3 + c] = sum[c] / n;
+        done.push(p);
+      }
+    }
+    for (const p of done) known[p] = 1;
+    changed = done.length > 0;
+  }
+}
+
+function refine(level: Level, nnf: Int32Array, rounds: number, rand: () => number): void {
+  const dist = new Float64Array(level.w * level.h);
+  for (let round = 0; round < rounds; round++) {
+    for (const p of level.targets) dist[p] = patchDistance(level, p, nnf[p], Infinity);
+    patchMatch(level, nnf, dist, rand, false);
+    patchMatch(level, nnf, dist, rand, true);
+    vote(level, nnf);
+  }
+}
+
+/**
+ * Computes the fill of the disc at (cx, cy) with radius r (image pixels) of `orig`. Returns null
+ * when there is not enough image around the disc to copy from.
+ */
+export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
+  inpaintStats.fields++;
+  const scale = Math.min(1, WORK_RADIUS / r);
+  const half = WINDOW * r + (PATCH + 2) / scale;
+  const fx0 = Math.max(0, Math.floor(cx - half));
+  const fy0 = Math.max(0, Math.floor(cy - half));
+  const fx1 = Math.min(orig.width, Math.ceil(cx + half));
+  const fy1 = Math.min(orig.height, Math.ceil(cy + half));
+  const w = Math.max(1, Math.round((fx1 - fx0) * scale));
+  const h = Math.max(1, Math.round((fy1 - fy0) * scale));
+  const sx = w / (fx1 - fx0);
+  const sy = h / (fy1 - fy0);
+
+  // Area-average the window onto the working grid (linear light), then encode.
+  const sum = new Float64Array(w * h * 3);
+  const count = new Float64Array(w * h);
+  for (let y = fy0; y < fy1; y++) {
+    const j = Math.min(h - 1, Math.floor((y - fy0 + 0.5) * sy));
+    for (let x = fx0; x < fx1; x++) {
+      const i = Math.min(w - 1, Math.floor((x - fx0 + 0.5) * sx));
+      const s = (y * orig.width + x) * 4;
+      const o = j * w + i;
+      sum[o * 3] += orig.data[s];
+      sum[o * 3 + 1] += orig.data[s + 1];
+      sum[o * 3 + 2] += orig.data[s + 2];
+      count[o]++;
+    }
+  }
+  const img = new Float32Array(w * h * 3);
+  const hole = new Uint8Array(w * h);
+  // A working pixel is in the hole when its area reaches into the disc (with a pixel to spare).
+  const reach = r + 1.5 / Math.min(sx, sy);
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      const o = j * w + i;
+      const n = Math.max(1, count[o]);
+      for (let c = 0; c < 3; c++) img[o * 3 + c] = encode(Math.max(0, sum[o * 3 + c] / n));
+      if (Math.hypot(fx0 + (i + 0.5) / sx - cx, fy0 + (j + 0.5) / sy - cy) <= reach) hole[o] = 1;
+    }
+  }
+
+  const levels = [makeLevel(w, h, img, hole)];
+  let levelRadius = r * scale;
+  if (levels[0].validList.length === 0) return null;
+  // Coarser levels while the hole stays a few pixels wide and there is still something to copy from
+  // (a spot covering most of the photo's height runs out of whole patches beside it when halved).
+  while (levelRadius / 2 >= MIN_LEVEL_RADIUS) {
+    const coarser = halve(levels[levels.length - 1]);
+    if (coarser.validList.length < MIN_SOURCES) break;
+    levels.push(coarser);
+    levelRadius /= 2;
+  }
+
+  const rand = random(seed);
+  const randomValid = (level: Level) => level.validList[Math.floor(rand() * level.validList.length)];
+  let nnf: Int32Array | null = null;
+  for (let k = levels.length - 1; k >= 0; k--) {
+    const level = levels[k];
+    const next = new Int32Array(level.w * level.h);
+    if (!nnf) {
+      fillFromBorder(level);
+      for (const p of level.targets) next[p] = randomValid(level);
+    } else {
+      // Carry the coarser matches up: same relative position, doubled.
+      const coarse = levels[k + 1];
+      for (const p of level.targets) {
+        const x = p % level.w;
+        const y = (p - x) / level.w;
+        const c = (y >> 1) * coarse.w + (x >> 1);
+        let q = -1;
+        if (coarse.inTarget[c]) {
+          const qx = (nnf[c] % coarse.w) * 2 + (x & 1);
+          const qy = Math.floor(nnf[c] / coarse.w) * 2 + (y & 1);
+          if (qx < level.w && qy < level.h) q = qy * level.w + qx;
+        }
+        next[p] = q >= 0 && level.valid[q] ? q : randomValid(level);
+      }
+      vote(level, next);
+    }
+    nnf = next;
+    refine(level, nnf, k === levels.length - 1 ? 2 * ROUNDS : ROUNDS, rand);
+  }
+
+  const top = levels[0];
+  const dx = new Float32Array(w * h).fill(NaN);
+  const dy = new Float32Array(w * h).fill(NaN);
+  for (let p = 0; p < w * h; p++) {
+    if (!top.hole[p]) continue;
+    dx[p] = (nnf![p] % w) - (p % w);
+    dy[p] = Math.floor(nnf![p] / w) - Math.floor(p / w);
+  }
+  return { width: w, height: h, x0: fx0, y0: fy0, scaleX: sx, scaleY: sy, dx, dy };
+}
+
+/**
+ * The fill's source position for image pixel centre (px, py): the offsets of the four nearest
+ * working pixels in the hole, blended bilinearly. Writes the up to four positions and weights to
+ * `out` ([x, y, weight] × 4) and returns how many there are (0: no fill here).
+ */
+export function fillSources(field: InpaintField, px: number, py: number, out: Float64Array): number {
+  const u = (px - field.x0) * field.scaleX - 0.5;
+  const v = (py - field.y0) * field.scaleY - 0.5;
+  const i0 = Math.floor(u);
+  const j0 = Math.floor(v);
+  const fu = u - i0;
+  const fv = v - j0;
+  let n = 0;
+  let total = 0;
+  for (let k = 0; k < 4; k++) {
+    const i = Math.min(field.width - 1, Math.max(0, i0 + (k & 1)));
+    const j = Math.min(field.height - 1, Math.max(0, j0 + (k >> 1)));
+    const weight = (k & 1 ? fu : 1 - fu) * (k >> 1 ? fv : 1 - fv);
+    const o = j * field.width + i;
+    if (weight <= 0 || Number.isNaN(field.dx[o])) continue;
+    out[n * 3] = px + field.dx[o] / field.scaleX;
+    out[n * 3 + 1] = py + field.dy[o] / field.scaleY;
+    out[n * 3 + 2] = weight;
+    total += weight;
+    n++;
+  }
+  for (let k = 0; k < n; k++) out[k * 3 + 2] /= total;
+  return n;
+}

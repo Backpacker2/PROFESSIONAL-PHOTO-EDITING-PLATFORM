@@ -1,6 +1,6 @@
 "use client";
 
-import { SPOT_LABELS, type SpotKind } from "@/modules/develop/retouch";
+import { hasSource, SPOT_LABELS, type SpotKind } from "@/modules/develop/retouch";
 import { useDevelop } from "@/state/developStore";
 import {
   changeSpots,
@@ -20,12 +20,13 @@ import { Slider } from "../ui/Slider";
 const HOW_TO: Record<SpotKind, string> = {
   heal: "Click a blemish on the photo. Its texture is replaced from a nearby area, blended into the surrounding tone.",
   clone: "Click on the photo to copy a nearby area over that spot unchanged.",
+  remove: "Click on a blemish or small object. The spot is filled with texture that continues its surroundings (no source area).",
   redEye: "Click on each red pupil.",
 };
 
 /**
  * Spot removal: heal and clone spots with an automatically chosen source (drag the dashed
- * circle to choose another), and red-eye correction.
+ * circle to choose another), content-aware remove spots, and red-eye correction.
  */
 export function HealingSection() {
   const spots = useDevelop((s) => s.settings?.retouch ?? []);
@@ -95,7 +96,7 @@ export function HealingSection() {
           </p>
         )}
         <div className="flex flex-wrap gap-1">
-          {selected && selected.kind !== "redEye" && (
+          {selected && hasSource(selected.kind) && (
             <Button onClick={() => void findNewSource(selected.id)} data-testid="new-source">
               New source
             </Button>

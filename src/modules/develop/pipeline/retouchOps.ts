@@ -1,6 +1,7 @@
 import { encode, luma, smoothstep } from "../color";
 import type { RetouchSpot } from "../retouch";
 import type { FloatImage } from "./image";
+import { fillSources, inpaintField, type InpaintField } from "./inpaint";
 
 /**
  * Retouching on the linear source image, before every other stage (like a camera-level cleanup).
@@ -10,6 +11,8 @@ import type { FloatImage } from "./image";
  *   brightness match the target's surroundings: the difference between the two areas' borders is
  *   spread over the inside by harmonic (membrane) interpolation, computed with the Poisson kernel
  *   of the disc. Texture comes from the source, tone from the target.
+ * - Remove fills the spot with texture from around it, without a source area (content-aware fill,
+ *   see inpaint.ts).
  * - Red eye pulls the red channel of strongly red pixels down to the other channels and darkens
  *   them.
  *
@@ -166,12 +169,23 @@ function correctionGrid(border: ReturnType<typeof borderDifference>, r: number):
 
 type CorrectionGrid = ReturnType<typeof correctionGrid>;
 
+/** Per-spot work shared by the tiles a spot is drawn into: a heal correction or a removal fill. */
+export type SpotCache = Map<RetouchSpot, CorrectionGrid | InpaintField | null>;
+
+/** Seed of a removal's fill: the same spot always gets the same fill. */
+function spotSeed(spot: RetouchSpot): number {
+  let h = 2166136261;
+  for (const ch of `${spot.x}|${spot.y}|${spot.radius}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
 /**
  * Renders one spot into `dst` (a patch of the image), limited to `clip`. Reads only `orig`, so
- * the result does not depend on other spots except through the blending order. `grids` caches
- * heal corrections per spot, so a spot drawn into several patches (tiles) computes its once.
+ * the result does not depend on other spots except through the blending order. `cache` keeps
+ * heal corrections and removal fills per spot, so a spot drawn into several patches (tiles)
+ * computes its once.
  */
-export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip: Rect, grids?: Map<RetouchSpot, CorrectionGrid>): void {
+export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip: Rect, cache?: SpotCache): void {
   const { width, height } = orig;
   const inClip = intersect(spotRect(spot, width, height), clip);
   const area = inClip && intersect(inClip, dst);
@@ -183,11 +197,18 @@ export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip
   const sy = spot.sy * height;
   const inner = r * (1 - spot.feather / 100);
   const opacity = spot.opacity / 100;
-  let grid = spot.kind === "heal" ? (grids?.get(spot) ?? null) : null;
-  if (spot.kind === "heal" && !grid) {
-    grid = correctionGrid(borderDifference(orig, cx, cy, sx, sy, r), r);
-    grids?.set(spot, grid);
+  let grid: CorrectionGrid | null = null;
+  let fill: InpaintField | null = null;
+  if (spot.kind === "heal") {
+    grid = (cache?.get(spot) as CorrectionGrid | undefined) ?? correctionGrid(borderDifference(orig, cx, cy, sx, sy, r), r);
+    cache?.set(spot, grid);
+  } else if (spot.kind === "remove") {
+    fill = cache?.has(spot) ? (cache.get(spot) as InpaintField | null) : inpaintField(orig, cx, cy, r, spotSeed(spot));
+    cache?.set(spot, fill);
+    if (!fill) return; // nothing around the spot to copy from
   }
+  const sources = new Float64Array(12);
+  const tmp = [0, 0, 0];
   const darken = 1 - 0.85 * (spot.darken / 100);
   const patch = [0, 0, 0];
   const data = dst.data;
@@ -212,6 +233,14 @@ export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip
         patch[0] = red + ((src[i + 1] + src[i + 2]) * 0.5 * darken - red) * k;
         patch[1] = src[i + 1] * (1 + (darken - 1) * k);
         patch[2] = src[i + 2] * (1 + (darken - 1) * k);
+      } else if (fill) {
+        const n = fillSources(fill, x + 0.5, y + 0.5, sources);
+        if (n === 0) continue;
+        patch[0] = patch[1] = patch[2] = 0;
+        for (let k = 0; k < n; k++) {
+          sampleRgb(orig, sources[k * 3], sources[k * 3 + 1], tmp);
+          for (let c = 0; c < 3; c++) patch[c] += tmp[c] * sources[k * 3 + 2];
+        }
       } else {
         sampleRgb(orig, sx + dx, sy + dy, patch);
         if (grid) {
@@ -315,10 +344,10 @@ export class RetouchPatcher {
     for (let i = start; i < endNew; i++) dirty.push(spotRect(spots[i], width, height));
     this.applied = keys;
     this.appliedSpots = spots.map((s) => ({ ...s }));
-    const grids = new Map<RetouchSpot, CorrectionGrid>();
+    const cache: SpotCache = new Map();
     return tilePatches(dirty.filter((r) => r.x0 < r.x1 && r.y0 < r.y1)).map((rect) => {
       const patch = copyPatch(this.original, rect);
-      for (const spot of spots) renderSpot(this.original, patch, spot, rect, grids);
+      for (const spot of spots) renderSpot(this.original, patch, spot, rect, cache);
       return patch;
     });
   }
