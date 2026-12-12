@@ -1,0 +1,63 @@
+/// <reference lib="webworker" />
+import { FilesetResolver, ImageClassifier, ObjectDetector } from "@mediapipe/tasks-vision";
+import type { LabelRequest, LabelResponse } from "./labelTypes";
+
+/**
+ * Finds search labels for one photo on the device (MediaPipe Tasks Vision, CPU): objects with
+ * EfficientDet-Lite0 and the whole picture with EfficientNet-Lite0. The runtime is loaded from
+ * /vendor/mediapipe like in segment.worker.ts, the models from /models.
+ */
+
+let models: Promise<{ detector: ObjectDetector; classifier: ImageClassifier }> | null = null;
+
+async function model(file: string): Promise<Uint8Array> {
+  const response = await fetch(`/models/${file}`);
+  if (!response.ok) throw new Error(`The AI model ${file} is not available on this server (${response.status}).`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function load() {
+  const fileset = await FilesetResolver.forVisionTasks("/vendor/mediapipe");
+  const detector = await ObjectDetector.createFromOptions(fileset, {
+    baseOptions: { modelAssetBuffer: await model("efficientdet_lite0.tflite"), delegate: "CPU" },
+    runningMode: "IMAGE",
+    scoreThreshold: 0.3,
+    maxResults: 20,
+  });
+  const classifier = await ImageClassifier.createFromOptions(fileset, {
+    baseOptions: { modelAssetBuffer: await model("efficientnet_lite0.tflite"), delegate: "CPU" },
+    runningMode: "IMAGE",
+    maxResults: 5,
+  });
+  return { detector, classifier };
+}
+
+async function handle({ image }: LabelRequest): Promise<LabelResponse> {
+  if (!models) {
+    models = load();
+    // A failed load may succeed later (the models downloaded meanwhile): do not keep the failure.
+    models.catch(() => (models = null));
+  }
+  const { detector, classifier } = await models;
+  try {
+    const detected = detector.detect(image);
+    const classified = classifier.classify(image);
+    return {
+      ok: true,
+      detections: detected.detections.flatMap((d) => d.categories.slice(0, 1).map((c) => ({ name: c.categoryName, score: c.score }))),
+      classes: (classified.classifications[0]?.categories ?? []).map((c) => ({ name: c.categoryName, score: c.score })),
+    };
+  } finally {
+    image.close();
+  }
+}
+
+self.onmessage = async (e: MessageEvent<LabelRequest>) => {
+  let reply: LabelResponse;
+  try {
+    reply = await handle(e.data);
+  } catch (error) {
+    reply = { ok: false, error: (error as Error).message || String(error) };
+  }
+  (self as unknown as DedicatedWorkerGlobalScope).postMessage(reply);
+};

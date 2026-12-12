@@ -63,8 +63,10 @@ export interface Photo {
   copyName?: string;
   /** Soft-delete timestamp (photo is in the trash). */
   deletedAt?: number;
-  /** AI-generated content labels for search (set by the AI module). */
+  /** Content labels for search, found on the device (see modules/ai/labels.ts). */
   aiLabels?: string[];
+  /** LABELS_VERSION the labels were made with (absent: not labelled yet). */
+  aiLabelsVersion?: number;
   /**
    * Scene-referred linear data made from RAW files (an HDR merge of RAWs): developed like a RAW
    * file, with RAW defaults and profiles, although the file itself is a TIFF.

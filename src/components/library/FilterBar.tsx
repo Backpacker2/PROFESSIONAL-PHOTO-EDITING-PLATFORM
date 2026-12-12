@@ -2,6 +2,7 @@
 
 import type { SortKey } from "@/modules/catalog/query";
 import type { ColorLabel } from "@/modules/catalog/types";
+import { useLabeling } from "@/state/labeling";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -26,6 +27,7 @@ export function FilterBar({ count }: { count: number }) {
   const gridSize = useView((s) => s.gridSize);
   const setGridSize = useView((s) => s.setGridSize);
   const active = Object.values(filter).some((v) => v !== undefined && v !== "");
+  const labelling = useLabeling();
 
   return (
     <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5 text-xs">
@@ -33,7 +35,7 @@ export function FilterBar({ count }: { count: number }) {
         <Icon name="search" size={14} className="pointer-events-none absolute left-2 text-faint" />
         <input
           className="input pl-7"
-          placeholder="Search name, camera, lens, keyword…"
+          placeholder="Search name, camera, keyword, content…"
           value={filter.text ?? ""}
           onChange={(e) => setFilter({ text: e.target.value || undefined })}
           aria-label="Search photos"
@@ -95,7 +97,18 @@ export function FilterBar({ count }: { count: number }) {
           Clear filters
         </button>
       )}
-      <span className="ml-auto whitespace-nowrap text-dim" data-testid="photo-count">
+      {labelling.error ? (
+        <span className="ml-auto max-w-72 truncate text-danger" role="status" title={labelling.error} data-testid="labelling-status">
+          Content search unavailable: {labelling.error}
+        </span>
+      ) : (
+        labelling.remaining > 0 && (
+          <span className="ml-auto whitespace-nowrap text-faint" role="status" data-testid="labelling-status">
+            Finding content for search… {labelling.remaining} left
+          </span>
+        )
+      )}
+      <span className={`whitespace-nowrap text-dim ${labelling.error || labelling.remaining > 0 ? "" : "ml-auto"}`} data-testid="photo-count">
         {count} photo{count === 1 ? "" : "s"}
       </span>
       <select className="input w-36 shrink-0" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>

@@ -10,7 +10,7 @@
 | exifr | MIT | EXIF/XMP metadata |
 | idb | ISC | IndexedDB wrapper |
 | MediaPipe Tasks Vision | Apache-2.0 | On-device AI runtime (WebAssembly, served from /vendor/mediapipe) |
-| MediaPipe selfie multiclass and DeepLab v3 models | Published by Google in MediaPipe's model storage; licence per their model cards (to be confirmed, see TODO) | AI selections. Downloaded at build time by `scripts/fetch-models.mjs` (checked by SHA-256), not committed. |
+| MediaPipe selfie multiclass, DeepLab v3, EfficientDet-Lite0 and EfficientNet-Lite0 models | Published by Google in MediaPipe's model storage; licence per their model cards (to be confirmed, see TODO) | AI selections and content labels for search. Downloaded at build time by `scripts/fetch-models.mjs` (checked by SHA-256), not committed. |
 | Supabase JS | MIT | Cloud backend client |
 | Stripe Node | MIT | Payments |
 

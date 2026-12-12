@@ -74,18 +74,28 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
           <Item label="Artist" value={m.artist} />
           <Item label="Copyright" value={m.copyright} />
           <Item label="GPS" value={m.gps ? `${m.gps.latitude.toFixed(5)}, ${m.gps.longitude.toFixed(5)}` : undefined} />
+          <Item
+            label="Content"
+            value={photo.aiLabelsVersion === undefined ? undefined : photo.aiLabels?.length ? photo.aiLabels.join(", ") : "nothing recognised"}
+            testId="content-labels"
+          />
         </dl>
+        {photo.aiLabelsVersion !== undefined && (
+          <p className="mt-1 text-[11px] text-faint">Content is recognised on this device and used by search; it can be wrong.</p>
+        )}
       </Section>
     </div>
   );
 }
 
-function Item({ label, value }: { label: string; value?: string }) {
+function Item({ label, value, testId }: { label: string; value?: string; testId?: string }) {
   if (!value) return null;
   return (
     <>
       <dt className="text-faint">{label}</dt>
-      <dd className="break-words text-dim">{value}</dd>
+      <dd className="break-words text-dim" data-testid={testId}>
+        {value}
+      </dd>
     </>
   );
 }

@@ -25,6 +25,7 @@ import { useUi } from "@/state/uiStore";
 import { useWorkflows } from "@/state/workflowStore";
 import { useExport } from "@/state/exportStore";
 import { useShortcuts } from "./useShortcuts";
+import { labelPhotos } from "@/state/labeling";
 
 export interface ShellProps {
   photos: Photo[];
@@ -62,6 +63,10 @@ export function AppShell() {
   useEffect(() => {
     void useCatalog.getState().load();
   }, []);
+  // New photos (imports, copies) are labelled for search in the background.
+  useEffect(() => {
+    if (status === "ready") labelPhotos();
+  }, [status, allPhotos]);
   // Workflow import steps ask for the import dialog through the UI store.
   useEffect(() => useUi.subscribe((s, prev) => s.importRequests !== prev.importRequests && setImporting(null)), []);
   const workflowDialogOpen = useWorkflows((s) => s.dialogOpen);

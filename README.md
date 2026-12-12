@@ -49,7 +49,7 @@ npm run test:e2e     # end-to-end tests against a production build
 | `src/modules/raw` | LibRaw (WebAssembly) RAW decoding |
 | `src/modules/hdr` | HDR merge: alignment, exposure matching, weighted merge, deghosting (in a Web Worker); half-float TIFF files for the result |
 | `src/modules/panorama` | Panorama merge: feature detection and matching, RANSAC homographies, cylindrical/perspective stitching with brightness matching, feathering and auto crop (in a Web Worker) |
-| `src/modules/ai` | On-device AI selections for masks: MediaPipe segmentation in a Web Worker, edge refinement (guided filter), sky estimate, per-photo plane cache |
+| `src/modules/ai` | On-device AI: selections for masks (MediaPipe segmentation in a Web Worker, edge refinement with a guided filter, sky estimate, per-photo plane cache) and content labels for search (object detection and classification, background labeller) |
 | `src/modules/export` | Export Studio: full-size render, Lanczos resize in linear light, output colour spaces with generated ICC profiles, output sharpening, watermark, EXIF/XMP writers, JPEG/WebP metadata injection, PNG and TIFF encoders (8/16-bit), export presets |
 | `tests/fixtures` | Preset and JPEG fixtures; RAW samples and the AI test portrait are downloaded by `npm run fixtures` |
 | `tests/browser` | WebGL-vs-CPU engine tests in headless Chromium |
