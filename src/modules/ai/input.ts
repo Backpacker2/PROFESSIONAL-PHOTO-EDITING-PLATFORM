@@ -6,15 +6,15 @@ import { AI_MASK_SIZE } from "./targets";
 
 /**
  * The image the AI masks are computed on: the Develop decode (linear working RGB) reduced to at
- * most AI_MASK_SIZE and converted to 8-bit sRGB, which is what the models were trained on.
+ * most AI_MASK_SIZE (or `maxSize`) and converted to 8-bit sRGB, which is what the models were trained on.
  *
  * Develop and export both start from the same Develop decode, so they compute the same masks.
  * RAW data is scene-linear and not yet brightened by the develop settings; it is scaled so its
  * bright end (98th percentile of luminance) sits near white, otherwise the models would see a
  * very dark photo.
  */
-export function segmentationInput(image: FloatImage, isRaw: boolean): RgbaImage {
-  const small = downscaleImage(image, AI_MASK_SIZE);
+export function segmentationInput(image: FloatImage, isRaw: boolean, maxSize = AI_MASK_SIZE): RgbaImage {
+  const small = downscaleImage(image, maxSize);
   const n = small.width * small.height;
   const gain = isRaw ? rawGain(small) : 1;
   const m = WORKING_TO_SRGB;

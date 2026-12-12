@@ -13,6 +13,7 @@ import { Histogram } from "./Histogram";
 import { HealingSection } from "./HealingPanel";
 import { MaskingSection } from "./MaskPanel";
 import { BackgroundSection } from "./BackgroundPanel";
+import { SuggestionsSection } from "./SuggestionsPanel";
 import { CreativeSection } from "./CreativePanel";
 import { SettingSlider, TRACKS } from "./SettingSlider";
 import { ToneCurveEditor } from "./ToneCurveEditor";
@@ -24,6 +25,7 @@ export function DevelopPanel() {
   return (
     <div data-testid="develop-panel">
       <HistogramSection />
+      <SuggestionsSection />
       <BasicSection />
       <ToneCurveSection />
       <ColorMixerSection />

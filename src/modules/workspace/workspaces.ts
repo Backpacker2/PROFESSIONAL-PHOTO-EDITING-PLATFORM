@@ -16,6 +16,7 @@ export const PANELS = {
   history: { title: "History & snapshots", module: "develop" },
   copyPaste: { title: "Copy / paste settings", module: "develop" },
   histogram: { title: "Histogram", module: "develop" },
+  suggestions: { title: "Suggestions", module: "develop" },
   basic: { title: "Basic", module: "develop" },
   toneCurve: { title: "Tone Curve", module: "develop" },
   colorMixer: { title: "Color Mixer", module: "develop" },
@@ -69,7 +70,7 @@ export interface Workspace {
   rightWidth: number;
 }
 
-const ALL_DEVELOP: PanelId[] = ["histogram", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "creative", "background", "optics", "geometry", "crop", "masking", "healing", "calibration"];
+const ALL_DEVELOP: PanelId[] = ["histogram", "suggestions", "basic", "toneCurve", "colorMixer", "colorGrading", "detail", "effects", "creative", "background", "optics", "geometry", "crop", "masking", "healing", "calibration"];
 
 function builtIn(id: string, name: string, w: Partial<Workspace> & Pick<Workspace, "right">): Workspace {
   return {
@@ -78,7 +79,7 @@ function builtIn(id: string, name: string, w: Partial<Workspace> & Pick<Workspac
     builtIn: true,
     left: ["sources", "presets", "history"],
     pinned: [],
-    expanded: ["sources", "info", "presets", "history", "histogram", "basic"],
+    expanded: ["sources", "info", "presets", "history", "histogram", "suggestions", "basic"],
     leftOpen: true,
     rightOpen: true,
     filmstripOpen: true,
@@ -106,11 +107,11 @@ export const BUILT_IN_WORKSPACES: Workspace[] = [
     expanded: ["info"],
   }),
   builtIn("portrait", "Portrait", {
-    right: ["info", "histogram", "basic", "masking", "healing", "colorMixer", "colorGrading", "detail", "effects", "creative", "background", "crop"],
+    right: ["info", "histogram", "suggestions", "basic", "masking", "healing", "colorMixer", "colorGrading", "detail", "effects", "creative", "background", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "colorMixer"],
   }),
   builtIn("landscape", "Landscape", {
-    right: ["info", "histogram", "basic", "toneCurve", "masking", "healing", "colorMixer", "effects", "detail", "optics", "geometry", "crop"],
+    right: ["info", "histogram", "suggestions", "basic", "toneCurve", "masking", "healing", "colorMixer", "effects", "detail", "optics", "geometry", "crop"],
     expanded: ["sources", "info", "presets", "histogram", "basic", "toneCurve"],
   }),
   builtIn("wedding", "Wedding & events", {

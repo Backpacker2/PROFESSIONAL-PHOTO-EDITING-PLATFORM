@@ -16,7 +16,7 @@ interface PanelState {
 }
 
 /** Sections expanded on first use. */
-const DEFAULT_OPEN = new Set(["histogram", "basic", "sources", "folders", "albums", "info", "presets", "history", "snapshots"]);
+const DEFAULT_OPEN = new Set(["histogram", "suggestions", "basic", "sources", "folders", "albums", "info", "presets", "history", "snapshots"]);
 
 export const usePanels = create<PanelState>()(
   persist(

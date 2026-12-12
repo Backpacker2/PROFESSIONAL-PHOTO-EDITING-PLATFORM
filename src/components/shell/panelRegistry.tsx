@@ -20,6 +20,7 @@ import {
   ToneCurveSection,
 } from "../develop/DevelopPanel";
 import { BackgroundSection } from "../develop/BackgroundPanel";
+import { SuggestionsSection } from "../develop/SuggestionsPanel";
 import { CreativeSection } from "../develop/CreativePanel";
 import { CopyPasteSettings, HistoryPanel } from "../develop/HistoryPanel";
 import { HealingSection } from "../develop/HealingPanel";
@@ -39,6 +40,7 @@ function ActiveInfoPanel() {
 /** Adjustment sections need the open photo's settings. */
 const ADJUSTMENTS: Partial<Record<PanelId, () => ReactNode>> = {
   histogram: HistogramSection,
+  suggestions: SuggestionsSection,
   basic: BasicSection,
   toneCurve: ToneCurveSection,
   colorMixer: ColorMixerSection,

@@ -39,7 +39,7 @@ npm run test:e2e     # end-to-end tests against a production build
 | `src/components` | User interface: `shell` (desktop/mobile layout, shortcuts), `library`, `develop`, `presets`, `import`, `export`, `workspace`, `workflow`, `ui` (buttons, sliders, dialogs) |
 | `src/state` | UI state (zustand): catalog mirror, develop session, view, panels, workspaces, shortcuts, workflows (library and runner), thumbnails, export queue |
 | `src/lib` | Small shared helpers (ids, TIFF reader and writer, file naming templates, downloads) |
-| `src/modules/develop` | Edit settings, colour science, auto adjustments, local adjustment masks, spot healing/cloning/red-eye, creative looks, background removal/replacement, CPU reference pipeline, WebGL renderer, edit history |
+| `src/modules/develop` | Edit settings, colour science, auto adjustments, local adjustment masks, spot healing/cloning/red-eye, creative looks, background removal/replacement, edit suggestions and Auto enhance, CPU reference pipeline, WebGL renderer, edit history |
 | `src/modules/presets` | Lightroom XMP / DNG / LRTemplate / ZIP import, conversion, compatibility report, own `.pepreset` format |
 | `src/modules/catalog` | Photo library stored in IndexedDB: photos, originals, previews, edits, albums, presets, search |
 | `src/modules/import` | File type detection, metadata (EXIF, CR3), duplicate detection, previews, import orchestration |
