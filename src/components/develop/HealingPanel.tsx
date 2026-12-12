@@ -92,7 +92,7 @@ export function HealingSection() {
 
         {limit && (
           <p className="text-danger" role="alert">
-            This photo has reached the spot limit. Delete spots or make them smaller to add more.
+            This photo has reached the spot limit. Delete spots or make them smaller to add more (remove spots take more of the limit: at most 40 fit).
           </p>
         )}
         <div className="flex flex-wrap gap-1">

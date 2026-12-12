@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { createId } from "@/lib/id";
-import { hasSource, MAX_RETOUCH_AREA, newSpot, retouchArea, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop/retouch";
+import { fitsBudget, hasSource, MAX_RETOUCH_AREA, newSpot, retouchArea, spotCost, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop/retouch";
 import { findSpotSource } from "@/modules/develop/pipeline/retouchOps";
 import { cloneSettings } from "@/modules/develop/settings";
 import { useDevelop } from "./developStore";
@@ -46,7 +46,7 @@ export const useRetouchEdit = create<RetouchEditState>((set) => ({
   setTool: (patch) =>
     set((s) => {
       const tool = { ...s.tool, ...patch };
-      return { tool, limit: s.limit && !toolSpotFits(tool.radius) };
+      return { tool, limit: s.limit && !toolSpotFits(tool.kind, tool.radius) };
     }),
   select: (selectedId) => set({ selectedId }),
 }));
@@ -61,12 +61,12 @@ useDevelop.subscribe((s, prev) => {
   // The selected spot was removed (undo, history): nothing is selected any more.
   else if (selectedId && s.settings !== prev.settings && !s.settings?.retouch.some((spot) => spot.id === selectedId)) select(null);
   const { limit, tool } = useRetouchEdit.getState();
-  if (limit && s.settings?.retouch !== prev.settings?.retouch && toolSpotFits(tool.radius)) useRetouchEdit.setState({ limit: false });
+  if (limit && s.settings?.retouch !== prev.settings?.retouch && toolSpotFits(tool.kind, tool.radius)) useRetouchEdit.setState({ limit: false });
 });
 
-/** A new spot of this radius fits in the open photo's spot budget. */
-function toolSpotFits(radius: number): boolean {
-  return retouchArea(spotsNow()) + Math.PI * radius * radius <= MAX_RETOUCH_AREA;
+/** A new spot of this kind and radius fits in the open photo's spot budget. */
+function toolSpotFits(kind: SpotKind, radius: number): boolean {
+  return fitsBudget(retouchArea(spotsNow()) + spotCost(kind, radius));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -106,7 +106,7 @@ export async function addSpot(x: number, y: number): Promise<void> {
   const { tool } = useRetouchEdit.getState();
   const { sx, sy } = hasSource(tool.kind) ? autoSource(x, y, tool.radius) : { sx: x, sy: y };
   const spot: RetouchSpot = { ...newSpot(tool.kind, createId(), x, y, tool.radius, sx, sy), feather: tool.feather, opacity: tool.opacity };
-  const fits = retouchArea([...spotsNow(), spot]) <= MAX_RETOUCH_AREA;
+  const fits = fitsBudget(retouchArea([...spotsNow(), spot]));
   useRetouchEdit.setState({ limit: !fits });
   if (!fits) return;
   await commitSpots([...spotsNow(), spot], `Spot removal: add ${SPOT_LABELS[tool.kind].toLowerCase()}`);

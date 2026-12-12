@@ -41,9 +41,27 @@ export const MAX_SPOTS = 500;
  */
 export const MAX_RETOUCH_AREA = 1;
 
-/** Summed area of the spots (compare with MAX_RETOUCH_AREA). */
+/**
+ * Least budget a remove spot takes, however small: its fill costs a roughly fixed 0.1–0.3 s to
+ * compute (see pipeline/inpaint.ts), so at most 40 of them fit (about 10 s when all are
+ * computed at once, on opening or exporting the photo). Heal and clone are cheap per spot.
+ */
+export const REMOVE_MIN_COST = MAX_RETOUCH_AREA / 40;
+
+/** A spot's share of the budget: its area (π·radius²), at least REMOVE_MIN_COST for remove spots. */
+export function spotCost(kind: SpotKind, radius: number): number {
+  const area = Math.PI * radius * radius;
+  return kind === "remove" ? Math.max(area, REMOVE_MIN_COST) : area;
+}
+
+/** True when spots of this summed cost fit in the budget (with room for rounding: 40 × 1/40 fits). */
+export function fitsBudget(cost: number): boolean {
+  return cost <= MAX_RETOUCH_AREA + 1e-9;
+}
+
+/** Summed cost of the spots (compare with MAX_RETOUCH_AREA). */
 export function retouchArea(spots: readonly RetouchSpot[]): number {
-  return spots.reduce((sum, s) => sum + Math.PI * s.radius * s.radius, 0);
+  return spots.reduce((sum, s) => sum + spotCost(s.kind, s.radius), 0);
 }
 
 export const SPOT_LABELS: Record<SpotKind, string> = {
@@ -92,8 +110,8 @@ export function sanitizeRetouch(input: unknown): RetouchSpot[] {
     const x = num(s.x, 0, 1, 0.5);
     const y = num(s.y, 0, 1, 0.5);
     const radius = num(s.radius, 0.001, 0.25, 0.02);
-    area += Math.PI * radius * radius;
-    if (area > MAX_RETOUCH_AREA) break;
+    area += spotCost(s.kind as SpotKind, radius);
+    if (!fitsBudget(area)) break;
     ids.add(id);
     out.push({
       id,

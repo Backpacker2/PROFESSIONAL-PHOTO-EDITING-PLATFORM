@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasSource, newSpot, sanitizeRetouch, type RetouchSpot } from "../retouch";
+import { hasSource, MAX_RETOUCH_AREA, newSpot, REMOVE_MIN_COST, retouchArea, sanitizeRetouch, spotCost, type RetouchSpot } from "../retouch";
 import type { FloatImage } from "./image";
 import { inpaintStats, WORK_RADIUS } from "./inpaint";
 import { applyRetouch, PATCH_TILE, RetouchPatcher, type Patch } from "./retouchOps";
@@ -95,13 +95,13 @@ describe("content-aware removal", () => {
     const clean = image(600, 400, (x, y) => 0.15 + 0.1 * Math.sin(x * 0.4) * Math.cos(y * 0.3) + (x / 600) * 0.3);
     const blemished = withBlemish(clean, 300, 200, 40);
     const spot = removeSpot(blemished, 300, 200, 60, { feather: 20 });
+    const before = inpaintStats.fields;
     const whole = applyRetouch(blemished, [spot]);
     expect(applyRetouch(blemished, [spot]).data).toEqual(whole.data);
 
     const copy = new Float32Array(blemished.data);
-    const before = inpaintStats.fields;
     const patches: Patch[] = new RetouchPatcher(blemished).update([spot]);
-    expect(inpaintStats.fields - before).toBe(1);
+    expect(inpaintStats.fields - before).toBe(1); // one fill for both renders and the tiles
     expect(patches.length).toBeGreaterThan(1); // 120 px across, on PATCH_TILE tiles
     expect(PATCH_TILE).toBeLessThan(300);
     for (const p of patches) {
@@ -109,6 +109,71 @@ describe("content-aware removal", () => {
       for (let y = p.y0; y < p.y1; y++) copy.set(p.data.subarray((y - p.y0) * w * 4, (y - p.y0 + 1) * w * 4), (y * 600 + p.x0) * 4);
     }
     expect(copy).toEqual(whole.data);
+  });
+
+  it("keeps a fill while only other spots, or the spot's opacity and feather, change", () => {
+    const clean = image(400, 300, (x, y) => 0.2 + 0.1 * Math.sin(x * 0.5) * Math.cos(y * 0.4));
+    const blemished = withBlemish(clean, 200, 150, 20);
+    const remove = removeSpot(blemished, 200, 150, 30);
+    const heal = { ...newSpot("heal", "h", 0.2, 0.2, 0.03, 0.3, 0.2) };
+    const patcher = new RetouchPatcher(blemished);
+    const before = inpaintStats.fields;
+    patcher.update([remove, heal]);
+    patcher.update([remove, { ...heal, x: 0.25 }]);
+    patcher.update([{ ...remove, opacity: 60, feather: 40 }, { ...heal, x: 0.25 }]);
+    expect(inpaintStats.fields - before).toBe(1);
+    patcher.update([{ ...remove, x: remove.x + 0.01 }, heal]); // moved: a new fill
+    expect(inpaintStats.fields - before).toBe(2);
+  });
+
+  it("solves a spot on the same grid in a preview and at full size, so both pick the same texture", () => {
+    // Random blocks with a ripple: many fills would look right, so two different grids would pick different ones.
+    const hash = (a: number, b: number) => {
+      const h = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+      return h - Math.floor(h);
+    };
+    const scene = (u: number, v: number) => 0.15 + 0.25 * hash(Math.floor(u * 60), Math.floor(v * 60)) + 0.05 * Math.sin(u * 300);
+    // The preview is the full image box-downscaled by 4, as Develop makes its previews.
+    const full = image(4096, 2732, (x, y) => scene((x + 0.5) / 4096, (y + 0.5) / 4096));
+    const preview = image(1024, 683, (x, y) => {
+      let sum = 0;
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) sum += full.data[((y * 4 + j) * 4096 + x * 4 + i) * 4];
+      return sum / 16;
+    });
+    const spot = { ...newSpot("remove", "pe", 0.43, 0.52, 0.02), feather: 0 };
+    const a = applyRetouch(preview, [spot]);
+    const b = applyRetouch(full, [spot]);
+    // Compare the full-size fill, averaged over 4 × 4 pixels, with the preview's, inside the spot.
+    let sum = 0;
+    let n = 0;
+    const cx = 0.43 * 1024;
+    const cy = 0.52 * 683;
+    const r = 0.02 * 1024 * 0.9;
+    for (let y = Math.floor(cy - r); y < cy + r; y++) {
+      for (let x = Math.floor(cx - r); x < cx + r; x++) {
+        if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) > r) continue;
+        let s = 0;
+        for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) s += b.data[((y * 4 + j) * 4096 + x * 4 + i) * 4];
+        sum += Math.abs(s / 16 - a.data[(y * 1024 + x) * 4]);
+        n++;
+      }
+    }
+    expect(sum / n).toBeLessThan(0.015); // 0.034 when each resolution solves on its own grid
+  }, 30_000);
+
+  it("rebuilds stripes only 3 px apart, with a slowly varying contrast", () => {
+    const clean = image(240, 160, (x, y) => 0.3 + (0.12 + 0.03 * Math.sin(y * 0.05)) * Math.cos((x * 2 * Math.PI) / 3));
+    const blemished = withBlemish(clean, 120, 80, 14);
+    const out = applyRetouch(blemished, [removeSpot(blemished, 120, 80, 20)]);
+    expect(discError(out, clean, 120, 80, 20)).toBeLessThan(0.02);
+  });
+
+  it("counts every remove spot as at least 1/40 of the spot budget", () => {
+    const tiny = (i: number) => ({ kind: "remove", x: (i % 10) / 10, y: Math.floor(i / 10) / 10, radius: 0.002 });
+    expect(spotCost("remove", 0.002)).toBe(REMOVE_MIN_COST);
+    expect(spotCost("heal", 0.002)).toBeCloseTo(Math.PI * 0.002 * 0.002, 12);
+    expect(sanitizeRetouch(Array.from({ length: 60 }, (_, i) => tiny(i)))).toHaveLength(40);
+    expect(retouchArea(sanitizeRetouch(Array.from({ length: 40 }, (_, i) => tiny(i))))).toBeCloseTo(MAX_RETOUCH_AREA, 9);
   });
 
   it("is a spot kind without a source area, kept by validation", () => {

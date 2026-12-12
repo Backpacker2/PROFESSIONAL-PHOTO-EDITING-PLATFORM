@@ -26,6 +26,8 @@ import type { FloatImage } from "./image";
 
 /** Largest hole radius (working pixels) that is solved directly; larger spots are scaled down. */
 export const WORK_RADIUS = 40;
+/** Image size (long side) whose pixels are the finest working pixels; see inpaintField. */
+export const REFERENCE_SIZE = 1024;
 /** Patch radius: patches are 7 × 7. */
 const PATCH = 3;
 /** Source window around the disc, in radii (texture is copied from within it). */
@@ -279,24 +281,34 @@ function refine(level: Level, nnf: Int32Array, rounds: number, rand: () => numbe
  */
 export function inpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
   inpaintStats.fields++;
-  const scale = Math.min(1, WORK_RADIUS / r);
-  const half = WINDOW * r + (PATCH + 2) / scale;
-  const fx0 = Math.max(0, Math.floor(cx - half));
-  const fy0 = Math.max(0, Math.floor(cy - half));
-  const fx1 = Math.min(orig.width, Math.ceil(cx + half));
-  const fy1 = Math.min(orig.height, Math.ceil(cy + half));
-  const w = Math.max(1, Math.round((fx1 - fx0) * scale));
-  const h = Math.max(1, Math.round((fy1 - fy0) * scale));
-  const sx = w / (fx1 - fx0);
-  const sy = h / (fy1 - fy0);
+  // Working pixels per image pixel. The hole is at most WORK_RADIUS working pixels across its
+  // radius, and a working pixel is never finer than 1/REFERENCE_SIZE of the long side: every
+  // rendering of the photo at REFERENCE_SIZE or more (preview or export) solves a spot on the
+  // same grid (same size, aligned on the spot's centre), so they pick the same texture.
+  const scale = Math.min(1, WORK_RADIUS / r, REFERENCE_SIZE / Math.max(orig.width, orig.height));
+  const step = 1 / scale;
+  const half = WINDOW * r + (PATCH + 2) * step;
+  const reachOut = Math.ceil(half * scale);
+  const left = Math.min(reachOut, Math.floor(cx * scale));
+  const above = Math.min(reachOut, Math.floor(cy * scale));
+  const w = left + Math.min(reachOut, Math.floor((orig.width - cx) * scale));
+  const h = above + Math.min(reachOut, Math.floor((orig.height - cy) * scale));
+  if (w <= 0 || h <= 0) return null;
+  const fx0 = cx - left * step;
+  const fy0 = cy - above * step;
+  const sx = scale;
+  const sy = scale;
 
-  // Area-average the window onto the working grid (linear light), then encode.
+  // Area-average the window onto the working grid (linear light), then encode. Every working
+  // pixel lies inside the image and holds at least one pixel centre (step >= 1).
   const sum = new Float64Array(w * h * 3);
   const count = new Float64Array(w * h);
-  for (let y = fy0; y < fy1; y++) {
-    const j = Math.min(h - 1, Math.floor((y - fy0 + 0.5) * sy));
-    for (let x = fx0; x < fx1; x++) {
-      const i = Math.min(w - 1, Math.floor((x - fx0 + 0.5) * sx));
+  for (let y = Math.max(0, Math.floor(fy0)); y < Math.min(orig.height, Math.ceil(fy0 + h * step)); y++) {
+    const j = Math.floor((y + 0.5 - fy0) * scale);
+    if (j < 0 || j >= h) continue;
+    for (let x = Math.max(0, Math.floor(fx0)); x < Math.min(orig.width, Math.ceil(fx0 + w * step)); x++) {
+      const i = Math.floor((x + 0.5 - fx0) * scale);
+      if (i < 0 || i >= w) continue;
       const s = (y * orig.width + x) * 4;
       const o = j * w + i;
       sum[o * 3] += orig.data[s];
@@ -399,4 +411,29 @@ export function fillSources(field: InpaintField, px: number, py: number, out: Fl
   }
   for (let k = 0; k < n; k++) out[k * 3 + 2] /= total;
   return n;
+}
+
+/** Fills kept per original image (a fill depends only on the image and the spot's position and size). */
+const fieldCache = new WeakMap<FloatImage, Map<string, InpaintField | null>>();
+/** Fills kept per image: more than the remove spots a photo can have (see REMOVE_MIN_COST). */
+const FIELD_CACHE_SIZE = 48;
+
+/** inpaintField, remembered for the last FIELD_CACHE_SIZE spots of each original image. */
+export function cachedInpaintField(orig: FloatImage, cx: number, cy: number, r: number, seed: number): InpaintField | null {
+  let cache = fieldCache.get(orig);
+  if (!cache) {
+    cache = new Map();
+    fieldCache.set(orig, cache);
+  }
+  const key = `${cx}|${cy}|${r}|${seed}`;
+  if (cache.has(key)) {
+    const field = cache.get(key)!;
+    cache.delete(key); // most recently used last
+    cache.set(key, field);
+    return field;
+  }
+  const field = inpaintField(orig, cx, cy, r, seed);
+  cache.set(key, field);
+  if (cache.size > FIELD_CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return field;
 }

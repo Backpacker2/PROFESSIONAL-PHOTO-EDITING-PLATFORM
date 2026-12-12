@@ -1,7 +1,7 @@
 import { encode, luma, smoothstep } from "../color";
 import type { RetouchSpot } from "../retouch";
 import type { FloatImage } from "./image";
-import { fillSources, inpaintField, type InpaintField } from "./inpaint";
+import { cachedInpaintField, fillSources, type InpaintField } from "./inpaint";
 
 /**
  * Retouching on the linear source image, before every other stage (like a camera-level cleanup).
@@ -203,7 +203,7 @@ export function renderSpot(orig: FloatImage, dst: Patch, spot: RetouchSpot, clip
     grid = (cache?.get(spot) as CorrectionGrid | undefined) ?? correctionGrid(borderDifference(orig, cx, cy, sx, sy, r), r);
     cache?.set(spot, grid);
   } else if (spot.kind === "remove") {
-    fill = cache?.has(spot) ? (cache.get(spot) as InpaintField | null) : inpaintField(orig, cx, cy, r, spotSeed(spot));
+    fill = cache?.has(spot) ? (cache.get(spot) as InpaintField | null) : cachedInpaintField(orig, cx, cy, r, spotSeed(spot));
     cache?.set(spot, fill);
     if (!fill) return; // nothing around the spot to copy from
   }
