@@ -9,7 +9,8 @@ Row Level Security. Apply it to a Supabase project with the Supabase CLI (`supab
 default privileges, `auth.users`/`auth.uid()`, `storage.buckets`/`storage.objects`). The tests run
 with the other unit tests (`npm test`).
 
-Plans are rows in `public.plans`; the seeded limits are defaults to adjust:
+Plans are rows in `public.plans`; the seeded limits are defaults to adjust. The database enforces
+them (photos outside the trash; bytes of files stored in the `originals` bucket):
 
 | Plan         | Photos in the cloud | Original files stored | Cloud AI |
 | ------------ | ------------------- | --------------------- | -------- |

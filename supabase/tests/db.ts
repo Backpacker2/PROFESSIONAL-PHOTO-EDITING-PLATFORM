@@ -26,9 +26,12 @@ export interface TestDb {
 export async function createTestDb(): Promise<TestDb> {
   const db = new PGlite();
   await db.exec(fs.readFileSync(STUB, "utf8"));
+  // Migrations run as a non-superuser, like Supabase's `postgres` role (see the stub).
+  await db.exec("set role migrator");
   for (const file of fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
     await db.exec(fs.readFileSync(path.join(MIGRATIONS, file), "utf8"));
   }
+  await db.exec("reset role");
 
   async function as<T>(role: string, uid: string | null, sql: string, params: unknown[] = []): Promise<Results<T>> {
     await db.exec(`set role ${role}`);

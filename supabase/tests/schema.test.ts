@@ -121,6 +121,13 @@ describe("synced catalog", () => {
     await expect(t.asService("update public.photos set user_id = $1", [bob])).rejects.toThrow(/owner of a row cannot change/);
   });
 
+  it("records have a size limit, so the database cannot be used as free storage", async () => {
+    const big = { blob: "x".repeat(300 * 1024) };
+    await expect(t.asUser(alice, "insert into public.photos (id, hash, file_size, record) values ('p1', $1, 1, $2)", [HASH, big])).rejects.toThrow(/check constraint/);
+    await expect(t.asUser(alice, "insert into public.user_settings (key, value) values ('k', $1)", [{ blob: "x".repeat(1100 * 1024) }])).rejects.toThrow(/check constraint/);
+    await t.asUser(alice, "insert into public.user_settings (key, value) values ('k', $1)", [{ blob: "x".repeat(200 * 1024) }]);
+  });
+
   it("an original's storage path must be the owner's folder and the photo's id", async () => {
     await subscribe(alice, "professional");
     await expect(
@@ -173,16 +180,25 @@ describe("plans and subscriptions", () => {
     await addPhoto(alice, "p4");
   });
 
-  it("original files are stored up to the plan's storage limit", async () => {
-    await expect(addPhoto(alice, "p1", { original: true })).rejects.toThrow(/stores at most 0 bytes/);
-    await addPhoto(alice, "p1"); // the catalog record alone is fine on the free plan
-    await subscribe(alice, "professional");
-    await t.asService("update public.plans set storage_bytes = $1 where id = 'professional'", [3 * MB]);
-    await t.asUser(alice, "update public.photos set original_path = $1 where id = 'p1'", [`${alice}/p1`]);
-    await addPhoto(alice, "p2", { original: true, fileSize: 2 * MB });
-    await expect(addPhoto(alice, "p3", { original: true })).rejects.toThrow(/stores at most 3145728 bytes/);
-    // Growing a stored original past the limit is refused as well.
-    await expect(t.asUser(alice, "update public.photos set file_size = $1 where id = 'p1'", [2 * MB])).rejects.toThrow(/stores at most/);
+  it("errors about plan limits reveal nothing about other accounts", async () => {
+    // Bob is at his photo limit and has stored most of his storage.
+    await t.asService("update public.plans set max_photos = 1 where id = 'free'");
+    await addPhoto(bob, "b1");
+    await expect(addPhoto(bob, "b2")).rejects.toThrow(/at most 1 photos/);
+    const asAlice = (sql: string, params: unknown[]) => t.asUser(alice, sql, params);
+    const err = async (p: Promise<unknown>) => ((await p.then(() => null, (e: Error) => e)) as Error).message;
+    const photoRow = "insert into public.photos (id, user_id, hash, file_size, record) values ('x', $1, $2, 1, '{}')";
+    expect(await err(asAlice(photoRow, [bob, HASH]))).toMatch(/^new row violates row-level security/);
+    await subscribe(bob, "professional");
+    await t.asService("update public.plans set storage_bytes = $1 where id = 'professional'", [10 * MB]);
+    await t.asUser(bob, "update public.photos set original_path = $1 where id = 'b1'", [`${bob}/b1`]);
+    await t.asUser(bob, "insert into storage.objects (bucket_id, name, metadata) values ('originals', $1, $2)", [`${bob}/b1`, { size: 4 * MB }]);
+    for (const [name, size] of [[`${bob}/b1x`, 7 * MB], [`${bob}/b1`, 7 * MB], [`${bob}/zz`, 1]] as const) {
+      const message = await err(
+        t.asUser(alice, "insert into storage.objects (bucket_id, name, metadata) values ('originals', $1, $2)", [name, { size }]),
+      );
+      expect(message).toMatch(/^new row violates row-level security/);
+    }
   });
 });
 
@@ -195,9 +211,9 @@ describe("original file storage", () => {
     await addPhoto(alice, "p1", { original: true, fileSize: 5 * MB });
   });
 
-  it("an original can be uploaded only to the owner's folder for a photo that declares it", async () => {
+  it("an original can be uploaded only to the owner's folder for one of their photos", async () => {
     await upload(alice, `${alice}/p1`, 5 * MB);
-    const refused = /row-level security|photo that declares it/;
+    const refused = /row-level security/;
     await expect(upload(alice, `${alice}/p2`, MB)).rejects.toThrow(refused); // no photo row
     await expect(upload(bob, `${alice}/p1-copy`, MB)).rejects.toThrow(refused);
     await subscribe(bob, "professional");
@@ -214,7 +230,24 @@ describe("original file storage", () => {
     expect((await t.asUser(alice, "delete from storage.objects")).affectedRows).toBe(1);
   });
 
-  it("a file larger than its photo declares is refused (the declared size is what the plan counts)", async () => {
-    await expect(upload(alice, `${alice}/p1`, 5 * MB + 1)).rejects.toThrow(/larger than its photo/);
+  it("the plan's storage limit counts the files actually stored", async () => {
+    await t.asService("update public.plans set storage_bytes = $1 where id = 'professional'", [8 * MB]);
+    await upload(alice, `${alice}/p1`, 5 * MB);
+    await addPhoto(alice, "p2", { original: true });
+    await expect(upload(alice, `${alice}/p2`, 4 * MB)).rejects.toThrow(/stores at most 8388608 bytes/);
+    // What the photo rows say does not matter: forgetting the path, declaring size 0, moving the
+    // photo to a new id or deleting its row leaves the stored file counted.
+    await t.asUser(alice, "update public.photos set original_path = null, file_size = 0 where id = 'p1'");
+    await expect(upload(alice, `${alice}/p2`, 4 * MB)).rejects.toThrow(/stores at most/);
+    await expect(t.asUser(alice, "update public.photos set id = 'p1b' where id = 'p1'")).rejects.toThrow(/id of a row cannot change/);
+    await t.asUser(alice, "delete from public.photos where id = 'p1'");
+    await expect(upload(alice, `${alice}/p2`, 4 * MB)).rejects.toThrow(/stores at most/);
+    // Deleting the file frees its space.
+    await t.asUser(alice, "delete from storage.objects where name = $1", [`${alice}/p1`]);
+    await upload(alice, `${alice}/p2`, 4 * MB);
+    // The free plan stores no originals.
+    await subscribe(alice, "professional", "canceled");
+    await addPhoto(alice, "p3", { original: true });
+    await expect(upload(alice, `${alice}/p3`, 1)).rejects.toThrow(/Free plan stores at most 0 bytes/);
   });
 });

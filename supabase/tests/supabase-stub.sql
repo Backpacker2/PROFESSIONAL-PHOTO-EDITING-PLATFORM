@@ -2,31 +2,47 @@
 -- Postgres engine). Supabase creates these itself; this file is never applied to a Supabase
 -- project. Kept to what the schema uses:
 --   * the roles anon, authenticated and service_role (service_role bypasses RLS);
---   * auth.users and auth.uid(), which reads the signed-in user's id from the request's JWT
---     claims the way Supabase's does (setting request.jwt.claim.sub);
---   * storage.buckets, storage.objects (with RLS on) and storage.foldername();
+--   * the role that runs migrations: on Supabase that is `postgres`, which is not a superuser
+--     but has BYPASSRLS and CREATEROLE. PGlite's own `postgres` is a superuser, so the tests
+--     run the migrations as `migrator`, a role with the same attributes. It owns the public
+--     schema, so the SECURITY DEFINER functions run as a non-superuser here, as on Supabase;
+--   * auth.users (owned by supabase_auth_admin) and auth.uid(), which reads the signed-in
+--     user's id from the request's JWT claims the way Supabase's does;
+--   * storage.buckets and storage.objects (owned by supabase_storage_admin, RLS on) and
+--     storage.foldername();
 --   * Supabase's default privileges for the API roles on the public schema.
+-- Assumed, not verified against a real project: the migration role may create policies and
+-- triggers on storage.objects (Supabase's documentation creates policies there from the SQL
+-- editor, so the role has owner rights on it; modelled as membership of the owning role) and
+-- triggers on auth.users (granted below).
 
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
+create role migrator nologin createrole bypassrls;
+create role supabase_auth_admin nologin;
+create role supabase_storage_admin nologin;
+grant anon, authenticated, service_role to migrator;
 
-create schema auth;
-grant usage on schema auth to anon, authenticated, service_role;
+create schema auth authorization supabase_auth_admin;
+grant usage on schema auth to anon, authenticated, service_role, migrator;
 
 create table auth.users (
   id uuid primary key,
   email text
 );
+alter table auth.users owner to supabase_auth_admin;
+grant select, references, trigger on auth.users to migrator;
 
 create function auth.uid() returns uuid
 language sql stable
 as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
 $$;
+alter function auth.uid() owner to supabase_auth_admin;
 
-create schema storage;
-grant usage on schema storage to anon, authenticated, service_role;
+create schema storage authorization supabase_storage_admin;
+grant usage on schema storage to anon, authenticated, service_role, migrator;
 
 create table storage.buckets (
   id text primary key,
@@ -46,8 +62,12 @@ create table storage.objects (
 );
 
 alter table storage.objects enable row level security;
+alter table storage.buckets owner to supabase_storage_admin;
+alter table storage.objects owner to supabase_storage_admin;
 grant select, insert, update, delete on storage.objects to anon, authenticated, service_role;
 grant select on storage.buckets to anon, authenticated, service_role;
+grant select, insert on storage.buckets to migrator;
+grant supabase_storage_admin to migrator;
 
 -- Folder names of an object path ("a/b/c.jpg" → {a,b}).
 create function storage.foldername(name text) returns text[]
@@ -55,10 +75,12 @@ language sql immutable
 as $$
   select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1]
 $$;
+alter function storage.foldername(text) owner to supabase_storage_admin;
 
 -- Like Supabase: the API roles get every privilege on new tables, sequences and functions in
 -- public by default, so RLS policies and explicit revokes are what protect the data.
+alter schema public owner to migrator;
 grant usage on schema public to anon, authenticated, service_role;
-alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
-alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+alter default privileges for role migrator in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges for role migrator in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges for role migrator in schema public grant execute on functions to anon, authenticated, service_role;
