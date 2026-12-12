@@ -826,7 +826,7 @@ void main() {
   vec3 lin = decode3(rgb);
   vec3 subject = clamp(lin - (1.0 - a) * backgroundColor(u_edge, u_edgeFactor, px, lin), 0.0, a);
   if (u_mode == 1) {
-    outColor = a < 1e-3 ? vec4(rgb, max(a, 0.0)) : vec4(encode3(subject / a), a);
+    outColor = a < 1e-3 ? vec4(0.0, 0.0, 0.0, max(a, 0.0)) : vec4(encode3(subject / a), a);
     return;
   }
   vec3 back = u_mode == 3 ? backgroundColor(u_blur, u_blurFactor, px, lin) : u_color;

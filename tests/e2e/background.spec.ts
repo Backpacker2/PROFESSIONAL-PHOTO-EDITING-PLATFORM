@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { decodePng } from "../support/decodePng";
 import { FIXTURES, importFiles, openApp } from "./helpers";
 
 /**
@@ -41,7 +42,7 @@ async function onScreen(page: Page) {
   );
 }
 
-async function exported(page: Page, format: "png" | "jpeg") {
+async function exported(page: Page, format: "png" | "jpeg"): Promise<{ file: Buffer; measured: Awaited<ReturnType<typeof measure>> }> {
   await page.keyboard.press("Control+Shift+E");
   const dialog = page.getByRole("dialog", { name: /^Export/ });
   await page.getByLabel("Format").selectOption(format);
@@ -49,7 +50,7 @@ async function exported(page: Page, format: "png" | "jpeg") {
   await dialog.getByTestId("start-export").click();
   const file = fs.readFileSync(await (await download).path());
   await expect(dialog).toHaveCount(0);
-  return page.evaluate(
+  const measured = await page.evaluate(
     async ({ b64, type, points, fn }) => {
       const blob = new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type });
       const bitmap = await createImageBitmap(blob, { premultiplyAlpha: "none" });
@@ -57,6 +58,7 @@ async function exported(page: Page, format: "png" | "jpeg") {
     },
     { b64: file.toString("base64"), type: `image/${format}`, points: POINTS, fn: measure.toString() },
   );
+  return { file, measured };
 }
 
 test("the background behind the subject is recoloured, removed (transparent PNG) and white in JPEG", async ({ page }) => {
@@ -95,13 +97,25 @@ test("the background behind the subject is recoloured, removed (transparent PNG)
   await page.reload();
   await expect(page.getByText("Opening catalog…")).toHaveCount(0, { timeout: 60_000 });
   await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
-  const png = await exported(page, "png");
+  const { file: pngFile, measured: png } = await exported(page, "png");
   expect(png[0].alpha).toBe(255);
   expect(Math.abs(png[0].rgb - cheek.rgb)).toBeLessThan(12);
   expect(png[1].alpha).toBeLessThan(3);
   expect(png[2].alpha).toBeLessThan(3);
+  // The removed background is gone from the file, not only hidden: fully transparent pixels are black.
+  const decoded = decodePng(new Uint8Array(pngFile));
+  expect(decoded.colourType).toBe(6);
+  let transparent = 0;
+  let leftover = 0;
+  for (let i = 0; i < decoded.bytes.length; i += 4) {
+    if (decoded.bytes[i + 3] !== 0) continue;
+    transparent++;
+    if (decoded.bytes[i] || decoded.bytes[i + 1] || decoded.bytes[i + 2]) leftover++;
+  }
+  expect(transparent).toBeGreaterThan(decoded.width * decoded.height * 0.1);
+  expect(leftover).toBe(0);
 
-  const jpeg = await exported(page, "jpeg");
+  const { measured: jpeg } = await exported(page, "jpeg");
   expect(jpeg[1].rgb).toBeGreaterThan(750);
   expect(jpeg[2].rgb).toBeGreaterThan(750);
   expect(Math.abs(jpeg[0].rgb - cheek.rgb)).toBeLessThan(12);

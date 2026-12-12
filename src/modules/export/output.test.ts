@@ -40,6 +40,25 @@ describe("toOutputSamples with transparency", () => {
     expect(out[7]).toBe(255);
   });
 
+  it("stores black in fully transparent samples, so nothing removed stays in the file", () => {
+    const img = solid(2, 1, [0.2, 0.6, 0.9]);
+    img.data[3] = 0.001;
+    // Alpha 0.001 rounds to 0 in 8 bits (black) but not in 16 bits (66 of 65535: the colour stays).
+    expect(Array.from(toOutputSamples(img, { space: "srgb", bitDepth: 8, sharpening: "standard", alpha: true }).slice(0, 4))).toEqual([0, 0, 0, 0]);
+    const deep = toOutputSamples(img, { space: "srgb", bitDepth: 16, sharpening: "off", alpha: true });
+    expect(deep[3]).toBe(66);
+    expect(deep[1]).toBeGreaterThan(0);
+  });
+
+  it("output sharpening ignores the colour of transparent neighbours", () => {
+    // An opaque grey half next to a transparent half whose (removed) colour is white.
+    const img = solid(16, 4, [0.2, 0.2, 0.2]);
+    for (let y = 0; y < 4; y++) for (let x = 8; x < 16; x++) img.data.set([1, 1, 1, 0], (y * 16 + x) * 4);
+    const out = toOutputSamples(img, { space: "srgb", bitDepth: 8, sharpening: "high", alpha: true });
+    const grey = Math.round(encodeOutput("srgb", 0.2) * 255);
+    for (let x = 0; x < 8; x++) expect(out[(16 + x) * 4]).toBe(grey);
+  });
+
   it("flattens onto white otherwise (JPEG)", () => {
     const out = toOutputSamples(half(), { space: "srgb", bitDepth: 8, sharpening: "off" });
     expect(out.length).toBe(2 * 3);

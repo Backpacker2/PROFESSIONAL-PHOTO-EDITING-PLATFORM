@@ -56,6 +56,11 @@ export interface CheckResult {
   height: number;
   /** Output pixel "x,y" with the largest difference (for debugging). */
   worstPixel: string;
+  /**
+   * Largest difference (in 1/255) of the raw renderer output: alpha, and colour premultiplied by
+   * alpha, compared in full where both are transparent (the displayed image does not show those).
+   */
+  rawMaxDiff: number;
 }
 
 function check(
@@ -80,9 +85,26 @@ function check(
       fullHeight: img.height,
       ai,
     });
-    const cpu = encodedWorkingTo8(renderCpu({ source: img, params }), "srgb");
+    const cpuRaw = renderCpu({ source: img, params });
+    const cpu = encodedWorkingTo8(cpuRaw, "srgb");
     gl.render(params);
     const gpu = gl.readOutput8("srgb");
+    const gpuRaw = gl.readEncodedWorking().data;
+    // Colours as they add up when composited (premultiplied by alpha); where both are transparent
+    // (alpha below 1e-3) they must match in full: both black.
+    let rawMax = 0;
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+    for (let p = 0; p < gpuRaw.length / 4; p++) {
+      const ac = clamp(cpuRaw.data[p * 4 + 3]);
+      const ag = clamp(gpuRaw[p * 4 + 3]);
+      const transparent = Math.max(ac, ag) < 1e-3;
+      rawMax = Math.max(rawMax, Math.abs(ac - ag) * 255);
+      for (let c = 0; c < 3; c++) {
+        const vc = clamp(cpuRaw.data[p * 4 + c]) * (transparent ? 1 : ac);
+        const vg = clamp(gpuRaw[p * 4 + c]) * (transparent ? 1 : ag);
+        rawMax = Math.max(rawMax, Math.abs(vc - vg) * 255);
+      }
+    }
     let max = 0;
     let maxAt = 0;
     let sum = 0;
@@ -103,6 +125,7 @@ function check(
       width: params.outWidth,
       height: params.outHeight,
       worstPixel: `${pixel % params.outWidth},${Math.floor(pixel / params.outWidth)}`,
+      rawMaxDiff: rawMax,
     });
   }
   gl.dispose();

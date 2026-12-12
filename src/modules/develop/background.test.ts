@@ -94,6 +94,8 @@ describe("background replacement", () => {
     const { out } = render({ mode: "remove" });
     expect(at(out, 5).alpha).toBe(1);
     expect(at(out, 190).alpha).toBeLessThan(0.001);
+    // Nothing of the old background stays in the transparent part (it would show without alpha).
+    expect(at(out, 190).rgb).toEqual([0, 0, 0]);
     for (const x of [98, 99, 100]) {
       const { rgb, alpha } = at(out, x);
       expect(alpha).toBeCloseTo(coverageAt(x), 3);

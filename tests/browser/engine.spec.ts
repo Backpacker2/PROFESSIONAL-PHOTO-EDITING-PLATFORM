@@ -148,8 +148,9 @@ async function runCheck(page: import("@playwright/test").Page, variants: object,
   );
   if (typeof results === "string") throw new Error(results);
   console.table(results);
-  for (const r of results as Array<{ name: string; maxDiff: number; meanDiff: number }>) {
+  for (const r of results as Array<{ name: string; maxDiff: number; meanDiff: number; rawMaxDiff: number }>) {
     expect.soft(r.maxDiff, `${r.name} max difference`).toBeLessThanOrEqual(4);
+    expect.soft(r.rawMaxDiff, `${r.name} max difference of the raw output (alpha, premultiplied colour)`).toBeLessThanOrEqual(4);
     expect.soft(r.meanDiff, `${r.name} mean difference`).toBeLessThanOrEqual(0.6);
   }
 }

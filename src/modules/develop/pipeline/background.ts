@@ -35,7 +35,10 @@ export const BACKGROUND_WEIGHT_POWER = 4; // shaders.ts BACKGROUND_DOWNSAMPLE_SH
  * the subject) the estimate becomes the pixel itself, which makes the stage a plain blend there.
  */
 const OWN_WEIGHT = 0.02; // shaders.ts BACKGROUND_SHADER
-/** Below this coverage a removed pixel is treated as fully background (its colour is kept as is). */
+/**
+ * Below this coverage a removed pixel is treated as fully background: black and (almost)
+ * transparent, so nothing of the old background is left in the file.
+ */
 const MIN_COVERAGE = 1e-3;
 
 /** The AI target the settings' background replacement needs, or null when it is off. */
@@ -128,7 +131,7 @@ export function backgroundStage(input: Vec3, x: number, y: number, b: Background
   const old = backgroundColor(b.edge, x, y, lin);
   const subject = lin.map((v, c) => Math.min(a, Math.max(0, v - (1 - a) * old[c]))) as Vec3;
   if (p.bgMode === BACKGROUND_MODE_IDS.remove) {
-    if (a < MIN_COVERAGE) return [input[0], input[1], input[2], Math.max(0, a)];
+    if (a < MIN_COVERAGE) return [0, 0, 0, Math.max(0, a)];
     return [encode(subject[0] / a), encode(subject[1] / a), encode(subject[2] / a), a];
   }
   const back = p.bgMode === BACKGROUND_MODE_IDS.blur && b.blur ? backgroundColor(b.blur, x, y, lin) : p.bgColor;

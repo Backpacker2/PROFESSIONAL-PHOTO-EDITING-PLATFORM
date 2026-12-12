@@ -69,13 +69,22 @@ export function toOutputSamples(linear: FloatImage, o: OutputOptions): Uint8Arra
   }
 
   if (o.sharpening !== "off") {
-    // Sharpen luminance only, so edges do not gain colour fringes.
+    // Sharpen luminance only, so edges do not gain colour fringes. The surroundings are averaged
+    // weighted by alpha, so the colour of transparent pixels does not leak into the edges.
     const { amount, sigma } = SHARPENING[o.sharpening];
     const luma = createPlane(width, height);
-    for (let i = 0; i < n; i++) luma.data[i] = 0.2126 * encoded[i * 3] + 0.7152 * encoded[i * 3 + 1] + 0.0722 * encoded[i * 3 + 2];
-    const blurred = gaussianBlurPlane(luma, sigma);
+    const weighted = createPlane(width, height);
+    const weights = createPlane(width, height);
     for (let i = 0; i < n; i++) {
-      const detail = (luma.data[i] - blurred.data[i]) * amount;
+      luma.data[i] = 0.2126 * encoded[i * 3] + 0.7152 * encoded[i * 3 + 1] + 0.0722 * encoded[i * 3 + 2];
+      weighted.data[i] = luma.data[i] * alpha[i];
+      weights.data[i] = alpha[i];
+    }
+    const blurred = gaussianBlurPlane(weighted, sigma);
+    const blurredWeights = gaussianBlurPlane(weights, sigma);
+    for (let i = 0; i < n; i++) {
+      const around = blurredWeights.data[i] > 1e-6 ? blurred.data[i] / blurredWeights.data[i] : luma.data[i];
+      const detail = (luma.data[i] - around) * amount;
       encoded[i * 3] += detail;
       encoded[i * 3 + 1] += detail;
       encoded[i * 3 + 2] += detail;
@@ -100,8 +109,10 @@ export function toOutputSamples(linear: FloatImage, o: OutputOptions): Uint8Arra
   const out = o.bitDepth === 16 ? new Uint16Array(n * channels) : new Uint8Array(n * channels);
   const quantize = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * max);
   for (let i = 0; i < n; i++) {
-    for (let c = 0; c < 3; c++) out[i * channels + c] = quantize(encoded[i * 3 + c]);
-    if (o.alpha) out[i * 4 + 3] = quantize(alpha[i]);
+    const a = quantize(alpha[i]);
+    // A fully transparent sample stores black: what was removed must not stay in the file.
+    for (let c = 0; c < 3; c++) out[i * channels + c] = o.alpha && a === 0 ? 0 : quantize(encoded[i * 3 + c]);
+    if (o.alpha) out[i * 4 + 3] = a;
   }
   return out;
 }
