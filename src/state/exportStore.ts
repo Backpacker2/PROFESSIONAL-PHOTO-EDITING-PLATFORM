@@ -5,7 +5,7 @@ import { create } from "zustand";
 import { createId } from "@/lib/id";
 import { uniqueNames } from "@/lib/naming";
 import { getEdit, getOriginal, getValue, setValue } from "@/modules/catalog/repository";
-import type { Photo } from "@/modules/catalog/types";
+import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { defaultSettingsFor } from "@/modules/develop/settings";
 import { exportFileName, exportPhoto } from "@/modules/export/exportPhoto";
 import { normalizeExportSettings, type ExportPreset, type ExportSettings } from "@/modules/export/settings";
@@ -126,7 +126,7 @@ export const useExport = create<ExportState>((set, get) => {
       try {
         const original = await getOriginal(db, photo);
         if (!original) throw new Error("The original file is missing from the catalog.");
-        const develop = (await getEdit(db, photo.id))?.settings ?? defaultSettingsFor(photo.kind === "raw");
+        const develop = (await getEdit(db, photo.id))?.settings ?? defaultSettingsFor(developsAsRaw(photo));
         const file = await exportPhoto(photo, original, develop, job.settings, i + 1, { signal: controller.signal });
         if (destination.kind === "folder") await writeToFolder(destination.handle, names[i], file.blob);
         else if (!zip) downloadBlob(file.blob, names[i]);

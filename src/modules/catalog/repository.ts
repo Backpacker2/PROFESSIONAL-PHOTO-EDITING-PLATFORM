@@ -2,7 +2,7 @@ import { createId } from "@/lib/id";
 import { createEditDocument, migrateEditDocument, type EditDocument } from "@/modules/develop/editDocument";
 import type { Preset } from "@/modules/presets/types";
 import type { CatalogDb, KeyValue, StoredPreviews } from "./db";
-import type { Album, Photo } from "./types";
+import { developsAsRaw, type Album, type Photo } from "./types";
 
 /**
  * Catalog operations. All functions take the database handle explicitly so they are easy
@@ -33,7 +33,7 @@ export async function addPhoto(
     tx.objectStore("photos").put(photo),
     tx.objectStore("originals").put({ id: photo.id, fileName: photo.fileName, blob: original }),
     tx.objectStore("previews").put({ photoId: photo.id, ...previews }),
-    tx.objectStore("edits").put(createEditDocument(photo.id, photo.kind === "raw")),
+    tx.objectStore("edits").put(createEditDocument(photo.id, developsAsRaw(photo))),
     tx.done,
   ]);
 }
@@ -140,7 +140,7 @@ export async function createVirtualCopy(db: CatalogDb, photoId: string): Promise
   const edit = await tx.objectStore("edits").get(photoId);
   const previews = await tx.objectStore("previews").get(photoId);
   await photos.put(copy);
-  const doc = edit ? { ...structuredClone(edit), photoId: copy.id } : createEditDocument(copy.id, copy.kind === "raw");
+  const doc = edit ? { ...structuredClone(edit), photoId: copy.id } : createEditDocument(copy.id, developsAsRaw(copy));
   await tx.objectStore("edits").put(doc);
   if (previews) await tx.objectStore("previews").put({ ...previews, photoId: copy.id });
   await tx.done;

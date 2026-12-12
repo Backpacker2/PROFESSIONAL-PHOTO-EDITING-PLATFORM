@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import * as repo from "@/modules/catalog/repository";
-import type { Album, Photo } from "@/modules/catalog/types";
+import { developsAsRaw, type Album, type Photo } from "@/modules/catalog/types";
 import { isEdited } from "@/modules/develop/editDocument";
 import { importPhotos, type ImportFile, type ImportOptions, type ImportProgress, type ImportReport } from "@/modules/import/importPhotos";
 import type { Preset } from "@/modules/presets/types";
@@ -86,7 +86,7 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       const edited = new Set(get().editedIds);
       for (const photo of report.imported) {
         const doc = await repo.getEdit(db, photo.id);
-        if (doc && isEdited(doc, photo.kind === "raw")) edited.add(photo.id);
+        if (doc && isEdited(doc, developsAsRaw(photo))) edited.add(photo.id);
       }
       set((s) => ({ photos: [...s.photos, ...report.imported], lastImport: report, editedIds: edited }));
       return report;

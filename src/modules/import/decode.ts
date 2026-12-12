@@ -106,6 +106,8 @@ export interface ImportedImageInfo {
   preview: Blob;
   /** Extra metadata found while decoding (RAW files). */
   metadata?: Photo["metadata"];
+  /** Scene-referred data merged from RAW files (see Photo.sceneLinear). */
+  sceneLinear?: boolean;
 }
 
 /** Produces previews and the developed pixel size for a newly imported file. */
@@ -114,9 +116,10 @@ export async function prepareImport(blob: Blob, kind: FileKind): Promise<Importe
   if (floatTiff) {
     // Floating-point (HDR) TIFF: previews are developed with default settings, like RAW files.
     const { renderDefaultPreview } = await import("./rawPreview");
-    const bitmap = await renderDefaultPreview(downscaleImage(floatTiff, PREVIEW_SIZE), false);
+    const { image, sceneReferred } = floatTiff;
+    const bitmap = await renderDefaultPreview(downscaleImage(image, PREVIEW_SIZE), sceneReferred);
     try {
-      return { width: floatTiff.width, height: floatTiff.height, ...(await previewsFromBitmap(bitmap)) };
+      return { width: image.width, height: image.height, sceneLinear: sceneReferred, ...(await previewsFromBitmap(bitmap)) };
     } finally {
       bitmap.close();
     }
@@ -184,7 +187,7 @@ export async function decodeForDevelop(blob: Blob, kind: FileKind, maxSize = Inf
     return { image: downscaleImage(image, maxSize), fullWidth, fullHeight };
   }
   const floatTiff = kind === "tiff" ? await readFloatTiff(blob) : null;
-  if (floatTiff) return { image: downscaleImage(floatTiff, maxSize), fullWidth: floatTiff.width, fullHeight: floatTiff.height };
+  if (floatTiff) return { image: downscaleImage(floatTiff.image, maxSize), fullWidth: floatTiff.image.width, fullHeight: floatTiff.image.height };
   const bitmap = await decodeBitmap(blob, kind);
   try {
     const { canvas, ctx } = drawScaled(bitmap, maxSize);
@@ -196,7 +199,7 @@ export async function decodeForDevelop(blob: Blob, kind: FileKind, maxSize = Inf
 }
 
 /** A floating-point (HDR) TIFF decoded to the working space, or null for any other TIFF. */
-async function readFloatTiff(blob: Blob): Promise<FloatImage | null> {
+async function readFloatTiff(blob: Blob): Promise<ReturnType<typeof readHdrTiff> | null> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   return isFloatTiff(bytes) ? readHdrTiff(bytes) : null;
 }

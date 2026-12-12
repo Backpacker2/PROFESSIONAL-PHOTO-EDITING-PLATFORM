@@ -1,4 +1,4 @@
-import { luma, WORKING_TO_SRGB } from "@/modules/develop/color";
+import { luma, smoothstep, WORKING_TO_SRGB } from "@/modules/develop/color";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
 import { findShift } from "./align";
 
@@ -54,12 +54,17 @@ function peak(d: Float32Array, i: number): number {
   return Math.max(m[0] * r + m[1] * g + m[2] * b, m[3] * r + m[4] * g + m[5] * b, m[6] * r + m[7] * g + m[8] * b);
 }
 
-/** Weight of a pixel by how well exposed it is: 0 when clipped, highest in the mid-tones. */
+/**
+ * Weight of a pixel by how well exposed it is: 0 when clipped, highest in the mid-tones. Above
+ * half of the clip level it falls off steeply, so a soft highlight roll-off (JPEG tone curves,
+ * RAW highlight reconstruction) is taken from a darker exposure instead.
+ */
 function exposureWeight(p: number): number {
   if (p >= CLIP) return 0;
   const e = Math.sqrt(Math.max(0, p / CLIP)); // roughly perceptual
   const t = 2 * e - 1;
-  return Math.max(0.002, 1 - t * t * t * t);
+  const highlights = 1 - smoothstep(0.5, CLIP, p);
+  return Math.max(0.002, (1 - t * t * t * t) * highlights);
 }
 
 function meanLuma(image: FloatImage): number {

@@ -65,6 +65,16 @@ export interface Photo {
   deletedAt?: number;
   /** AI-generated content labels for search (set by the AI module). */
   aiLabels?: string[];
+  /**
+   * Scene-referred linear data made from RAW files (an HDR merge of RAWs): developed like a RAW
+   * file, with RAW defaults and profiles, although the file itself is a TIFF.
+   */
+  sceneLinear?: boolean;
+}
+
+/** Whether a photo is developed as RAW data (RAW defaults, profiles and baseline exposure). */
+export function developsAsRaw(photo: Pick<Photo, "kind" | "sceneLinear">): boolean {
+  return photo.kind === "raw" || photo.sceneLinear === true;
 }
 
 export type AlbumKind = "album" | "collection" | "smart";

@@ -17,7 +17,7 @@ import {
   type SettingsGroupId,
 } from "@/modules/develop/settings";
 import { getEdit, getOriginal, putEdit } from "@/modules/catalog/repository";
-import type { Photo } from "@/modules/catalog/types";
+import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
 import { applyPreset } from "@/modules/presets/apply";
 import type { Preset } from "@/modules/presets/types";
@@ -83,7 +83,7 @@ let openToken = 0;
 
 async function save(doc: EditDocument, photo: Photo): Promise<void> {
   await putEdit(await getDb(), doc);
-  useCatalog.getState().markEdited(photo.id, edits.isEdited(doc, photo.kind === "raw"));
+  useCatalog.getState().markEdited(photo.id, edits.isEdited(doc, developsAsRaw(photo)));
 }
 
 export const useDevelop = create<DevelopState>((set, get) => {
@@ -119,7 +119,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
       set({ photo, status: "loading", error: undefined, doc: null, settings: null, source: null, analysis: null, histogram: null, preview: null, saveError: null });
       try {
         const db = await getDb();
-        const doc = (await getEdit(db, photo.id)) ?? edits.createEditDocument(photo.id, photo.kind === "raw");
+        const doc = (await getEdit(db, photo.id)) ?? edits.createEditDocument(photo.id, developsAsRaw(photo));
         if (token !== openToken) return;
         set({ doc, settings: cloneSettings(doc.settings) });
 
@@ -137,7 +137,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
             // The catalog stores the exact developed size; the decoder's value is a fallback.
             fullWidth: photo.width || decoded.fullWidth,
             fullHeight: photo.height || decoded.fullHeight,
-            isRaw: photo.kind === "raw",
+            isRaw: developsAsRaw(photo),
           },
         });
       } catch (error) {
@@ -188,7 +188,7 @@ export const useDevelop = create<DevelopState>((set, get) => {
 
     async reset() {
       const photo = get().photo;
-      if (photo) await get().apply(defaultSettingsFor(photo.kind === "raw"), "Reset");
+      if (photo) await get().apply(defaultSettingsFor(developsAsRaw(photo)), "Reset");
     },
 
     async applyPreset(preset, amount = 1) {
@@ -265,7 +265,7 @@ export async function pasteSettings(photoIds: string[]): Promise<number> {
   for (const id of photoIds) {
     const photo = photos.find((p) => p.id === id);
     if (!photo) continue;
-    const doc = (await getEdit(db, id)) ?? edits.createEditDocument(id, photo.kind === "raw");
+    const doc = (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
     const next = edits.commitEdit(doc, copyGroups(clipboard.settings, doc.settings, clipboard.groups), "Paste settings");
     await save(next, photo);
     changed++;
@@ -292,7 +292,7 @@ export async function applyPresetToPhotos(photoIds: string[], preset: Preset, am
       // save is still in flight (or failed), which the stored copy does not have yet.
       const open = useDevelop.getState();
       const doc =
-        (open.photo?.id === id ? open.doc : null) ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, photo.kind === "raw");
+        (open.photo?.id === id ? open.doc : null) ?? (await getEdit(db, id)) ?? edits.createEditDocument(id, developsAsRaw(photo));
       let analysis: AutoAnalysis | undefined;
       if (preset.adaptive?.autoTone) {
         const original = await getOriginal(db, photo);

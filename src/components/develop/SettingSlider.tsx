@@ -1,5 +1,6 @@
 "use client";
 
+import { developsAsRaw } from "@/modules/catalog/types";
 import { defaultSettingsFor, getPath, RANGES } from "@/modules/develop/settings";
 import { useDevelop } from "@/state/developStore";
 import { Slider } from "../ui/Slider";
@@ -22,7 +23,7 @@ export function SettingSlider({
   disabled?: boolean;
 }) {
   const value = useDevelop((s) => (s.settings ? (getPath(s.settings, path) as number) : 0));
-  const isRaw = useDevelop((s) => s.photo?.kind === "raw");
+  const isRaw = useDevelop((s) => !!s.photo && developsAsRaw(s.photo));
   const change = useDevelop((s) => s.change);
   const commit = useDevelop((s) => s.commit);
   const range = RANGES[path];

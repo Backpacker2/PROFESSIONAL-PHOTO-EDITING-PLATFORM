@@ -2,7 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { importFiles, openApp } from "./helpers";
+import { existsSync } from "node:fs";
+import { CR2, importFiles, openApp } from "./helpers";
 
 const W = 480;
 const H = 320;
@@ -113,4 +114,59 @@ test("merging a bracket to HDR recovers highlights that the middle exposure clip
   await page.keyboard.press("g");
   await developAtMinusTwo(page, grid.locator("[data-photo-id]", { hasText: "bracket_p0" }));
   expect(Math.abs((await columnGrey(page, 0.82)) - (await columnGrey(page, 0.7)))).toBeLessThan(4);
+});
+
+/** Mean 8-bit grey of each cell of a 16 × 16 grid over the develop canvas. */
+async function greyGrid(page: Page): Promise<number[]> {
+  return page.getByTestId("develop-canvas").evaluate((canvas: HTMLCanvasElement) => {
+    const c = document.createElement("canvas");
+    c.width = 16;
+    c.height = 16;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(canvas, 0, 0, 16, 16);
+    const d = ctx.getImageData(0, 0, 16, 16).data;
+    return Array.from({ length: 256 }, (_, i) => (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3);
+  });
+}
+
+test.describe("RAW brackets", () => {
+  test.skip(!existsSync(CR2), "run `npm run fixtures` to download the RAW samples");
+
+  test("a merge of RAW files develops like the RAW file (Shift+H opens the merge)", async ({ page }) => {
+    test.setTimeout(240_000);
+    await importFiles(page, [CR2]);
+    const grid = page.getByTestId("photo-grid");
+    const tiles = grid.locator("[data-photo-id]");
+    await tiles.first().click({ button: "right" });
+    // A virtual copy shares the original: two identical "exposures".
+    await page.getByTestId("menu-virtual-copy").click();
+    await expect(tiles).toHaveCount(2);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Shift+H");
+    const dialog = page.getByRole("dialog", { name: "Merge to HDR" });
+    await expect(dialog).toContainText("2 exposures");
+    await dialog.getByTestId("hdr-merge").click();
+    await expect(dialog).toHaveCount(0, { timeout: 180_000 });
+    await expect(tiles).toHaveCount(3);
+
+    const merged = grid.locator('[data-photo-id][aria-selected="true"]');
+    await merged.dblclick();
+    await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 120_000 });
+    await page.waitForTimeout(500);
+    const mergedGrid = await greyGrid(page);
+    // RAW defaults apply to the merge (a TIFF would start without capture sharpening).
+    const detail = page.locator('[data-section="detail"]');
+    await detail.getByRole("button", { name: /^Detail/ }).click();
+    await expect(detail.getByRole("slider", { name: /^Amount/ }).first()).toHaveValue("40");
+
+    await page.keyboard.press("g");
+    await grid.locator("[data-photo-id]").filter({ hasNotText: "HDR" }).first().dblclick();
+    await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 120_000 });
+    await page.waitForTimeout(500);
+    const rawGrid = await greyGrid(page);
+    const diff = mergedGrid.reduce((sum, v, i) => sum + Math.abs(v - rawGrid[i]), 0) / mergedGrid.length;
+    // Identical radiance and the same RAW rendering: the merge looks like the RAW (rendered as a
+    // plain TIFF it differs by about 3.4 levels on average).
+    expect(diff).toBeLessThan(2);
+  });
 });

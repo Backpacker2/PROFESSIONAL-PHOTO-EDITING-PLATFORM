@@ -163,6 +163,7 @@ export async function importPhotos(
         colorLabel: null,
         favorite: false,
         albumIds: options.albumId ? [options.albumId] : [],
+        ...(info.sceneLinear ? { sceneLinear: true } : {}),
       };
       await addPhoto(db, photo, file.blob, { thumbnail: info.thumbnail, preview: info.preview });
 

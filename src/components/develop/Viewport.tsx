@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { developsAsRaw } from "@/modules/catalog/types";
 import { computeHistogram } from "@/modules/develop/histogram";
 import { buildRenderParams, type RenderParams } from "@/modules/develop/pipeline/params";
 import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from "@/modules/develop/previewRenderer";
@@ -244,7 +245,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
     // The edit document of a newly opened photo just loaded.
     const { doc, photo } = useDevelop.getState();
     if (!doc || doc.photoId !== photoId) return;
-    void previewsAreStale(doc, photo?.kind === "raw")
+    void previewsAreStale(doc, !!photo && developsAsRaw(photo))
       .then((stale) => {
         if (!stale || seenDoc.current.photoId !== photoId || seenDoc.current.version !== docVersion) return;
         pendingCapture.current = photoId;

@@ -5,7 +5,7 @@ import { downscaleImage } from "@/modules/develop/pipeline/convert";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
 import { buildRenderParams, type RenderContext } from "@/modules/develop/pipeline/params";
 import type { DevelopSettings } from "@/modules/develop/settings";
-import type { Photo } from "@/modules/catalog/types";
+import { developsAsRaw, type Photo } from "@/modules/catalog/types";
 import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
 import { STATS_PROXY_SIZE } from "@/modules/develop/previewRenderer";
 import { encodedWorkingToLinear } from "./output";
@@ -59,7 +59,7 @@ export async function renderForExport(
   resize: ResizeOptions,
   options: { allowGpu?: boolean; signal?: AbortSignal } = {},
 ): Promise<RenderedForExport> {
-  const isRaw = photo.kind === "raw";
+  const isRaw = developsAsRaw(photo);
   const sizeKnown = photo.width > 0 && photo.height > 0;
 
   // Downsizing exports decode a smaller source; that needs the final size before decoding.

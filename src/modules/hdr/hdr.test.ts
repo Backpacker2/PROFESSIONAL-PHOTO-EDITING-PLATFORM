@@ -60,7 +60,9 @@ describe("HDR TIFF files", () => {
     for (let p = 0; p < 6; p++) image.data.set([...values.slice(p * 3, p * 3 + 3), 1], p * 4);
     const bytes = writeHdrTiff(image, { make: "Canon", model: "EOS R5", captureDate: Date.UTC(2024, 5, 1, 12) });
     expect(isFloatTiff(bytes)).toBe(true);
-    const back = readHdrTiff(bytes);
+    const { image: back, sceneReferred } = readHdrTiff(bytes);
+    expect(sceneReferred).toBe(false);
+    expect(readHdrTiff(writeHdrTiff(image, { sceneReferred: true })).sceneReferred).toBe(true);
     expect([back.width, back.height]).toEqual([3, 2]);
     for (let p = 0; p < 6; p++) {
       for (let c = 0; c < 3; c++) {
@@ -95,6 +97,21 @@ describe("HDR TIFF files", () => {
     });
     expect(isFloatTiff(huge)).toBe(true);
     expect(() => readHdrTiff(huge)).toThrow(/too large/);
+    // Predictors (as in Deflate float TIFFs from other apps) would decode to garbage: refused.
+    const predicted = writeTiff({
+      tags: [
+        { tag: 256, type: TIFF_LONG, value: [1] },
+        { tag: 257, type: TIFF_LONG, value: [1] },
+        { tag: 258, type: TIFF_SHORT, value: [16, 16, 16] },
+        { tag: 259, type: TIFF_SHORT, value: [8] },
+        { tag: 273, type: TIFF_LONG, value: [8] },
+        { tag: 277, type: TIFF_SHORT, value: [3] },
+        { tag: 279, type: TIFF_LONG, value: [6] },
+        { tag: 317, type: TIFF_SHORT, value: [3] },
+        { tag: 339, type: TIFF_SHORT, value: [3, 3, 3] },
+      ],
+    });
+    expect(() => readHdrTiff(predicted)).toThrow(/predictor/);
   });
 });
 
