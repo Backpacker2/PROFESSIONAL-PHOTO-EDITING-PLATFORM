@@ -89,10 +89,11 @@ test("cloud AI suggests a title, caption and keywords only with a key and consen
   expect(Math.min(size.width, size.height)).toBeGreaterThan(0);
   expect(JSON.stringify(body)).not.toContain("gradient-a");
 
-  // The keyword the photo already has starts unticked; ticked, it is still not added twice.
+  // The keyword the photo already has (in another letter case) is not offered again.
   // Keep the title and "abstract"; drop the caption and "smooth tones".
   await expect(suggestion.getByRole("checkbox", { name: "gradient" })).not.toBeChecked();
-  await suggestion.getByRole("checkbox", { name: "gradient" }).check();
+  await expect(suggestion.getByRole("checkbox", { name: "gradient" })).toBeDisabled();
+  await expect(suggestion).toContainText("gradient(already on photo)");
   await expect(suggestion.getByLabel("Keep title")).toBeChecked();
   await suggestion.getByLabel("Keep caption").uncheck();
   await suggestion.getByRole("checkbox", { name: "smooth tones" }).uncheck();

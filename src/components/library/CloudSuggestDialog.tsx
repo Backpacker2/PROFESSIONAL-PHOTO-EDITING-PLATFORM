@@ -200,6 +200,8 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
                 <label key={k} className={`flex items-center gap-1 rounded border px-1.5 py-0.5 ${keep.keywords.has(k) ? "border-accent" : "border-line text-faint"}`}>
                   <input
                     type="checkbox"
+                    // A keyword the photo already has (in any letter case) is not added again.
+                    disabled={hasKeyword(photo, k)}
                     checked={keep.keywords.has(k)}
                     onChange={(e) => {
                       const next = new Set(keep.keywords);
@@ -209,6 +211,7 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
                     }}
                   />
                   {k}
+                  {hasKeyword(photo, k) && <span className="text-faint">(already on photo)</span>}
                 </label>
               ))}
             </fieldset>
