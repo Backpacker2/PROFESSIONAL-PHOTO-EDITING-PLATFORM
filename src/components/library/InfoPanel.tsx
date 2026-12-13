@@ -8,11 +8,13 @@ import { useCatalog } from "@/state/catalogStore";
 import { exposureSummary, formatBytes, formatCaptureDate } from "../format";
 import { IconButton } from "../ui/Button";
 import { Section } from "../ui/Section";
+import { CloudSuggestDialog } from "./CloudSuggestDialog";
 import { LABEL_COLORS, RatingInput } from "./PhotoBadges";
 
 /** Library right panel: rating, flags, labels, keywords and metadata of the active photo. */
 export function InfoPanel({ photo, selection }: { photo: Photo | undefined; selection: string[] }) {
   const update = useCatalog((s) => s.update);
+  const [suggesting, setSuggesting] = useState(false);
   if (!photo) return <p className="p-4 text-xs text-dim">Select a photo to see its details.</p>;
   // Quick edits apply to the whole selection, like Lightroom's Library module.
   const targets = selection.includes(photo.id) ? selection : [photo.id];
@@ -51,13 +53,19 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
             </span>
           </div>
           <KeywordEditor
-            key={photo.id}
+            // Restarts when the keywords change elsewhere (e.g. cloud suggestions), so the field never
+            // holds stale text that would undo that change when it is saved.
+            key={`${photo.id}\n${(m.keywords ?? []).join("\n")}`}
             photo={photo}
             multiple={targets.length > 1}
             onSave={({ added, removed }) =>
               void update(targets, (p) => ({ metadata: { ...p.metadata, keywords: applyKeywordChange(p.metadata.keywords ?? [], added, removed) } }))
             }
           />
+          <button type="button" className="text-accent hover:underline" onClick={() => setSuggesting(true)}>
+            Suggest title, caption and keywords (cloud AI)…
+          </button>
+          {suggesting && <CloudSuggestDialog key={photo.id} photo={photo} onClose={() => setSuggesting(false)} />}
         </div>
       </Section>
       <Section title="Metadata" id="metadata">
@@ -71,6 +79,8 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
           <Item label="Dimensions" value={photo.width ? `${photo.width} × ${photo.height}` : undefined} />
           <Item label="Type" value={photo.rawFormat ? `RAW (${photo.rawFormat.toUpperCase()})` : photo.kind.toUpperCase()} />
           <Item label="Size" value={formatBytes(photo.fileSize)} />
+          <Item label="Title" value={m.title} testId="photo-title" />
+          <Item label="Caption" value={m.caption} testId="photo-caption" />
           <Item label="Artist" value={m.artist} />
           <Item label="Copyright" value={m.copyright} />
           <Item label="GPS" value={m.gps ? `${m.gps.latitude.toFixed(5)}, ${m.gps.longitude.toFixed(5)}` : undefined} />

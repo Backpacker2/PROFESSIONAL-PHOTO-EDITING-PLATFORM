@@ -25,7 +25,8 @@ const policy = (evalAllowed: boolean) =>
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' blob: data:",
     "font-src 'self'",
-    `connect-src 'self' blob: data:${supabase ? ` ${supabase}` : ""}`,
+    // The Anthropic API: cloud AI suggestions (opt-in, the user's own key; src/modules/ai/cloud.ts).
+    `connect-src 'self' blob: data: https://api.anthropic.com${supabase ? ` ${supabase}` : ""}`,
     "worker-src 'self' blob:",
     "media-src 'self' blob:",
     "object-src 'none'",

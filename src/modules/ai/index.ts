@@ -11,3 +11,15 @@ export { Labeler } from "./labeler";
 export { LABELS_VERSION } from "./labels";
 export { AI_TARGETS, AI_TARGET_LABELS } from "./targets";
 export type { AiTarget } from "./targets";
+export {
+  CLOUD_AI_KEY,
+  CLOUD_AI_MODEL,
+  CLOUD_AI_PROVIDER,
+  CLOUD_IMAGE_SIZE,
+  CloudAiError,
+  cloudAiReady,
+  imageForCloud,
+  readCloudAiSettings,
+  requestSuggestion,
+} from "./cloud";
+export type { CloudAiSettings, MetadataSuggestion } from "./cloud";
