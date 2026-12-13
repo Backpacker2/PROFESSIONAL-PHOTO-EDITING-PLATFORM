@@ -20,7 +20,7 @@ import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
 
 /**
- * Edits the active workspace: panel order and columns, pins, visibility of the columns and
+ * Edits the active workspace: panel order and columns (drag a panel, or use its arrows), pins, visibility of the columns and
  * filmstrip, widths. Built-in workspaces are never changed; saving one creates a copy.
  */
 export function WorkspaceDialog({ onClose }: { onClose(): void }) {
@@ -33,14 +33,43 @@ export function WorkspaceDialog({ onClose }: { onClose(): void }) {
     return active.builtIn ? { ...current, name: `${active.name} (custom)` } : current;
   });
 
+  /** The panel being dragged to another place (in its column or the other one). */
+  const [dragging, setDragging] = useState<PanelId | null>(null);
+  /** Drops the dragged panel at `index` of `column` (in the place of the panel there). */
+  const dropAt = (column: Column, index: number) => {
+    if (dragging) setDraft(placePanel(draft, dragging, column, index));
+    setDragging(null);
+  };
+
   const finish = (asNew: boolean) => {
     save(asNew ? { ...draft, builtIn: true } : draft); // builtIn makes save() create a new id
     onClose();
   };
 
   const row = (id: PanelId, column: Column, index: number, length: number) => (
-    <li key={id} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2" data-testid={`ws-panel-${id}`}>
-      <span className="flex-1 truncate">{PANELS[id].title}</span>
+    <li
+      key={id}
+      draggable
+      onDragStart={(e) => {
+        setDragging(id);
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={(e) => dragging && e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation(); // not also dropped at the end of the column
+        dropAt(column, index);
+      }}
+      onDragEnd={() => setDragging(null)}
+      className={`flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 ${dragging === id ? "opacity-60 ring-1 ring-accent" : ""}`}
+      data-testid={`ws-panel-${id}`}
+    >
+      <span className="cursor-grab select-none text-faint" aria-hidden>
+        ⋮⋮
+      </span>
+      <span className="flex-1 truncate" data-panel-title>
+        {PANELS[id].title}
+      </span>
       <span className="text-[10px] text-faint">{PANELS[id].module === "library" ? "Library" : "Develop"}</span>
       <IconButton icon="chevronDown" className="rotate-180" size={12} label={`Move ${PANELS[id].title} up`} disabled={index === 0} onClick={() => setDraft(shiftPanel(draft, id, -1))} />
       <IconButton icon="chevronDown" size={12} label={`Move ${PANELS[id].title} down`} disabled={index === length - 1} onClick={() => setDraft(shiftPanel(draft, id, 1))} />
@@ -66,7 +95,17 @@ export function WorkspaceDialog({ onClose }: { onClose(): void }) {
   const column = (c: Column) => (
     <section aria-label={`${c === "left" ? "Left" : "Right"} column`} className="space-y-1">
       <h3 className="text-[10px] font-semibold uppercase tracking-wider text-faint">{c === "left" ? "Left" : "Right"} column</h3>
-      <ul className="min-h-10 space-y-0.5 rounded border border-line p-1">{draft[c].map((id, i) => row(id, c, i, draft[c].length))}</ul>
+      {/* Dropped below the panels (or in an empty column): placed last. */}
+      <ul
+        className="min-h-10 space-y-0.5 rounded border border-line p-1"
+        onDragOver={(e) => dragging && e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          dropAt(c, Infinity);
+        }}
+      >
+        {draft[c].map((id, i) => row(id, c, i, draft[c].length))}
+      </ul>
     </section>
   );
 

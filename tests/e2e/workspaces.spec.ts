@@ -65,3 +65,39 @@ test("built-in workspaces change the layout; a customised one is saved, survives
   await expect(select.locator("option:checked")).toHaveText("Essentials");
   await expect(select.locator("option", { hasText: "My grading" })).toHaveCount(0);
 });
+
+test("panels are moved in the workspace dialog by dragging them, within a column and to the other one", async ({ page }) => {
+  await page.getByRole("button", { name: "Customize workspace" }).click();
+  const dialog = page.getByRole("dialog", { name: "Customize workspace" });
+  const left = dialog.getByRole("region", { name: "Left column" });
+  const right = dialog.getByRole("region", { name: "Right column" });
+  const order = (column: typeof left) => column.locator("li [data-panel-title]").allTextContents();
+  const before = await order(right);
+  expect(before.length).toBeGreaterThan(3);
+  const grip = (title: string) => dialog.getByTestId(/^ws-panel-/).filter({ hasText: title }).getByText("⋮⋮");
+
+  // The first panel, dropped on the third, takes the third's place.
+  await grip(before[0]).dragTo(right.locator("li").nth(2));
+  await expect.poll(() => order(right)).toEqual([before[1], before[2], before[0], ...before.slice(3)]);
+  // The last one dropped on the first goes first.
+  const last = before[before.length - 1];
+  await grip(last).dragTo(right.locator("li").nth(0));
+  await expect.poll(() => order(right)).toEqual([last, before[1], before[2], before[0], ...before.slice(3, -1)]);
+
+  // To the other column: dropped on a panel there it goes before it; dropped below the panels, last.
+  const leftBefore = await order(left);
+  await grip(before[1]).dragTo(left.locator("li").nth(0));
+  await expect.poll(() => order(left)).toEqual([before[1], ...leftBefore]);
+  await grip(before[2]).dragTo(left.locator("ul"), { targetPosition: { x: 10, y: (await left.locator("ul").boundingBox())!.height - 3 } });
+  await expect.poll(() => order(left)).toEqual([before[1], ...leftBefore, before[2]]);
+  await expect.poll(() => order(right)).toEqual([last, before[0], ...before.slice(3, -1)]);
+
+  // Saved like any other change.
+  await dialog.getByTestId("save-workspace").click();
+  await page.getByRole("button", { name: "Customize workspace" }).click();
+  await expect.poll(() => order(page.getByRole("dialog", { name: "Customize workspace" }).getByRole("region", { name: "Left column" }))).toEqual([
+    before[1],
+    ...leftBefore,
+    before[2],
+  ]);
+});
