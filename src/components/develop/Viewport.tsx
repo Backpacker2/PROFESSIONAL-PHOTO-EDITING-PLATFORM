@@ -327,23 +327,31 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const left = (box[0] - width) / 2 + (zoom === "fit" ? 0 : pan[0]);
   const top = (box[1] - height) / 2 + (zoom === "fit" ? 0 : pan[1]);
 
+  /** Shows the image at `next` scale with image point (ix, iy) at viewport point (cx, cy). */
+  const placeAt = useCallback(
+    (next: number, ix: number, iy: number, cx: number, cy: number) => {
+      const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+      const newLeft = cx - ix * clamped;
+      const newTop = cy - iy * clamped;
+      setPan([newLeft - (box[0] - outSize[0] * clamped) / 2, newTop - (box[1] - outSize[1] * clamped) / 2]);
+      setZoom(clamped);
+    },
+    [box, outSize],
+  );
   /** Zooms by `factor`, keeping the image point under (cx, cy) fixed. */
   const zoomAt = useCallback(
-    (factor: number, cx: number, cy: number) => {
-      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale * factor));
-      const ix = (cx - left) / scale;
-      const iy = (cy - top) / scale;
-      const newLeft = cx - ix * next;
-      const newTop = cy - iy * next;
-      setPan([newLeft - (box[0] - outSize[0] * next) / 2, newTop - (box[1] - outSize[1] * next) / 2]);
-      setZoom(next);
-    },
-    [scale, left, top, box, outSize],
+    (factor: number, cx: number, cy: number) => placeAt(scale * factor, (cx - left) / scale, (cy - top) / scale, cx, cy),
+    [placeAt, scale, left, top],
   );
 
   // Pointer handling: one pointer pans, two pointers pinch-zoom.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const pinch = useRef<{ distance: number } | null>(null);
+  /**
+   * A pinch is computed from its start (finger distance, scale and the image point between the
+   * fingers), not step by step: moves can arrive faster than the view re-renders, and stepping
+   * from a scale that is not yet rendered would lose zoom.
+   */
+  const pinch = useRef<{ distance: number; scale: number; ix: number; iy: number } | null>(null);
   const swipe = useRef<{ x: number; y: number; time: number } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -351,7 +359,10 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
     swipe.current = pointers.current.size === 1 && e.pointerType === "touch" ? { x: e.clientX, y: e.clientY, time: e.timeStamp } : null;
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
-      pinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y) };
+      const rect = container.current!.getBoundingClientRect();
+      const mx = (a.x + b.x) / 2 - rect.left;
+      const my = (a.y + b.y) / 2 - rect.top;
+      pinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), scale, ix: (mx - left) / scale, iy: (my - top) / scale };
     }
   };
   const onPointerMove = (e: React.PointerEvent) => {
@@ -363,8 +374,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       const [a, b] = [...pointers.current.values()];
       const distance = Math.hypot(a.x - b.x, a.y - b.y);
       const rect = container.current!.getBoundingClientRect();
-      zoomAt(distance / pinch.current.distance, (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
-      pinch.current.distance = distance;
+      const start = pinch.current;
+      placeAt(start.scale * (distance / start.distance), start.ix, start.iy, (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
     } else if (pointers.current.size === 1 && zoom !== "fit") {
       setPan(([x, y]) => [x + point.x - prev.x, y + point.y - prev.y]);
     }

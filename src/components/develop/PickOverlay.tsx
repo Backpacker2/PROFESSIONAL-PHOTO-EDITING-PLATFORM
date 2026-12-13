@@ -22,6 +22,8 @@ export function PickOverlay({
       if (e.key !== "Escape" || document.querySelector('[role="dialog"]')) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      // An open menu closes first; the next Escape cancels the pick.
+      if (target?.closest('[role="menu"]')) return;
       // Escape cancels only the pick: captured first, it does not reach the crop tool's listener.
       e.preventDefault();
       e.stopPropagation();

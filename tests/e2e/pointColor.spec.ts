@@ -66,6 +66,16 @@ test("Point Color changes only the colour picked on the photo, on screen and in 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("crop-overlay")).toHaveCount(0);
 
+  // With a menu open during a pick, Escape closes the menu first, then the pick.
+  await panel.getByRole("button", { name: "Pick a colour" }).click();
+  await page.getByTestId("filmstrip").locator("[data-photo-id]").first().click({ button: "right" });
+  await expect(page.getByTestId("photo-menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("photo-menu")).toHaveCount(0);
+  await expect(page.getByTestId("pick-overlay")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("pick-overlay")).toHaveCount(0);
+
   // Pick the red half.
   await panel.getByRole("button", { name: "Pick a colour" }).click();
   const box = (await page.getByTestId("develop-canvas").boundingBox())!;

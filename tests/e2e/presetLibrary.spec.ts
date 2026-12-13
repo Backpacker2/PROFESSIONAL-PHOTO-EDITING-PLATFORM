@@ -95,6 +95,20 @@ test("search, favourites, folders, rename, duplicate, delete and export work, al
   await page.keyboard.press("Enter");
   await expect(panel.getByRole("heading", { name: "Client Looks" })).toBeVisible();
   await expect(panel.getByRole("heading", { name: "Film Looks" })).toHaveCount(0);
+  // The row moved to another list; focus moved with it.
+  await expect(items.filter({ hasText: /^Warm Film 02$/ })).toBeFocused();
+
+  // Tab closes the menu and moves on from its button, as in other menus.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(more("Warm Film 02")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu("Warm Film 02")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(menu("Warm Film 02")).toHaveCount(0);
+  // The next preset (in the folder after "Client Looks") has focus.
+  await expect(items.filter({ hasText: "Matte Blue" })).toBeFocused();
 
   // Duplicate: the copy is independent and has no original file of its own.
   await openMenu("Warm Film 02");
@@ -120,6 +134,8 @@ test("search, favourites, folders, rename, duplicate, delete and export work, al
   await openMenu("Warm Film 02 copy");
   await menu("Warm Film 02 copy").getByRole("menuitem", { name: "Delete" }).click();
   await expect(items.filter({ hasText: "Warm Film 02 copy" })).toHaveCount(0);
+  // The row is gone: focus goes to the search field rather than the page.
+  await expect(panel.getByLabel("Search presets")).toBeFocused();
   await page.getByRole("button", { name: "Import presets" }).click();
   await page.getByTestId("preset-file-input").setInputFiles({
     name: "Warm Film 02 copy.pepreset",

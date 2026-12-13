@@ -287,3 +287,20 @@ test("dropping preset files on the preset import dialog does not start a photo i
   await expect(page.getByRole("dialog")).toContainText("Warm Film 01");
   await expect(page.getByRole("dialog")).toHaveCount(1);
 });
+
+test("F toggles full-screen, but not while typing in a field", async ({ page }) => {
+  await importFiles(page, [JPEG_A]);
+  const fullScreen = () => page.evaluate(() => document.fullscreenElement !== null);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+  await page.keyboard.press("f");
+  await expect.poll(fullScreen).toBe(true);
+  await page.keyboard.press("f");
+  await expect.poll(fullScreen).toBe(false);
+
+  // Typing an "f" into a field is text, not a shortcut.
+  const keywords = page.getByTestId("info-panel").getByPlaceholder("Comma separated");
+  await keywords.click();
+  await page.keyboard.type("fog");
+  await expect(keywords).toHaveValue("fog");
+  expect(await fullScreen()).toBe(false);
+});

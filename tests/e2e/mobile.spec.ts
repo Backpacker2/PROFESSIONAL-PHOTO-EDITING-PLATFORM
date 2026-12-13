@@ -31,3 +31,34 @@ test("mobile: import, edit in a slide-up panel and swipe between photos", async 
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect(header).not.toHaveText(first);
 });
+
+test("mobile: two fingers pinch-zoom the photo around the point between them", async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, [JPEG_A], page.getByTestId("tab-import"));
+  await page.locator("[data-photo-id]").first().tap();
+  await page.getByTestId("tab-edit").tap();
+  const canvas = page.getByTestId("develop-canvas");
+  await expect(canvas).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("zoom-level")).toHaveText("Fit");
+  const before = (await canvas.boundingBox())!;
+
+  // Spread two fingers from 60 px to 240 px apart, a little left of the photo's centre.
+  const cx = before.x + before.width * 0.4;
+  const cy = before.y + before.height * 0.5;
+  const cdp = await page.context().newCDPSession(page);
+  const fingers = (half: number) => [
+    { x: cx - half, y: cy, id: 1 },
+    { x: cx + half, y: cy, id: 2 },
+  ];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: fingers(30) });
+  for (let half = 40; half <= 120; half += 10) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: fingers(half) });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+
+  // The fingers moved 4× apart, so the photo is shown 4× larger …
+  await expect(page.getByTestId("zoom-level")).not.toHaveText("Fit");
+  const after = (await canvas.boundingBox())!;
+  expect(after.width / before.width).toBeCloseTo(4, 1);
+  // … and the point of the photo between the fingers stayed under them.
+  expect((cx - after.x) / after.width).toBeCloseTo((cx - before.x) / before.width, 2);
+  expect((cy - after.y) / after.height).toBeCloseTo((cy - before.y) / before.height, 2);
+});

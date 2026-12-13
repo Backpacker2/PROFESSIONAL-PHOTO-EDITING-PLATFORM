@@ -81,9 +81,22 @@ export function PresetPanel() {
     const name = window.prompt("Preset name", preset.name);
     if (name?.trim()) await savePreset({ ...preset, name: name.trim(), updatedAt: Date.now() });
   };
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  /** Focuses a preset's row once it has rendered (its row moves to another list when its folder changes). */
+  const focusPreset = (id: string) =>
+    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-preset-id="${CSS.escape(id)}"] [data-testid="preset-item"]`)?.focus());
   const moveToFolder = async (preset: Preset) => {
     const group = window.prompt("Folder name", preset.group);
-    if (group?.trim() && group.trim() !== preset.group) await savePreset({ ...preset, group: group.trim(), updatedAt: Date.now() });
+    if (!group?.trim() || group.trim() === preset.group) return;
+    await savePreset({ ...preset, group: group.trim(), updatedAt: Date.now() });
+    focusPreset(preset.id);
+  };
+  const remove = async (preset: Preset) => {
+    if (!window.confirm(`Delete preset "${preset.name}"?`)) return;
+    await deletePreset(preset.id);
+    // The row is gone: the search field is a known place to go on from.
+    searchRef.current?.focus();
   };
   const duplicate = async (preset: Preset) => {
     const now = Date.now();
@@ -109,7 +122,7 @@ export function PresetPanel() {
       testId="preset-panel"
     >
       <div className="space-y-2">
-        <input className="input" placeholder="Search presets" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search presets" />
+        <input ref={searchRef} className="input" placeholder="Search presets" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search presets" />
         <div className="flex gap-1">
           <select className="input" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Preset category">
             <option value="">All categories</option>
@@ -148,7 +161,7 @@ export function PresetPanel() {
         )}
 
         {presets.length === 0 && <p className="text-xs text-faint">No presets yet. Import Lightroom presets (XMP, DNG, LRTemplate, ZIP) or create one from your current settings.</p>}
-        <div className="space-y-2" onMouseLeave={() => preview(null)}>
+        <div ref={listRef} className="space-y-2" onMouseLeave={() => preview(null)}>
           {groups.map(([group, list]) => (
             <div key={group}>
               <h4 className="pb-1 text-[10px] font-semibold uppercase tracking-wider text-faint">{group}</h4>
@@ -156,6 +169,7 @@ export function PresetPanel() {
                 {list.map((preset) => (
                   <li
                     key={preset.id}
+                    data-preset-id={preset.id}
                     className="group flex items-center gap-1 rounded px-1 hover:bg-panel-2"
                     onMouseEnter={() => preview(preset)}
                   >
@@ -189,7 +203,7 @@ export function PresetPanel() {
                         onExport={() => downloadBlob(new Blob([serializePepPreset(preset)], { type: "application/json" }), `${preset.name}.pepreset`)}
                         onExportOriginal={preset.source?.originalFileId ? () => void exportOriginal(preset) : undefined}
                         onReport={preset.compatibility ? () => setReportFor(preset) : undefined}
-                        onDelete={() => window.confirm(`Delete preset "${preset.name}"?`) && void deletePreset(preset.id)}
+                        onDelete={() => void remove(preset)}
                       />
                     </span>
                   </li>
@@ -212,8 +226,8 @@ export function PresetPanel() {
 
 /**
  * The "More actions" menu of a preset. It works with the keyboard as well: it opens with focus on
- * its first item; arrows, Home and End move, Escape or Tab close it and focus returns to the
- * button. An item closes the menu (focus back on the button) before its action runs.
+ * its first item; arrows, Home and End move, Escape closes it with focus back on the button, Tab
+ * closes it and moves on from the button. An item closes the menu (focus back on the button) before its action runs.
  */
 function PresetMenu(props: {
   preset: Preset;
@@ -251,7 +265,11 @@ function PresetMenu(props: {
     else if (e.key === "ArrowUp") focus(at - 1);
     else if (e.key === "Home") focus(0);
     else if (e.key === "End") focus(items.length - 1);
-    else if (e.key === "Escape" || e.key === "Tab") close();
+    else if (e.key === "Tab") {
+      // Focus goes back to the button and Tab then moves on from there, as in other menus.
+      close();
+      return;
+    } else if (e.key === "Escape") close();
     else return;
     e.preventDefault();
     e.stopPropagation();
