@@ -7,7 +7,7 @@
 export { openCatalog } from "./db";
 export type { CatalogDb } from "./db";
 export { applyKeywordChange, parseKeywords } from "./keywords";
-export { cameraName, cameraNames, captureTime, collapseStacks, dateRuleDay, dateRuleValue, formatShutter, matchesFilter, matchesSmartCollection, parseShutter, sortPhotos } from "./query";
+export { cameraName, cameraNames, captureTime, collapseStacks, dateRuleDay, dateRuleValue, formatShutter, lensNames, matchesFilter, matchesSmartCollection, parseShutter, sortPhotos } from "./query";
 export type { PhotoFilter, SortKey } from "./query";
 export { RENAME_TEMPLATES, planRename } from "./rename";
 export { addPhoto, getEdit, getOriginal, getPresetFile, getPreviews, getValue, putEdit, putPreviews, savePreset, setValue, updateValue } from "./repository";

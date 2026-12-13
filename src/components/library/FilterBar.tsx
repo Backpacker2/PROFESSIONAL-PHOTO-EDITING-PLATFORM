@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
-import { cameraNames, dateRuleDay, dateRuleValue, type SortKey } from "@/modules/catalog";
-import type { ColorLabel } from "@/modules/catalog";
+import { useMemo, useState } from "react";
+import { cameraNames, dateRuleDay, dateRuleValue, formatShutter, lensNames, parseShutter, type SortKey } from "@/modules/catalog";
+import type { ColorLabel, PhotoFilter } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { useLabeling } from "@/state/labeling";
 import { useView } from "@/state/viewStore";
@@ -18,6 +18,9 @@ const SORTS: ReadonlyArray<{ value: SortKey; label: string }> = [
   { value: "fileSize", label: "File size" },
 ];
 
+/** Filters of the "More filters" row. */
+const EXPOSURE_KEYS = ["lens", "isoMin", "isoMax", "apertureMin", "apertureMax", "shutterMin", "shutterMax", "focalMin", "focalMax"] as const satisfies ReadonlyArray<keyof PhotoFilter>;
+
 /** Search box, attribute filters, sort order and thumbnail size for the library. */
 export function FilterBar({ count }: { count: number }) {
   const filter = useView((s) => s.filter);
@@ -32,6 +35,9 @@ export function FilterBar({ count }: { count: number }) {
   const labelling = useLabeling();
   const photos = useCatalog((s) => s.photos);
   const cameras = useMemo(() => cameraNames(photos), [photos]);
+  const lenses = useMemo(() => lensNames(photos), [photos]);
+  const [more, setMore] = useState(false);
+  const exposureCount = EXPOSURE_KEYS.filter((k) => filter[k] !== undefined && filter[k] !== "").length;
 
   return (
     <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5 text-xs">
@@ -130,6 +136,10 @@ export function FilterBar({ count }: { count: number }) {
           onChange={(e) => setFilter({ dateTo: dateRuleValue(e.target.value, "lte") })}
         />
       </label>
+      <button type="button" className="text-accent hover:underline" aria-expanded={more} aria-controls="exposure-filters" onClick={() => setMore(!more)}>
+        {more ? "Fewer filters" : "More filters"}
+        {exposureCount > 0 && ` (${exposureCount})`}
+      </button>
       {active && (
         <button type="button" className="text-accent hover:underline" onClick={clearFilter}>
           Clear filters
@@ -170,6 +180,73 @@ export function FilterBar({ count }: { count: number }) {
         onChange={(e) => setGridSize(Number(e.target.value))}
         aria-label="Thumbnail size"
       />
+      {more && (
+        <div id="exposure-filters" className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1.5" role="group" aria-label="Lens and exposure filters">
+          <select className="input w-48 shrink-0" aria-label="Lens" value={filter.lens ?? ""} onChange={(e) => setFilter({ lens: e.target.value || undefined })}>
+            <option value="">Any lens</option>
+            {/* A chosen lens stays listed even when no photo with it is left (the filter shows 0). */}
+            {[...lenses, ...(filter.lens && !lenses.some((l) => l.toLowerCase() === filter.lens!.toLowerCase()) ? [filter.lens] : [])].map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+          <NumberRange label="ISO" min={filter.isoMin} max={filter.isoMax} step={1} onChange={(isoMin, isoMax) => setFilter({ isoMin, isoMax })} />
+          <NumberRange label="Aperture" prefix="f/" min={filter.apertureMin} max={filter.apertureMax} step={0.1} onChange={(apertureMin, apertureMax) => setFilter({ apertureMin, apertureMax })} />
+          <span className="flex shrink-0 items-center gap-1 text-dim">
+            Shutter
+            <ShutterInput label="Shutter from" placeholder="1/1000" value={filter.shutterMin} onChange={(shutterMin) => setFilter({ shutterMin })} />–
+            <ShutterInput label="Shutter to" placeholder={'2"'} value={filter.shutterMax} onChange={(shutterMax) => setFilter({ shutterMax })} />
+          </span>
+          <NumberRange label="Focal length" suffix="mm" min={filter.focalMin} max={filter.focalMax} step={1} onChange={(focalMin, focalMax) => setFilter({ focalMin, focalMax })} />
+        </div>
+      )}
     </div>
+  );
+}
+
+const toNumber = (text: string) => (text.trim() === "" || !Number.isFinite(Number(text)) ? undefined : Number(text));
+
+/** "label  [min] – [max]", both optional; ends are included. */
+function NumberRange(props: {
+  label: string;
+  prefix?: string;
+  suffix?: string;
+  min?: number;
+  max?: number;
+  step: number;
+  onChange(min: number | undefined, max: number | undefined): void;
+}) {
+  const { label, prefix, suffix, min, max, step, onChange } = props;
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-dim">
+      {label}
+      {prefix}
+      <input type="number" className="input w-20" min={0} step={step} aria-label={`${label} from`} value={min ?? ""} onChange={(e) => onChange(toNumber(e.target.value), max)} />–{prefix}
+      <input type="number" className="input w-20" min={0} step={step} aria-label={`${label} to`} value={max ?? ""} onChange={(e) => onChange(min, toNumber(e.target.value))} />
+      {suffix}
+    </span>
+  );
+}
+
+/**
+ * An exposure time typed as photographers write it (1/250, 0.5, 2"). The text is kept while it is
+ * typed; the filter gets the time once the text reads as one (and none while it does not).
+ */
+function ShutterInput({ label, placeholder, value, onChange }: { label: string; placeholder: string; value?: number; onChange(seconds: number | undefined): void }) {
+  const [text, setText] = useState(value !== undefined ? formatShutter(value) : "");
+  // Cleared elsewhere (Clear filters): empty the field too.
+  if (value === undefined && parseShutter(text) !== undefined) setText("");
+  return (
+    <input
+      className="input w-20"
+      aria-label={label}
+      placeholder={placeholder}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseShutter(e.target.value));
+      }}
+    />
   );
 }

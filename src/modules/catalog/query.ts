@@ -18,7 +18,9 @@ export interface PhotoFilter {
   favorite?: boolean;
   /** Camera name as cameraName gives it (whole name, any case). */
   camera?: string;
+  /** Lens name (whole name, any case). */
   lens?: string;
+  /** Ranges, both ends included; shutter speeds in seconds. */
   isoMin?: number;
   isoMax?: number;
   apertureMin?: number;
@@ -68,10 +70,19 @@ export function captureTime(photo: Photo): number | undefined {
 
 /** The camera names of `photos`, sorted, each once (photos without camera data left out). */
 export function cameraNames(photos: readonly Photo[]): string[] {
+  return distinctNames(photos, cameraName);
+}
+
+/** The lens names of `photos`, sorted, each once (photos without a lens name left out). */
+export function lensNames(photos: readonly Photo[]): string[] {
+  return distinctNames(photos, (p) => p.metadata.lens?.trim() ?? "");
+}
+
+function distinctNames(photos: readonly Photo[], nameOf: (photo: Photo) => string): string[] {
   const names = new Map<string, string>();
   for (const p of photos) {
     if (p.deletedAt) continue;
-    const name = cameraName(p);
+    const name = nameOf(p);
     if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
   }
   return [...names.values()].sort((a, b) => a.localeCompare(b));
@@ -100,11 +111,12 @@ export function matchesFilter(photo: Photo, f: PhotoFilter): boolean {
   if (f.colorLabel !== undefined && photo.colorLabel !== f.colorLabel) return false;
   if (f.favorite !== undefined && photo.favorite !== f.favorite) return false;
   if (f.camera && cameraName(photo).toLowerCase() !== f.camera.toLowerCase()) return false;
-  if (f.lens && !(photo.metadata.lens ?? "").toLowerCase().includes(f.lens.toLowerCase())) return false;
+  if (f.lens && (photo.metadata.lens ?? "").trim().toLowerCase() !== f.lens.trim().toLowerCase()) return false;
   const m = photo.metadata;
   if (!inRange(m.iso, f.isoMin, f.isoMax)) return false;
   if (!inRange(m.aperture, f.apertureMin, f.apertureMax)) return false;
-  if (!inRange(m.shutter, f.shutterMin, f.shutterMax)) return false;
+  // Exposure times are fractions (1/3 s): a typed "1/3" may differ from the stored value in the last bits.
+  if (!inRange(m.shutter, f.shutterMin && f.shutterMin * (1 - 1e-6), f.shutterMax && f.shutterMax * (1 + 1e-6))) return false;
   if (!inRange(m.focalLength, f.focalMin, f.focalMax)) return false;
   if (!inRange(captureTime(photo), f.dateFrom, f.dateTo)) return false;
   return true;

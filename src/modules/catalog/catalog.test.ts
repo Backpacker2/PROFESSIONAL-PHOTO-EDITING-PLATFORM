@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createId } from "@/lib/id";
 import { addSnapshot, canRedo, commitEdit, createEditDocument, goToHistory, MAX_HISTORY, redo, restoreSnapshot, undo } from "@/modules/develop/editDocument";
 import { openCatalog, type CatalogDb } from "./db";
-import { cameraNames, collapseStacks, dateRuleDay, dateRuleValue, formatShutter, matchesFilter, matchesSmartCollection, parseShutter, sortPhotos } from "./query";
+import { cameraNames, collapseStacks, dateRuleDay, dateRuleValue, formatShutter, lensNames, matchesFilter, matchesSmartCollection, parseShutter, sortPhotos } from "./query";
 import {
   addPhoto,
   addToAlbum,
@@ -180,6 +180,30 @@ describe("filtering and sorting", () => {
     expect(names({ text: "85mm sony" })).toEqual(["c.arw"]);
     expect(names({ colorLabel: "red" })).toEqual(["c.arw"]);
     expect(names({ trash: true })).toEqual(["d.jpg"]);
+  });
+
+  it("filters by lens name exactly and by ISO, aperture, shutter speed and focal length ranges, ends included", () => {
+    const shots = [
+      photo({ fileName: "wide.jpg", metadata: { lens: "Wide 16-35mm", iso: 100, aperture: 8, shutter: 1 / 500, focalLength: 16 } }),
+      // 1/3 s as some tools store it: a rounded decimal.
+      photo({ fileName: "wide2.jpg", metadata: { lens: "Wide 16-35mm II", iso: 400, aperture: 4, shutter: 0.3333333, focalLength: 35 } }),
+      photo({ fileName: "tele.jpg", metadata: { lens: "tele 70-200MM", iso: 3200, aperture: 2.8, shutter: 1 / 60, focalLength: 200 } }),
+      photo({ fileName: "night.jpg", metadata: { iso: 12800, aperture: 1.4, shutter: 2 } }),
+      photo({ fileName: "gone.jpg", metadata: { lens: "Fisheye 8mm" }, deletedAt: 1 }),
+    ];
+    const names = (f: Parameters<typeof matchesFilter>[1]) => shots.filter((p) => matchesFilter(p, f)).map((p) => p.fileName);
+    expect(lensNames(shots)).toEqual(["tele 70-200MM", "Wide 16-35mm", "Wide 16-35mm II"]);
+    expect(names({ lens: "wide 16-35mm" })).toEqual(["wide.jpg"]); // the whole name, any case
+    expect(names({ lens: "Tele 70-200mm" })).toEqual(["tele.jpg"]);
+    expect(names({ isoMin: 400, isoMax: 3200 })).toEqual(["wide2.jpg", "tele.jpg"]);
+    expect(names({ apertureMax: 2.8 })).toEqual(["tele.jpg", "night.jpg"]);
+    // Typed shutter speeds match stored fractions at the ends.
+    expect(names({ shutterMin: parseShutter("1/500"), shutterMax: parseShutter("1/3") })).toEqual(["wide.jpg", "wide2.jpg", "tele.jpg"]);
+    expect(names({ shutterMin: parseShutter("1/60") })).toEqual(["wide2.jpg", "tele.jpg", "night.jpg"]);
+    expect(names({ shutterMin: parseShutter("1/3") })).toEqual(["wide2.jpg", "night.jpg"]);
+    // Photos without the value are left out of a range.
+    expect(names({ focalMin: 30 })).toEqual(["wide2.jpg", "tele.jpg"]);
+    expect(names({ focalMax: 1000 })).toEqual(["wide.jpg", "wide2.jpg", "tele.jpg"]);
   });
 
   it("filters by camera name exactly and by capture day, both days included", () => {
