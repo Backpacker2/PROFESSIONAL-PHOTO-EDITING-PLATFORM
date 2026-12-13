@@ -16,6 +16,7 @@ import { supabaseRemote } from "@/modules/sync";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { useDevelop } from "./developStore";
+import { useExport } from "./exportStore";
 import { setOriginalSource } from "./originals";
 import { usePlan } from "./planStore";
 import { forgetPreviews } from "./thumbnails";
@@ -206,8 +207,9 @@ async function sync(switching: boolean): Promise<CloudReport | null> {
     else set({ error: (error as Error).message || String(error) });
     return null;
   } finally {
-    // Show what the sync changed: the library, and the photo open in Develop.
-    await Promise.all([useCatalog.getState().reload(), useDevelop.getState().reloadEdit()]).catch(() => undefined);
+    // Show what the sync changed: the library, the photo open in Develop and the export presets.
+    const exportStore = useExport.getState();
+    await Promise.all([useCatalog.getState().reload(), useDevelop.getState().reloadEdit(), exportStore.loaded ? exportStore.load() : undefined]).catch(() => undefined);
     set({ syncing: false });
   }
 }

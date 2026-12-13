@@ -260,3 +260,19 @@ export async function setValue(db: CatalogDb, key: string, value: unknown): Prom
   const record: KeyValue = { key, value, updatedAt: Date.now() };
   await db.put("kv", record);
 }
+
+/**
+ * Reads, changes and writes one value in a single transaction, so a change made meanwhile
+ * (by a sync or another tab) is built on instead of overwritten. Lists that sync, such as
+ * user presets, must be changed this way: writing back a list read earlier would drop what
+ * the sync added and then delete it everywhere at the next sync. Returns the written value.
+ */
+export async function updateValue<T>(db: CatalogDb, key: string, change: (current: T | undefined) => T): Promise<T> {
+  const tx = db.transaction("kv", "readwrite");
+  const current = (await tx.store.get(key))?.value as T | undefined;
+  const value = change(current);
+  const record: KeyValue = { key, value, updatedAt: Date.now() };
+  await tx.store.put(record);
+  await tx.done;
+  return value;
+}

@@ -4,7 +4,7 @@ import { Zip, ZipPassThrough } from "fflate";
 import { create } from "zustand";
 import { createId } from "@/lib/id";
 import { uniqueNames } from "@/lib/naming";
-import { getEdit, getValue, setValue } from "@/modules/catalog";
+import { getEdit, getValue, setValue, updateValue } from "@/modules/catalog";
 import { loadOriginal } from "./originals";
 import { developsAsRaw, type Photo } from "@/modules/catalog";
 import { defaultSettingsFor } from "@/modules/develop";
@@ -91,6 +91,11 @@ async function writeToFolder(dir: FileSystemDirectoryHandle, name: string, blob:
   const writable = await handle.createWritable();
   await writable.write(blob);
   await writable.close();
+}
+
+/** The stored user presets as the dialog lists them (a stored value that is not a list counts as none). */
+function userPresetsFrom(stored: ExportPreset[] | undefined): ExportPreset[] {
+  return (Array.isArray(stored) ? stored : []).map((p) => ({ ...p, builtIn: false, settings: normalizeExportSettings(p.settings) }));
 }
 
 export const useExport = create<ExportState>((set, get) => {
@@ -180,27 +185,23 @@ export const useExport = create<ExportState>((set, get) => {
 
     async load() {
       const db = await getDb();
-      const presets = (await getValue<ExportPreset[]>(db, PRESETS_KEY)) ?? [];
+      const presets = await getValue<ExportPreset[]>(db, PRESETS_KEY);
       const last = await getValue<Partial<ExportSettings>>(db, LAST_SETTINGS_KEY);
-      set({
-        userPresets: presets.map((p) => ({ ...p, builtIn: false, settings: normalizeExportSettings(p.settings) })),
-        lastSettings: last ? normalizeExportSettings(last) : null,
-        loaded: true,
-      });
+      set({ userPresets: userPresetsFrom(presets), lastSettings: last ? normalizeExportSettings(last) : null, loaded: true });
     },
 
+    // Presets sync between devices: change the stored list (it may hold presets a sync added
+    // since it was loaded), never write the list this tab loaded back over it.
     async savePreset(name, settings) {
       const preset: ExportPreset = { id: createId(), name, settings: normalizeExportSettings(settings) };
-      const userPresets = [...get().userPresets, preset];
-      await setValue(await getDb(), PRESETS_KEY, userPresets);
-      set({ userPresets });
+      const stored = await updateValue<ExportPreset[]>(await getDb(), PRESETS_KEY, (current) => [...(Array.isArray(current) ? current : []), preset]);
+      set({ userPresets: userPresetsFrom(stored) });
       return preset;
     },
 
     async deletePreset(id) {
-      const userPresets = get().userPresets.filter((p) => p.id !== id);
-      await setValue(await getDb(), PRESETS_KEY, userPresets);
-      set({ userPresets });
+      const stored = await updateValue<ExportPreset[]>(await getDb(), PRESETS_KEY, (current) => (Array.isArray(current) ? current : []).filter((p) => p.id !== id));
+      set({ userPresets: userPresetsFrom(stored) });
     },
 
     start(photoIds, settings, destination) {

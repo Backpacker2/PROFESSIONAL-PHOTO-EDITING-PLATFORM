@@ -168,6 +168,15 @@ test("smart collections select by camera, ISO, aperture, capture date and shutte
   await edit.getByLabel("Rule 1 condition").selectOption("gte");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(count).toHaveText("2 photos");
+  // Removing the first of two shutter rules leaves the second one's value in its row.
+  edit = await editRules();
+  await edit.getByLabel("Rule 2 field").selectOption("shutter");
+  await edit.getByLabel("Rule 2 value").fill("1/30");
+  await expect(edit.getByLabel("Rule 1 value")).toHaveValue("1/500");
+  await edit.getByRole("button", { name: "Remove rule" }).first().click();
+  await expect(edit.getByLabel("Rule 3 value")).toHaveCount(0);
+  await expect(edit.getByLabel("Rule 1 value")).toHaveValue("1/30");
+  await expect(edit.getByLabel("Rule 1 condition")).toHaveValue("lte");
 });
 
 test("stacks: group photos into a stack shown as one tile, then unstack", async ({ page }) => {

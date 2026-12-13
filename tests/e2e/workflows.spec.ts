@@ -164,3 +164,38 @@ test("import step, editing and resetting a built-in, duplicate/delete, develop s
   expect((await download).suggestedFilename()).toMatch(/\.jpg$/);
   await expect(filmstrip).toHaveCount(2); // the view is back to all photos
 });
+
+test("workflow steps are reordered by dragging them", async ({ page }) => {
+  await page.getByTestId("open-workflows").click();
+  const dialog = page.getByRole("dialog", { name: "Workflows" });
+  await dialog.getByRole("button", { name: "New" }).click();
+  await dialog.getByLabel("Workflow name").fill("Order");
+  for (const label of ["Set rating", "Add keywords", "Set flag"]) {
+    await dialog.getByLabel("Step type").selectOption({ label });
+    await dialog.getByRole("button", { name: "Add step" }).click();
+  }
+  const steps = dialog.getByTestId("workflow-step");
+  // A step's title is "N. Label" in text nodes, followed by a "manual"/"automatic" tag.
+  const order = () =>
+    steps.evaluateAll((items) =>
+      items.map((li) =>
+        [...(li.querySelector(".font-medium")?.childNodes ?? [])]
+          .filter((n) => n.nodeType === Node.TEXT_NODE)
+          .map((n) => n.textContent)
+          .join("")
+          .replace(/^\d+\.\s*/, "")
+          .trim(),
+      ),
+    );
+  await expect.poll(order).toEqual(["Set rating", "Add keywords", "Set flag"]);
+
+  // The first step, dragged by its handle onto the last, goes last.
+  await steps.nth(0).getByText("⋮⋮").dragTo(steps.nth(2));
+  await expect.poll(order).toEqual(["Add keywords", "Set flag", "Set rating"]);
+  // The last onto the first goes first.
+  await steps.nth(2).getByText("⋮⋮").dragTo(steps.nth(0));
+  await expect.poll(order).toEqual(["Set rating", "Add keywords", "Set flag"]);
+  // Dropped on itself, nothing moves.
+  await steps.nth(1).getByText("⋮⋮").dragTo(steps.nth(1));
+  await expect.poll(order).toEqual(["Set rating", "Add keywords", "Set flag"]);
+});

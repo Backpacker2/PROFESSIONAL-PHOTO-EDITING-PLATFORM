@@ -204,6 +204,82 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await b.close();
 });
 
+test("export presets made on two devices are all kept", async ({ browser }) => {
+  const email = "presets@example.test";
+  const account = { uid: api.createUser(email), email, password: "preset secret" };
+  const device = async () => {
+    const context = await browser.newContext();
+    await connect(context, account);
+    const page = await context.newPage();
+    await openApp(page);
+    await importFiles(page, [JPEG_A]);
+    return page;
+  };
+  const exportDialog = (page: Page) => page.getByRole("dialog", { name: /^Export/ });
+  const openExport = async (page: Page) => {
+    await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+    await page.keyboard.press("Control+Shift+E");
+    await expect(exportDialog(page)).toBeVisible();
+  };
+  // The user's own presets are the ones that can be deleted.
+  const userPresets = async (page: Page) => {
+    await openExport(page);
+    const labels = await exportDialog(page).getByRole("button", { name: /^Delete preset / }).evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label")));
+    await page.keyboard.press("Escape");
+    await expect(exportDialog(page)).toBeHidden();
+    return labels.map((label) => label?.replace(/^Delete preset /, "")).sort();
+  };
+  const savePreset = async (page: Page, name: string) => {
+    await openExport(page);
+    page.once("dialog", (d) => void d.accept(name));
+    await exportDialog(page).getByRole("button", { name: "Save as preset" }).click();
+    await expect(exportDialog(page).getByRole("button", { name, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+  };
+  const sync = async (page: Page) => {
+    await page.getByTestId("open-cloud").click();
+    await syncNow(page);
+    await page.keyboard.press("Escape");
+  };
+  const signedIn = async (page: Page) => {
+    await signIn(page, email, account.password);
+    await expect(page.getByTestId("sync-summary")).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+  };
+
+  // A has its export presets loaded before B's preset reaches it.
+  const pageA = await device();
+  expect(await userPresets(pageA)).toEqual([]);
+  await signedIn(pageA);
+  const pageB = await device();
+  await signedIn(pageB);
+  await savePreset(pageB, "From B");
+  await sync(pageB);
+
+  // A's sync shows B's preset without a reload, and saving one of A's own keeps it.
+  await sync(pageA);
+  expect(await userPresets(pageA)).toEqual(["From B"]);
+  await savePreset(pageA, "From A");
+  await sync(pageA);
+  await sync(pageB);
+  expect(await userPresets(pageB)).toEqual(["From A", "From B"]);
+  expect(api.sql(`select jsonb_array_length(value) from public.user_settings where user_id = '${account.uid}' and key = 'export.presets'`).trim()).toBe("2");
+
+  // A second tab of A syncs B's next preset; the first tab, which still lists the old presets,
+  // then saves one: the stored list is built on, so B's preset is not dropped (and deleted everywhere).
+  await savePreset(pageB, "From B 2");
+  await sync(pageB);
+  const secondTab = await pageA.context().newPage();
+  await openApp(secondTab);
+  await sync(secondTab);
+  await savePreset(pageA, "From A 2");
+  await sync(pageA);
+  await sync(pageB);
+  expect(await userPresets(pageB)).toEqual(["From A", "From A 2", "From B", "From B 2"]);
+  await pageA.context().close();
+  await pageB.context().close();
+});
+
 test("shows the plan, buys one through the server's Checkout route and returns to it", async ({ browser }) => {
   api.sql("update public.plans set stripe_price_id = 'price_pro' where id = 'professional'");
   api.sql("update public.plans set stripe_price_id = 'price_premium' where id = 'premium'");

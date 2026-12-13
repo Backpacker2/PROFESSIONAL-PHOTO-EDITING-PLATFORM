@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createId } from "@/lib/id";
-import { getValue, setValue } from "@/modules/catalog";
+import { getValue, setValue, updateValue } from "@/modules/catalog";
 import {
   DEFAULT_IMPORT_SETTINGS,
   IMPORT_PRESETS_KEY,
@@ -66,9 +66,11 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
     };
   }, []);
 
-  const savePresets = async (next: ImportPreset[]) => {
-    setImportPresets(next);
-    await setValue(await getDb(), IMPORT_PRESETS_KEY, next);
+  // Import presets sync between devices: change the stored list (a sync in another tab may
+  // have added to it since this dialog read it) instead of writing this dialog's copy back.
+  const changePresets = async (change: (stored: ImportPreset[]) => ImportPreset[]) => {
+    const stored = await updateValue<ImportPreset[]>(await getDb(), IMPORT_PRESETS_KEY, (current) => change(normalizeImportPresets(current)));
+    setImportPresets(stored);
   };
   const chooseImportPreset = (id: string) => {
     const preset = importPresets.find((p) => p.id === id);
@@ -86,13 +88,13 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
     const name = window.prompt("Import preset name")?.trim();
     if (!name) return;
     const preset: ImportPreset = { id: createId(), name, settings };
-    await savePresets([...importPresets, preset]);
+    await changePresets((stored) => [...stored, preset]);
     setImportPresetId(preset.id);
   };
   const deleteImportPreset = async () => {
     const preset = importPresets.find((p) => p.id === importPresetId);
     if (!preset || !window.confirm(`Delete import preset "${preset.name}"?`)) return;
-    await savePresets(importPresets.filter((p) => p.id !== preset.id));
+    await changePresets((stored) => stored.filter((p) => p.id !== preset.id));
     setImportPresetId("");
   };
   const [dragging, setDragging] = useState(false);

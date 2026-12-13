@@ -193,6 +193,13 @@ export function SmartCollectionDialog({
 /** An exposure time typed as photographers write it ("1/250", "2\""); only valid times are kept. */
 function ShutterInput({ label, seconds, onChange }: { label: string; seconds: number; onChange(seconds: number): void }) {
   const [text, setText] = useState(formatShutter(seconds));
+  // When the value changes from outside (rows are keyed by position, so removing a rule hands
+  // this input the next rule's value), show that value instead of the text typed for the old one.
+  const [shown, setShown] = useState(seconds);
+  if (seconds !== shown) {
+    setShown(seconds);
+    if (parseShutter(text) !== seconds) setText(formatShutter(seconds));
+  }
   const valid = parseShutter(text) !== undefined;
   return (
     <input

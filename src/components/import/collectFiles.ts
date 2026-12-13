@@ -11,7 +11,8 @@ export interface CollectedFiles {
   skipped: string[];
 }
 
-const MAX_FILES = 20_000;
+/** At most this many files are taken from one selection; the rest are reported as skipped. */
+export const MAX_FILES = 20_000;
 
 function accept(name: string): boolean {
   return SUPPORTED_EXTENSIONS.includes(extensionOf(name));
@@ -36,22 +37,25 @@ export async function collectFromDataTransfer(dt: DataTransfer): Promise<Collect
 
   const out: CollectedFiles = { files: [], skipped: [] };
   const walk = async (entry: FileSystemEntry, path: string): Promise<void> => {
-    if (out.files.length >= MAX_FILES) return;
+    const name = path ? `${path}/${entry.name}` : entry.name;
     if (entry.isFile) {
-      const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
-      const name = path ? `${path}/${file.name}` : file.name;
-      if (accept(file.name)) out.files.push({ name, blob: file });
+      // A file that cannot be read (removed meanwhile, no permission) is skipped, not fatal.
+      const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject)).catch(() => undefined);
+      if (file && accept(file.name) && out.files.length < MAX_FILES) out.files.push({ name, blob: file });
       else out.skipped.push(name);
       return;
     }
     if (entry.isDirectory) {
       const reader = (entry as FileSystemDirectoryEntry).createReader();
-      const dirPath = path ? `${path}/${entry.name}` : entry.name;
       // readEntries returns results in batches; call until it returns an empty batch.
       for (;;) {
-        const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+        const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject)).catch(() => undefined);
+        if (!batch) {
+          out.skipped.push(`${name}/`); // the rest of an unreadable folder
+          break;
+        }
         if (batch.length === 0) break;
-        for (const child of batch) await walk(child, dirPath);
+        for (const child of batch) await walk(child, name);
       }
     }
   };
