@@ -218,6 +218,9 @@ test("shows the plan, buys one through the server's Checkout route and returns t
   // This test server has no Stripe keys: its real billing route says so.
   await plan.getByRole("button", { name: "Upgrade to Professional" }).click();
   await expect(plan.getByRole("alert")).toHaveText("Billing is not set up on this server.");
+  // Reading the plan again (after a sync) keeps the message.
+  await syncNow(page);
+  await expect(plan.getByRole("alert")).toHaveText("Billing is not set up on this server.");
 
   // With billing set up, the route answers with Stripe's Checkout page, where the app goes.
   let asked: { authorization: string | undefined; body: unknown } | null = null;
@@ -242,5 +245,13 @@ test("shows the plan, buys one through the server's Checkout route and returns t
   await expect(dialog.getByRole("button", { name: "Manage subscription" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: /Upgrade to/ })).toHaveCount(0);
   expect(new URL(page.url()).search).toBe("");
+
+  // A renewal payment fails: the plan in force is Free, but the subscription is managed, not bought again.
+  api.sql(`update public.subscriptions set status = 'past_due' where user_id = '${buyer.uid}'`);
+  await syncNow(page);
+  await expect(dialog.getByTestId("plan")).toContainText("Plan: Free");
+  await expect(dialog.getByTestId("plan").getByRole("alert")).toContainText("The last payment for your subscription failed");
+  await expect(dialog.getByRole("button", { name: "Manage subscription" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /Upgrade to/ })).toHaveCount(0);
   await context.close();
 });

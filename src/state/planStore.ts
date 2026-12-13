@@ -34,6 +34,9 @@ interface PlanState {
   subscription: SubscriptionInfo | null;
   /** Waiting for the plans, or for a Stripe page to open. */
   busy: boolean;
+  /** Reading the plan failed. */
+  loadError: string | null;
+  /** Opening a Stripe page failed (kept when the plan is read again). */
   error: string | null;
   /** Shown after returning from Stripe Checkout (the cloud dialog opens with it). */
   notice: string | null;
@@ -47,6 +50,8 @@ interface PlanState {
 
 /** Subscription states in which the plan is in force (as in public.plan_of). */
 export const IN_FORCE = new Set(["active", "trialing"]);
+/** Subscription states that are over for good; any other can still charge (see server/billing.ts). */
+export const ENDED = new Set(["canceled", "incomplete_expired"]);
 
 let returned = false;
 
@@ -70,13 +75,13 @@ export const usePlan = create<PlanState>((set, get) => ({
   current: null,
   subscription: null,
   busy: false,
+  loadError: null,
   error: null,
   notice: null,
 
   async load() {
     const client = cloudClient();
     if (!client) return;
-    set({ error: null });
     const [plans, current, subscription] = await Promise.all([
       client.from("plans").select("id, name, sort_order, max_photos, storage_bytes, cloud_ai, stripe_price_id").order("sort_order"),
       client.rpc("my_plan"),
@@ -84,10 +89,10 @@ export const usePlan = create<PlanState>((set, get) => ({
     ]);
     const error = plans.error ?? current.error ?? subscription.error;
     if (error) {
-      set({ error: `Reading your plan: ${error.message}` });
+      set({ loadError: `Reading your plan: ${error.message}` });
       return;
     }
-    set({ plans: plans.data as PlanInfo[], current: current.data as PlanInfo, subscription: subscription.data as SubscriptionInfo | null });
+    set({ loadError: null, plans: plans.data as PlanInfo[], current: current.data as PlanInfo, subscription: subscription.data as SubscriptionInfo | null });
   },
 
   async upgrade(planId) {
@@ -127,6 +132,6 @@ export const usePlan = create<PlanState>((set, get) => ({
   },
 
   clear() {
-    set({ plans: [], current: null, subscription: null, error: null, busy: false });
+    set({ plans: [], current: null, subscription: null, loadError: null, error: null, busy: false });
   },
 }));

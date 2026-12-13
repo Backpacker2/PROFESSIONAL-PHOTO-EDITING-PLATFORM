@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { IN_FORCE, usePlan, type PlanInfo } from "@/state/planStore";
+import { ENDED, IN_FORCE, usePlan, type PlanInfo } from "@/state/planStore";
 import { useSync, type CloudReport } from "@/state/syncStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -140,21 +140,23 @@ function describe(plan: PlanInfo): string {
 
 /** The account's plan, and buying or managing a subscription (Stripe). */
 function Plan() {
-  const { plans, current, subscription, busy, error, notice } = usePlan();
+  const { plans, current, subscription, busy, loadError, error, notice } = usePlan();
   const lastSync = useSync((s) => s.lastSync);
   useEffect(() => {
     void usePlan.getState().load();
   }, [lastSync]);
   if (!current) {
-    return error ? (
+    return loadError ? (
       <p className="text-danger" role="alert">
-        {error}
+        {loadError}
       </p>
     ) : null;
   }
-  const subscribed = subscription !== null && IN_FORCE.has(subscription.status) && subscription.stripe_subscription_id !== null;
+  // A subscription that is not over (also one whose payment failed) is managed, not bought again.
+  const subscribed = subscription !== null && subscription.stripe_subscription_id !== null && !ENDED.has(subscription.status);
+  const inForce = subscribed && IN_FORCE.has(subscription.status);
   const forSale = plans.filter((p) => p.stripe_price_id !== null && p.id !== current.id);
-  const renews = subscribed && subscription.current_period_end ? new Date(subscription.current_period_end).toLocaleDateString() : null;
+  const renews = inForce && subscription.current_period_end ? new Date(subscription.current_period_end).toLocaleDateString() : null;
   return (
     <section className="space-y-2 rounded border border-line p-2" aria-label="Plan" data-testid="plan">
       <p>
@@ -162,6 +164,14 @@ function Plan() {
         {renews && <span className="text-dim"> (current period until {renews})</span>}
       </p>
       {notice && <p role="status">{notice}</p>}
+      {subscribed && !inForce && (
+        <p className="text-danger" role="alert">
+          {subscription.status === "incomplete"
+            ? "The payment for your subscription is not complete yet."
+            : "The last payment for your subscription failed: update your payment method under Manage subscription."}{" "}
+          Until then your plan is {current.name}.
+        </p>
+      )}
       {subscribed ? (
         <Button disabled={busy} onClick={() => void usePlan.getState().manage()}>
           Manage subscription

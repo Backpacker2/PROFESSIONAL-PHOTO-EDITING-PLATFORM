@@ -19,14 +19,20 @@ export interface StripeRequest {
 export interface StripeStub {
   port: number;
   requests: StripeRequest[];
-  /** Subscriptions by id, as GET /v1/subscriptions/:id returns them. */
+  /** Subscriptions by id, as GET /v1/subscriptions/:id (and the customer's list) return them. */
   subscriptions: Map<string, Record<string, unknown>>;
+  /** Checkout sessions by id (status "open" until expired; a test may complete one). */
+  sessions: Map<string, { id: string; customer: string; status: string }>;
+  /** Called after GET /v1/subscriptions/:id answered (a test can change the subscription then). */
+  afterRetrieve?: (id: string) => void;
   stop(): Promise<void>;
 }
 
 export async function startStripeStub(): Promise<StripeStub> {
   const requests: StripeRequest[] = [];
   const subscriptions = new Map<string, Record<string, unknown>>();
+  const sessions = new Map<string, { id: string; customer: string; status: string }>();
+  const list = (path: string, data: unknown[]) => ({ object: "list", data, has_more: false, url: path });
   let n = 0;
   const server = http.createServer((req, res) => {
     let body = "";
@@ -46,7 +52,25 @@ export async function startStripeStub(): Promise<StripeStub> {
       }
       if (req.method === "POST" && url.pathname === "/v1/checkout/sessions") {
         const id = `cs_${++n}`;
-        return send(200, { id, object: "checkout.session", mode: params.get("mode"), url: `https://checkout.stripe.test/${id}` });
+        sessions.set(id, { id, customer: params.get("customer") ?? "", status: "open" });
+        return send(200, { id, object: "checkout.session", mode: params.get("mode"), status: "open", url: `https://checkout.stripe.test/${id}` });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/checkout/sessions") {
+        const found = [...sessions.values()].filter((c) => c.customer === params.get("customer") && (!params.get("status") || c.status === params.get("status")));
+        return send(200, list(url.pathname, found.map((c) => ({ ...c, object: "checkout.session" }))));
+      }
+      const expire = /^\/v1\/checkout\/sessions\/([^/]+)\/expire$/.exec(url.pathname);
+      if (req.method === "POST" && expire) {
+        const found = sessions.get(decodeURIComponent(expire[1]));
+        if (!found || found.status !== "open") return send(400, { error: { type: "invalid_request_error", message: "Only open sessions can be expired." } });
+        found.status = "expired";
+        return send(200, { ...found, object: "checkout.session" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/subscriptions") {
+        // Stripe's default leaves canceled subscriptions out; status=all includes them.
+        const all = params.get("status") === "all";
+        const found = [...subscriptions.values()].filter((x) => x.customer === params.get("customer") && (all || x.status !== "canceled"));
+        return send(200, list(url.pathname, found));
       }
       if (req.method === "POST" && url.pathname === "/v1/billing_portal/sessions") {
         const id = `bps_${++n}`;
@@ -55,19 +79,24 @@ export async function startStripeStub(): Promise<StripeStub> {
       const sub = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname);
       if (req.method === "GET" && sub) {
         const found = subscriptions.get(decodeURIComponent(sub[1]));
-        if (found) return send(200, found);
+        if (found) {
+          send(200, found);
+          return stub.afterRetrieve?.(found.id as string);
+        }
         return send(404, { error: { type: "invalid_request_error", code: "resource_missing", message: `No such subscription: '${sub[1]}'` } });
       }
       send(404, { error: { type: "invalid_request_error", message: `Unrecognized request URL (${req.method}: ${url.pathname})` } });
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return {
+  const stub: StripeStub = {
     port: (server.address() as AddressInfo).port,
     requests,
     subscriptions,
+    sessions,
     stop: () => new Promise((resolve) => server.close(() => resolve())),
   };
+  return stub;
 }
 
 /** A subscription object as Stripe returns it (the fields the billing code reads). */

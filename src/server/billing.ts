@@ -39,6 +39,13 @@ export class BillingError extends Error {
 
 /** Subscription states in which the plan is in force (as in public.plan_of). */
 const IN_FORCE = new Set(["active", "trialing"]);
+/**
+ * Subscription states that are over for good. Any other (past_due, unpaid, incomplete, paused…)
+ * can still charge or become active again, so the user manages it instead of buying another.
+ */
+export const ENDED = new Set(["canceled", "incomplete_expired"]);
+/** Postgres' foreign-key violation: the user was deleted. */
+const FOREIGN_KEY_VIOLATION = "23503";
 
 /** The server's billing setup from its environment, or null when billing is not set up. */
 export function billingDeps(env: NodeJS.ProcessEnv = process.env): BillingDeps | null {
@@ -95,10 +102,17 @@ export async function startCheckout(deps: BillingDeps, user: BillingUser, planId
   if (!plan?.stripe_price_id) throw new BillingError("This plan cannot be bought.", 400);
   const row = await subscriptionOf(deps.admin, user.id);
   // One subscription per account: changing it goes through the portal (Stripe prorates there).
-  if (row && IN_FORCE.has(row.status) && row.stripe_subscription_id) {
-    throw new BillingError("You already have a subscription. Change or cancel it under Manage subscription.", 409);
-  }
+  // Stripe is asked, not only our row: a subscription whose payment failed is still there.
+  const taken = new BillingError("You already have a subscription. Change or cancel it under Manage subscription.", 409);
+  if (row?.stripe_subscription_id && !ENDED.has(row.status)) throw taken;
   const customer = await customerFor(deps, user, row);
+  for await (const sub of deps.stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
+    if (!ENDED.has(sub.status)) throw taken;
+  }
+  // A Checkout page opened before (another tab, or the back button) can no longer be paid.
+  for await (const open of deps.stripe.checkout.sessions.list({ customer, status: "open", limit: 100 })) {
+    await deps.stripe.checkout.sessions.expire(open.id);
+  }
   const base = deps.appUrl ?? origin;
   const session = await deps.stripe.checkout.sessions.create({
     mode: "subscription",
@@ -145,7 +159,18 @@ export async function handleWebhook(deps: BillingDeps, payload: string, signatur
     }
   }
   if (!subscriptionId) return; // not an event this app uses
-  await applySubscription(deps, await deps.stripe.subscriptions.retrieve(subscriptionId));
+  // Deliveries for one subscription can run at the same time and write in any order: each
+  // writes what Stripe says, then reads again until what it wrote is still Stripe's state, so
+  // the last write always shows a state read after every earlier write.
+  let written: string | null = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const sub = await deps.stripe.subscriptions.retrieve(subscriptionId);
+    const state = JSON.stringify([sub.status, sub.customer, sub.metadata, sub.items.data.map((i) => [i.price.id, i.current_period_end])]);
+    if (state === written) return;
+    await applySubscription(deps, sub);
+    written = state;
+  }
+  throw new Error(`The subscription ${subscriptionId} kept changing.`);
 }
 
 /** Writes a Stripe subscription's state to its user's row. */
@@ -178,6 +203,7 @@ async function applySubscription(deps: BillingDeps, sub: Stripe.Subscription): P
     },
     { onConflict: "user_id" },
   );
+  if (error?.code === FOREIGN_KEY_VIOLATION) return; // the account was deleted
   if (error) throw new Error(`Saving the subscription: ${error.message}`);
 }
 

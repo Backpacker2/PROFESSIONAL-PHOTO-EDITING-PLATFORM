@@ -161,6 +161,51 @@ describe.skipIf(!available())("billing (PostgREST + Stripe stand-in)", () => {
     expect(api.sql("select count(*) from public.subscriptions where stripe_subscription_id = 'sub_stranger'").trim()).toBe("0");
   });
 
+  it("refuses another subscription while one can still charge, and a new Checkout ends the open one", async () => {
+    const buyer = account();
+    const checkout = () => checkoutRoute(post("/api/billing/checkout", buyer.token, { plan: "professional" }), deps);
+    expect((await checkout()).status).toBe(200);
+    const first = stripeApi.requests.filter((r) => r.path === "/v1/checkout/sessions" && r.method === "POST").at(-1)!;
+    const customer = first.params.get("customer")!;
+    const firstSession = [...stripeApi.sessions.values()].filter((c) => c.customer === customer).at(-1)!;
+    // A second Checkout (another tab, the back button) expires the first: only one can be paid.
+    expect((await checkout()).status).toBe(200);
+    expect(stripeApi.sessions.get(firstSession.id)!.status).toBe("expired");
+    expect([...stripeApi.sessions.values()].filter((c) => c.customer === customer && c.status === "open")).toHaveLength(1);
+    // Paid, but the webhook has not arrived: Stripe knows of the subscription, so no second one.
+    stripeApi.subscriptions.set(`sub_q${n}`, subscription(`sub_q${n}`, { customer, status: "incomplete", price: "price_pro", userId: buyer.id }));
+    expect((await checkout()).status).toBe(409);
+    // A failed payment (past_due) is still a subscription: the user fixes it in the portal.
+    stripeApi.subscriptions.set(`sub_q${n}`, subscription(`sub_q${n}`, { customer, status: "past_due", price: "price_pro", userId: buyer.id }));
+    expect((await event("customer.subscription.updated", { id: `sub_q${n}`, object: "subscription" })).status).toBe(200);
+    expect(row(buyer.id)).toBe(`professional|past_due|${customer}|sub_q${n}|t`);
+    expect(await planOf(buyer.id)).toBe("free");
+    expect((await checkout()).status).toBe(409);
+    // Ended for good: a new subscription can be bought.
+    stripeApi.subscriptions.set(`sub_q${n}`, subscription(`sub_q${n}`, { customer, status: "canceled", price: "price_pro", userId: buyer.id }));
+    expect((await event("customer.subscription.deleted", { id: `sub_q${n}`, object: "subscription" })).status).toBe(200);
+    expect((await checkout()).status).toBe(200);
+  });
+
+  it("deliveries that overlap leave Stripe's latest state; a deleted account is acknowledged", async () => {
+    const buyer = account();
+    const id = `sub_r${n}`;
+    stripeApi.subscriptions.set(id, subscription(id, { customer: `cus_r${n}`, status: "active", price: "price_pro", userId: buyer.id }));
+    // The subscription is cancelled right after this delivery read it (another delivery wrote meanwhile).
+    stripeApi.afterRetrieve = (retrieved) => {
+      if (retrieved !== id) return;
+      stripeApi.afterRetrieve = undefined;
+      stripeApi.subscriptions.set(id, subscription(id, { customer: `cus_r${n}`, status: "canceled", price: "price_pro", userId: buyer.id }));
+    };
+    expect((await event("customer.subscription.updated", { id, object: "subscription" })).status).toBe(200);
+    expect(row(buyer.id)).toBe(`professional|canceled|cus_r${n}|${id}|t`);
+    // The account was deleted (its row went with it): the event is acknowledged, nothing written.
+    api.sql(`delete from auth.users where id = '${buyer.id}'`);
+    stripeApi.subscriptions.set(id, subscription(id, { customer: `cus_r${n}`, status: "active", price: "price_pro", userId: buyer.id }));
+    expect((await event("customer.subscription.updated", { id, object: "subscription" })).status).toBe(200);
+    expect(row(buyer.id)).toBe("");
+  });
+
   it("opens the Billing Portal for the account's customer", async () => {
     const buyer = account();
     expect((await portalRoute(post("/api/billing/portal", buyer.token), deps)).status).toBe(404);
