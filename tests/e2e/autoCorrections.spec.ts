@@ -125,8 +125,8 @@ test("Auto white balance neutralises a colour cast and chromatic aberration remo
   // Red is read 0.3 % further out than green, beyond the photo in its outer columns: it takes
   // the edge pixel there, so the border gets no coloured line.
   expect(aligned.border).toBeLessThan(15);
-  // The colour balance stays (red, now read 0.3 % further out, shows slightly different
-  // squares at the photo's edges, so its mean moves a little).
+  // The colour balance stays. (Resampling softens red's and blue's edges a little, and softened
+  // edges raise the mean of sRGB-encoded values, so the ratios move slightly.)
   expect(Math.abs(aligned.redRatio - 1)).toBeLessThan(0.025);
   expect(Math.abs(aligned.blueRatio - 1)).toBeLessThan(0.025);
   console.log(JSON.stringify({ asShot, neutral, aligned }));

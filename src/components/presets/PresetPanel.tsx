@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createId } from "@/lib/id";
 import { getPresetFile } from "@/modules/catalog";
 import { cloneSettings, getPath, leafPaths, PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS, type DeepPartial, type DevelopSettings, type SettingsGroupId } from "@/modules/develop";
@@ -80,6 +80,10 @@ export function PresetPanel() {
   const rename = async (preset: Preset) => {
     const name = window.prompt("Preset name", preset.name);
     if (name?.trim()) await savePreset({ ...preset, name: name.trim(), updatedAt: Date.now() });
+  };
+  const moveToFolder = async (preset: Preset) => {
+    const group = window.prompt("Folder name", preset.group);
+    if (group?.trim() && group.trim() !== preset.group) await savePreset({ ...preset, group: group.trim(), updatedAt: Date.now() });
   };
   const duplicate = async (preset: Preset) => {
     const now = Date.now();
@@ -165,15 +169,22 @@ export function PresetPanel() {
                       {preset.name}
                     </button>
                     {preset.compatibility && preset.compatibility.overall !== "full" && (
-                      <button type="button" onClick={() => setReportFor(preset)} title="Compatibility report">
+                      <button
+                        type="button"
+                        onClick={() => setReportFor(preset)}
+                        title="Compatibility report"
+                        aria-label={`Compatibility report for ${preset.name}: ${preset.compatibility.overall}`}
+                      >
                         <OverallBadge overall={preset.compatibility.overall} />
                       </button>
                     )}
-                    <span className="hidden items-center group-hover:flex">
+                    {/* Shown on hover and while focus is in the row, so the keyboard reaches them too. */}
+                    <span className="hidden items-center group-focus-within:flex group-hover:flex">
                       <IconButton icon="heart" size={12} label={preset.favorite ? "Remove from favorites" : "Add to favorites"} active={preset.favorite} onClick={() => void savePreset({ ...preset, favorite: !preset.favorite })} />
                       <PresetMenu
                         preset={preset}
                         onRename={() => void rename(preset)}
+                        onMoveToFolder={() => void moveToFolder(preset)}
                         onDuplicate={() => void duplicate(preset)}
                         onExport={() => downloadBlob(new Blob([serializePepPreset(preset)], { type: "application/json" }), `${preset.name}.pepreset`)}
                         onExportOriginal={preset.source?.originalFileId ? () => void exportOriginal(preset) : undefined}
@@ -189,7 +200,7 @@ export function PresetPanel() {
         </div>
       </div>
       {importing && <PresetImportDialog onClose={() => setImporting(false)} />}
-      {creating && doc && <CreatePresetDialog settings={doc.settings} onClose={() => setCreating(false)} />}
+      {creating && doc && <CreatePresetDialog settings={doc.settings} folders={[...new Set(presets.map((p) => p.group))].sort()} onClose={() => setCreating(false)} />}
       {reportFor?.compatibility && (
         <Dialog title={`Compatibility: ${reportFor.name}`} onClose={() => setReportFor(null)}>
           <CompatibilityReport report={reportFor.compatibility} />
@@ -199,9 +210,15 @@ export function PresetPanel() {
   );
 }
 
+/**
+ * The "More actions" menu of a preset. It works with the keyboard as well: it opens with focus on
+ * its first item; arrows, Home and End move, Escape or Tab close it and focus returns to the
+ * button. An item closes the menu (focus back on the button) before its action runs.
+ */
 function PresetMenu(props: {
   preset: Preset;
   onRename(): void;
+  onMoveToFolder(): void;
   onDuplicate(): void;
   onExport(): void;
   onExportOriginal?: () => void;
@@ -209,13 +226,45 @@ function PresetMenu(props: {
   onDelete(): void;
 }) {
   const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const onPointerDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node) && !buttonRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const focus = (i: number) => items[(i + items.length) % items.length]?.focus();
+    if (e.key === "ArrowDown") focus(at + 1);
+    else if (e.key === "ArrowUp") focus(at - 1);
+    else if (e.key === "Home") focus(0);
+    else if (e.key === "End") focus(items.length - 1);
+    else if (e.key === "Escape" || e.key === "Tab") close();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const item = (label: string, action?: () => void) =>
     action && (
       <button
         type="button"
-        className="block w-full px-3 py-1 text-left text-xs hover:bg-panel-3"
+        role="menuitem"
+        tabIndex={-1}
+        className="block w-full px-3 py-1 text-left text-xs outline-none hover:bg-panel-3 focus:bg-panel-3"
         onClick={() => {
-          setOpen(false);
+          close();
           action();
         }}
       >
@@ -224,10 +273,25 @@ function PresetMenu(props: {
     );
   return (
     <span className="relative">
-      <IconButton icon="more" size={12} label={`More actions for ${props.preset.name}`} onClick={() => setOpen(!open)} />
+      <IconButton
+        ref={buttonRef}
+        icon="more"
+        size={12}
+        label={`More actions for ${props.preset.name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      />
       {open && (
-        <div className="absolute right-0 z-30 mt-1 w-44 rounded border border-line bg-panel py-1 shadow-xl" onMouseLeave={() => setOpen(false)}>
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`Actions for ${props.preset.name}`}
+          className="absolute right-0 z-30 mt-1 w-44 rounded border border-line bg-panel py-1 shadow-xl"
+          onKeyDown={onKeyDown}
+        >
           {item("Rename", props.onRename)}
+          {item("Move to folder…", props.onMoveToFolder)}
           {item("Duplicate", props.onDuplicate)}
           {item("Export as .pepreset", props.onExport)}
           {item("Download original file", props.onExportOriginal)}
@@ -240,9 +304,10 @@ function PresetMenu(props: {
 }
 
 /** Saves the chosen setting groups of the current photo as a new preset. */
-function CreatePresetDialog({ settings, onClose }: { settings: DevelopSettings; onClose(): void }) {
+function CreatePresetDialog({ settings, folders, onClose }: { settings: DevelopSettings; folders: string[]; onClose(): void }) {
   const savePreset = useCatalog((s) => s.savePreset);
   const [name, setName] = useState("");
+  const [folder, setFolder] = useState("User Presets");
   const [category, setCategory] = useState<Preset["category"]>("User");
   // Geometry and crop are photo-specific, so they are off by default (as in Lightroom).
   const [groups, setGroups] = useState<SettingsGroupId[]>(SETTINGS_GROUPS.map((g) => g.id).filter((id) => !PHOTO_SPECIFIC_GROUPS.includes(id)));
@@ -264,7 +329,7 @@ function CreatePresetDialog({ settings, onClose }: { settings: DevelopSettings; 
     await savePreset({
       id: createId(),
       name: name.trim(),
-      group: "User Presets",
+      group: folder.trim() || "User Presets",
       category,
       favorite: false,
       createdAt: now,
@@ -291,6 +356,12 @@ function CreatePresetDialog({ settings, onClose }: { settings: DevelopSettings; 
     >
       <div className="space-y-3 text-xs">
         <input className="input" placeholder="Preset name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Preset name" autoFocus />
+        <input className="input" placeholder="Folder" value={folder} onChange={(e) => setFolder(e.target.value)} aria-label="Folder" list="preset-folders" />
+        <datalist id="preset-folders">
+          {folders.map((f) => (
+            <option key={f} value={f} />
+          ))}
+        </datalist>
         <select className="input" value={category} onChange={(e) => setCategory(e.target.value as Preset["category"])} aria-label="Category">
           <option value="User">User</option>
           {PRESET_CATEGORIES.map((c) => (
