@@ -115,8 +115,7 @@ export function matchesFilter(photo: Photo, f: PhotoFilter): boolean {
   const m = photo.metadata;
   if (!inRange(m.iso, f.isoMin, f.isoMax)) return false;
   if (!inRange(m.aperture, f.apertureMin, f.apertureMax)) return false;
-  // Exposure times are fractions (1/3 s): a typed "1/3" may differ from the stored value in the last bits.
-  if (!inRange(m.shutter, f.shutterMin && f.shutterMin * (1 - 1e-6), f.shutterMax && f.shutterMax * (1 + 1e-6))) return false;
+  if (!inRange(m.shutter, f.shutterMin && f.shutterMin * (1 - SHUTTER_TOLERANCE), f.shutterMax && f.shutterMax * (1 + SHUTTER_TOLERANCE))) return false;
   if (!inRange(m.focalLength, f.focalMin, f.focalMax)) return false;
   if (!inRange(captureTime(photo), f.dateFrom, f.dateTo)) return false;
   return true;
@@ -185,22 +184,30 @@ function ruleValue(photo: Photo, field: SmartRule["field"], edited: boolean): st
   }
 }
 
+/**
+ * Exposure times are fractions (1/3 s): one typed as "1/3" may differ from the stored value (a
+ * rounded decimal, as some tools write it) in the last digits. Relative tolerance for comparing them.
+ */
+const SHUTTER_TOLERANCE = 1e-6;
+
 export function matchesRule(photo: Photo, rule: SmartRule, edited = false): boolean {
   const actual = ruleValue(photo, rule.field, edited);
   const expected = rule.value;
+  const slack = rule.field === "shutter" && typeof expected === "number" ? expected * SHUTTER_TOLERANCE : 0;
+  const same = (a: unknown, b: unknown) => (typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= slack : a === b);
   switch (rule.op) {
     case "eq":
       return typeof actual === "string" && typeof expected === "string"
         ? actual.toLowerCase() === expected.toLowerCase()
-        : actual === expected;
+        : same(actual, expected);
     case "neq":
       return typeof actual === "string" && typeof expected === "string"
         ? actual.toLowerCase() !== expected.toLowerCase()
-        : actual !== expected;
+        : !same(actual, expected);
     case "gte":
-      return typeof actual === "number" && typeof expected === "number" && actual >= expected;
+      return typeof actual === "number" && typeof expected === "number" && actual >= expected - slack;
     case "lte":
-      return typeof actual === "number" && typeof expected === "number" && actual <= expected;
+      return typeof actual === "number" && typeof expected === "number" && actual <= expected + slack;
     case "contains":
       return String(actual ?? "").toLowerCase().includes(String(expected).toLowerCase());
     case "notContains":

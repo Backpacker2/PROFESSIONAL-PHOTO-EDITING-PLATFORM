@@ -220,3 +220,95 @@ test("exports a 16-bit Adobe RGB TIFF of an edited photo from Develop, with a wa
   const mean = (s: Uint16Array) => s.reduce((sum, v) => sum + v, 0) / s.length;
   expect(mean(b.samples)).toBeGreaterThan(mean(c.samples) * 1.1);
 });
+
+test("exports into a chosen folder: one file per photo, no download, existing names kept", async ({ page }) => {
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+  await page.keyboard.press("Control+a");
+  // The folder picker answers with a folder of the browser's private file system (a real
+  // FileSystemDirectoryHandle); the first call is cancelled, as when the user closes the picker.
+  await page.evaluate(() => {
+    let calls = 0;
+    (window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker = async () => {
+      if (calls++ === 0) throw new DOMException("The user aborted a request.", "AbortError");
+      return (await navigator.storage.getDirectory()).getDirectoryHandle("export-e2e", { create: true });
+    };
+  });
+  const folder = () =>
+    page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("export-e2e", { create: true });
+      const files: { name: string; size: number; jpeg: boolean }[] = [];
+      for await (const handle of (dir as unknown as { values(): AsyncIterable<FileSystemFileHandle> }).values()) {
+        const file = await handle.getFile();
+        const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+        files.push({ name: handle.name, size: file.size, jpeg: head[0] === 0xff && head[1] === 0xd8 });
+      }
+      return files.sort((a, b) => a.name.localeCompare(b.name));
+    });
+  let downloads = 0;
+  page.on("download", () => downloads++);
+
+  const exportToFolder = async () => {
+    await page.keyboard.press("Control+Shift+E");
+    const dialog = page.getByRole("dialog", { name: /^Export/ });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Full size JPEG (sRGB)" }).click();
+    await dialog.getByRole("radio", { name: "Choose folder…" }).click();
+    await dialog.getByTestId("start-export").click();
+    return dialog;
+  };
+
+  // Cancelling the picker keeps the dialog open and starts nothing.
+  const dialog = await exportToFolder();
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId("export-job")).toHaveCount(0);
+  await dialog.getByTestId("start-export").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("export-job").first()).toHaveAttribute("data-status", "done", { timeout: 60_000 });
+  const first = await folder();
+  expect(first.map((f) => f.name)).toEqual(["gradient-a.jpg", "gradient-b.jpg"]);
+  expect(first.every((f) => f.jpeg && f.size > 1000)).toBe(true);
+
+  // A second export into the same folder adds files beside the first ones.
+  await page.getByTestId("export-queue").getByRole("button", { name: "Dismiss" }).first().click();
+  await exportToFolder();
+  await expect(page.getByTestId("export-job").first()).toHaveAttribute("data-status", "done", { timeout: 60_000 });
+  const second = await folder();
+  expect(second.map((f) => f.name)).toEqual(["gradient-a-2.jpg", "gradient-a.jpg", "gradient-b-2.jpg", "gradient-b.jpg"]);
+  expect(second.find((f) => f.name === "gradient-a.jpg")!.size).toBe(first[0].size);
+  expect(downloads).toBe(0);
+});
+
+test("a photo that cannot be written is listed with its error; the others are still exported", async ({ page }) => {
+  await importFiles(page, [JPEG_A, JPEG_B]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+  await page.keyboard.press("Control+a");
+  // A folder that refuses to create one of the files (as a read-only or full disk would).
+  await page.evaluate(() => {
+    (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("export-e2e-errors", { create: true });
+      return {
+        name: dir.name,
+        getFileHandle: (name: string, options?: { create?: boolean }) => {
+          if (options?.create && name.startsWith("gradient-b")) return Promise.reject(new DOMException("The disk is full.", "QuotaExceededError"));
+          return dir.getFileHandle(name, options);
+        },
+      };
+    };
+  });
+  await page.keyboard.press("Control+Shift+E");
+  const dialog = page.getByRole("dialog", { name: /^Export/ });
+  await dialog.getByRole("button", { name: "Full size JPEG (sRGB)" }).click();
+  await dialog.getByRole("radio", { name: "Choose folder…" }).click();
+  await dialog.getByTestId("start-export").click();
+  const job = page.getByTestId("export-job").first();
+  await expect(job).toHaveAttribute("data-status", "done", { timeout: 60_000 });
+  await expect(job.getByRole("listitem")).toHaveText(["gradient-b.jpg: The disk is full."]);
+  const written = await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("export-e2e-errors");
+    const names: string[] = [];
+    for await (const handle of (dir as unknown as { values(): AsyncIterable<FileSystemFileHandle> }).values()) names.push(handle.name);
+    return names;
+  });
+  expect(written).toEqual(["gradient-a.jpg"]);
+});

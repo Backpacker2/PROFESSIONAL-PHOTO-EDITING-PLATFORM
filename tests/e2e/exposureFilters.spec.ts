@@ -49,6 +49,8 @@ test("the filter bar filters by lens, ISO, aperture, shutter speed and focal len
   await expect.poll(names).toEqual(["night.jpg", "tele.jpg"]);
   await page.getByLabel("ISO to").fill("3200");
   await expect.poll(names).toEqual(["tele.jpg"]);
+  // A range is one filter, whichever of its ends are set.
+  await expect(page.getByRole("button", { name: "Fewer filters (1)" })).toBeVisible();
   await page.getByLabel("ISO from").fill("");
   await page.getByLabel("ISO to").fill("");
 

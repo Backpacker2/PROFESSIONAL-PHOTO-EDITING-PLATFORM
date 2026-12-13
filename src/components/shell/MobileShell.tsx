@@ -9,6 +9,7 @@ import { useWorkflows } from "@/state/workflowStore";
 import { DevelopPanel } from "../develop/DevelopPanel";
 import { HistoryPanel } from "../develop/HistoryPanel";
 import { Viewport } from "../develop/Viewport";
+import { FilterBar, filterActive } from "../library/FilterBar";
 import { InfoPanel } from "../library/InfoPanel";
 import { PhotoGrid } from "../library/PhotoGrid";
 import { SourcesPanel } from "../library/SourcesPanel";
@@ -20,7 +21,7 @@ import { exportSelection } from "./photoActions";
 import { Icon, type IconName } from "../ui/Icon";
 import type { ShellProps } from "./AppShell";
 
-type Sheet = "sources" | "info" | "adjust" | "presets" | "history" | null;
+type Sheet = "sources" | "filter" | "info" | "adjust" | "presets" | "history" | null;
 
 /**
  * Phone layout: full-screen photo area, a bottom navigation bar and slide-up panels.
@@ -37,6 +38,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
   const undo = useDevelop((s) => s.undo);
   const redo = useDevelop((s) => s.redo);
   const [sheet, setSheet] = useState<Sheet>(null);
+  const filtered = useView((s) => filterActive(s.filter));
   const develop = activeModule === "develop";
 
   const tabs: Array<{ id: string; icon: IconName; label: string; onClick(): void; active: boolean; disabled?: boolean }> = develop
@@ -72,6 +74,12 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
               <span className="text-xs text-faint" data-testid="photo-count">
                 {photos.length} photo{photos.length === 1 ? "" : "s"}
               </span>
+              <IconButton
+                icon="search"
+                label={filtered ? "Search and filter (filters on)" : "Search and filter"}
+                active={sheet === "filter" || filtered}
+                onClick={() => setSheet(sheet === "filter" ? null : "filter")}
+              />
               <IconButton icon="export" label="Export" disabled={!activeId} onClick={exportSelection} />
               <IconButton icon="wand" label="Workflows" onClick={() => useWorkflows.getState().openDialog()} />
               <CloudButton />
@@ -83,7 +91,9 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
           {develop ? (
             <Viewport onSwipe={onStep} />
           ) : photos.length === 0 ? (
-            <div className="flex h-full items-center justify-center p-6 text-center text-sm text-dim">No photos here yet. Tap Import to add photos.</div>
+            <div className="flex h-full items-center justify-center p-6 text-center text-sm text-dim">
+              {filtered ? "No photos match the filters." : "No photos here yet. Tap Import to add photos."}
+            </div>
           ) : (
             <PhotoGrid photos={photos} stackSizes={stackSizes} onOpen={onOpen} />
           )}
@@ -99,6 +109,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
                   <span className="h-1 w-10 rounded-full bg-line-strong" />
                 </div>
                 {sheet === "sources" && <SourcesPanel />}
+                {sheet === "filter" && <FilterBar count={null} />}
                 {sheet === "info" && <InfoPanel photo={active} selection={selection} />}
                 {sheet === "adjust" && <DevelopPanel />}
                 {sheet === "presets" && <PresetPanel />}

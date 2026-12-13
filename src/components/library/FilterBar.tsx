@@ -18,11 +18,16 @@ const SORTS: ReadonlyArray<{ value: SortKey; label: string }> = [
   { value: "fileSize", label: "File size" },
 ];
 
-/** Filters of the "More filters" row. */
-const EXPOSURE_KEYS = ["lens", "isoMin", "isoMax", "apertureMin", "apertureMax", "shutterMin", "shutterMax", "focalMin", "focalMax"] as const satisfies ReadonlyArray<keyof PhotoFilter>;
+/** Filters of the "More filters" row, each with the fields it sets (a range: both ends). */
+const EXPOSURE_FILTERS = [["lens"], ["isoMin", "isoMax"], ["apertureMin", "apertureMax"], ["shutterMin", "shutterMax"], ["focalMin", "focalMax"]] as const satisfies ReadonlyArray<
+  ReadonlyArray<keyof PhotoFilter>
+>;
 
-/** Search box, attribute filters, sort order and thumbnail size for the library. */
-export function FilterBar({ count }: { count: number }) {
+/**
+ * Search box, attribute filters, sort order and thumbnail size for the library. `count`: the
+ * number of photos shown, or null where the layout shows it elsewhere (the phone's header).
+ */
+export function FilterBar({ count }: { count: number | null }) {
   const filter = useView((s) => s.filter);
   const setFilter = useView((s) => s.setFilter);
   const clearFilter = useView((s) => s.clearFilter);
@@ -31,13 +36,13 @@ export function FilterBar({ count }: { count: number }) {
   const setSort = useView((s) => s.setSort);
   const gridSize = useView((s) => s.gridSize);
   const setGridSize = useView((s) => s.setGridSize);
-  const active = Object.values(filter).some((v) => v !== undefined && v !== "");
+  const active = filterActive(filter);
   const labelling = useLabeling();
   const photos = useCatalog((s) => s.photos);
   const cameras = useMemo(() => cameraNames(photos), [photos]);
   const lenses = useMemo(() => lensNames(photos), [photos]);
   const [more, setMore] = useState(false);
-  const exposureCount = EXPOSURE_KEYS.filter((k) => filter[k] !== undefined && filter[k] !== "").length;
+  const exposureCount = EXPOSURE_FILTERS.filter((keys) => keys.some((k) => filter[k] !== undefined && filter[k] !== "")).length;
 
   return (
     <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5 text-xs">
@@ -156,9 +161,11 @@ export function FilterBar({ count }: { count: number }) {
           </span>
         )
       )}
-      <span className={`whitespace-nowrap text-dim ${labelling.error || labelling.remaining > 0 ? "" : "ml-auto"}`} data-testid="photo-count">
-        {count} photo{count === 1 ? "" : "s"}
-      </span>
+      {count !== null && (
+        <span className={`whitespace-nowrap text-dim ${labelling.error || labelling.remaining > 0 ? "" : "ml-auto"}`} data-testid="photo-count">
+          {count} photo{count === 1 ? "" : "s"}
+        </span>
+      )}
       <select className="input w-36 shrink-0" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
         {SORTS.map((s) => (
           <option key={s.value} value={s.value}>
@@ -249,4 +256,9 @@ function ShutterInput({ label, placeholder, value, onChange }: { label: string; 
       }}
     />
   );
+}
+
+/** True when any filter of the filter bar is set. */
+export function filterActive(filter: PhotoFilter): boolean {
+  return Object.values(filter).some((v) => v !== undefined && v !== "");
 }

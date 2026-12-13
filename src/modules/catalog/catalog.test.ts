@@ -201,6 +201,12 @@ describe("filtering and sorting", () => {
     expect(names({ shutterMin: parseShutter("1/500"), shutterMax: parseShutter("1/3") })).toEqual(["wide.jpg", "wide2.jpg", "tele.jpg"]);
     expect(names({ shutterMin: parseShutter("1/60") })).toEqual(["wide2.jpg", "tele.jpg", "night.jpg"]);
     expect(names({ shutterMin: parseShutter("1/3") })).toEqual(["wide2.jpg", "night.jpg"]);
+    // Smart collection rules compare shutter speeds the same way.
+    const rule = (op: "eq" | "neq" | "gte" | "lte") => shots.filter((p) => matchesSmartCollection(p, [{ field: "shutter", op, value: parseShutter("1/3")! }], "all")).map((p) => p.fileName);
+    expect(rule("gte")).toEqual(["wide2.jpg", "night.jpg"]);
+    expect(rule("lte")).toEqual(["wide.jpg", "wide2.jpg", "tele.jpg"]);
+    expect(rule("eq")).toEqual(["wide2.jpg"]);
+    expect(rule("neq")).toEqual(["wide.jpg", "tele.jpg", "night.jpg"]);
     // Photos without the value are left out of a range.
     expect(names({ focalMin: 30 })).toEqual(["wide2.jpg", "tele.jpg"]);
     expect(names({ focalMax: 1000 })).toEqual(["wide.jpg", "wide2.jpg", "tele.jpg"]);

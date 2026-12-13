@@ -7,6 +7,33 @@ test("mobile: import, edit in a slide-up panel and swipe between photos", async 
   await importFiles(page, [JPEG_A, JPEG_B], page.getByTestId("tab-import"));
   await expect(page.getByTestId("photo-count")).toHaveText("2 photos");
 
+  // Search and filters open in a panel of their own; the header shows the count and that filters are on.
+  await page.getByRole("button", { name: "Search and filter" }).tap();
+  const sheet = page.getByTestId("mobile-sheet");
+  await sheet.getByTestId("search").fill("gradient-b");
+  await expect(page.getByTestId("photo-count")).toHaveText("1 photo");
+  await expect(page.locator("[data-photo-id]")).toHaveCount(1);
+  // The lens and exposure filters wrap onto lines of their own; nothing sticks out sideways.
+  await sheet.getByRole("button", { name: "More filters" }).tap();
+  await expect(sheet.getByRole("group", { name: "Lens and exposure filters" })).toBeVisible();
+  const overflow = await page.evaluate(() => {
+    const out: string[] = [];
+    if (document.documentElement.scrollWidth > window.innerWidth) out.push("page");
+    for (const el of document.querySelectorAll('[data-testid="mobile-sheet"] *')) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && (r.right > window.innerWidth + 0.5 || r.left < -0.5)) out.push(el.getAttribute("aria-label") ?? el.tagName);
+    }
+    return out;
+  });
+  expect(overflow).toEqual([]);
+  await page.getByRole("button", { name: "Close panel" }).click({ position: { x: 10, y: 10 } });
+  await expect(page.getByRole("button", { name: "Search and filter (filters on)" })).toBeVisible();
+  await page.getByRole("button", { name: "Search and filter (filters on)" }).tap();
+  await sheet.getByRole("button", { name: "Clear filters" }).tap();
+  await expect(page.getByTestId("photo-count")).toHaveText("2 photos");
+  await page.getByRole("button", { name: "Close panel" }).click({ position: { x: 10, y: 10 } });
+  await expect(page.getByRole("button", { name: "Search and filter", exact: true })).toBeVisible();
+
   await page.locator("[data-photo-id]").first().tap();
   await page.getByTestId("tab-edit").tap();
   await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
