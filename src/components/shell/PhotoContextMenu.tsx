@@ -28,12 +28,17 @@ export function PhotoContextMenu({ children }: { children: React.ReactNode }) {
     if (!menu) return;
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const close = () => setMenu(null);
+    // A key the menu does not handle (Tab, a shortcut) closes it and gives focus back first.
+    const closeByKey = () => {
+      returnFocus.current?.focus();
+      setMenu(null);
+    };
     window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", close);
+    window.addEventListener("keydown", closeByKey);
     window.addEventListener("blur", close);
     return () => {
       window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", close);
+      window.removeEventListener("keydown", closeByKey);
       window.removeEventListener("blur", close);
     };
   }, [menu]);
@@ -78,6 +83,8 @@ export function PhotoContextMenu({ children }: { children: React.ReactNode }) {
       // pointerdown would close the menu before the click lands; stop it here.
       onPointerDown={(e) => e.stopPropagation()}
       onClick={() => {
+        // Focus goes back before the action runs, so a dialog it opens can take focus itself.
+        returnFocus.current?.focus();
         setMenu(null);
         void action();
       }}

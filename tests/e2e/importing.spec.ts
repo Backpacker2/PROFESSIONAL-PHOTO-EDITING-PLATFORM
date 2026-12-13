@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readFileSync } from "node:fs";
@@ -52,19 +52,23 @@ test("dropping files on the app opens the import dialog with them selected", asy
 
 test("choosing a folder imports the photos in it and its subfolders and ignores other files", async ({ page }) => {
   const root = await mkdtemp(path.join(tmpdir(), "import-folder-"));
-  const shoot = path.join(root, "shoot");
-  await mkdir(path.join(shoot, "day 2"), { recursive: true });
-  await copyFile(JPEG_A, path.join(shoot, "a.jpg"));
-  await copyFile(JPEG_B, path.join(shoot, "day 2", "b.jpg"));
-  await writeFile(path.join(shoot, "notes.txt"), "not a photo");
+  try {
+    const shoot = path.join(root, "shoot");
+    await mkdir(path.join(shoot, "day 2"), { recursive: true });
+    await copyFile(JPEG_A, path.join(shoot, "a.jpg"));
+    await copyFile(JPEG_B, path.join(shoot, "day 2", "b.jpg"));
+    await writeFile(path.join(shoot, "notes.txt"), "not a photo");
 
-  await page.getByTestId("open-import").click();
-  await page.locator("input[type=file][webkitdirectory]").setInputFiles(shoot);
-  await expect(page.getByTestId("import-selection")).toContainText("2 photos selected · 1 other files ignored");
-  await page.getByTestId("start-import").click();
-  await expect(page.getByTestId("import-report")).toContainText("2 imported", { timeout: 60_000 });
-  await page.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByTestId("photo-count")).toHaveText("2 photos");
+    await page.getByTestId("open-import").click();
+    await page.locator("input[type=file][webkitdirectory]").setInputFiles(shoot);
+    await expect(page.getByTestId("import-selection")).toContainText("2 photos selected · 1 other files ignored");
+    await page.getByTestId("start-import").click();
+    await expect(page.getByTestId("import-report")).toContainText("2 imported", { timeout: 60_000 });
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByTestId("photo-count")).toHaveText("2 photos");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("shows which file is being imported while an import runs", async ({ page }) => {
@@ -73,8 +77,9 @@ test("shows which file is being imported while an import runs", async ({ page })
   await page.getByTestId("import-file-input").setInputFiles([CR2, JPEG_A]);
   await page.getByTestId("start-import").click();
 
+  // Checked while the RAW file is still being read, before the report replaces the dialog.
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
   const status = page.getByRole("dialog").getByRole("status");
   await expect(status).toContainText(`Importing 1 of 2 — ${path.basename(CR2)}`);
-  await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
   await expect(page.getByTestId("import-report")).toContainText("2 imported", { timeout: 120_000 });
 });

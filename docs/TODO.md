@@ -13,8 +13,8 @@ Only tick a box when the feature works and has a test.
 - [x] Dark design system (colours, typography, slider, panel, buttons, icons)
 - [x] Desktop shell: top bar, left panel, centre view, right panel, filmstrip, collapsible + resizable panels (e2e)
 - [~] Mobile shell: full-screen preview, bottom nav, slide-up panels, swipe — e2e tested on Pixel 7; pinch-zoom implemented but not covered by a test
-- [x] Catalog in IndexedDB (photos, albums, folders, collections, smart collections) — data layer tested; folders/trash UI, albums (create, add, rename, delete) and smart collections (create, edit rules, any/all) e2e tested
-- [x] Ratings, colour labels, pick/reject, favourites, stacks — all in the UI; ratings/flags/labels and stack/unstack (context menu, kept after reload) e2e tested
+- [x] Catalog in IndexedDB (photos, albums, folders, collections, smart collections) — data layer tested; folders/trash UI, albums (create, add, rename, delete) and smart collections (create, edit rules, any/all) e2e tested; collections share the album code and have no e2e of their own
+- [x] Ratings, colour labels, pick/reject, favourites, stacks — all in the UI; ratings/flags/labels and stack/unstack (context menu, kept after reload) e2e tested; favourites unit tested only
 - [~] Grid, list, loupe, compare views (e2e); browser full-screen (F) built but not covered by a test
 - [~] Search/sort/filter — text search (name, camera, lens, keywords), rating, flag, label and type filters in the filter bar (search + rating e2e tested); camera, lens, ISO, aperture and focal length through smart collections (unit tested, not e2e); capture date and shutter filters not in the UI yet
 
