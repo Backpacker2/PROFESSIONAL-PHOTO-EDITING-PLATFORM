@@ -199,3 +199,38 @@ test("stacks: group photos into a stack shown as one tile, then unstack", async 
   await expect(tiles(page)).toHaveCount(2);
   await expect(page.getByRole("img", { name: /Stack of/ })).toHaveCount(0);
 });
+
+test("the filter bar filters by camera and by the days photos were taken", async ({ page }) => {
+  // Model A: 15 June 2024, Model B: 16 June 2024.
+  const count = page.getByTestId("photo-count");
+  const names = () => tiles(page).locator("img").evaluateAll((imgs) => imgs.map((i) => (i as HTMLImageElement).alt).sort());
+  const camera = page.getByLabel("Camera", { exact: true });
+  await expect(camera.locator("option")).toHaveText(["Any camera", "TestCam Model A", "TestCam Model B"]);
+  await camera.selectOption("TestCam Model A");
+  await expect(count).toHaveText("1 photo");
+  await expect.poll(names).toEqual(["gradient-a.jpg"]);
+  await camera.selectOption("");
+  await expect(count).toHaveText("2 photos");
+
+  // Days are included: from 16 June keeps B (taken at 09:05 that day), until 15 June keeps A.
+  const from = page.getByLabel("Taken on or after");
+  const until = page.getByLabel("Taken on or before");
+  await from.fill("2024-06-16");
+  await expect(count).toHaveText("1 photo");
+  await expect.poll(names).toEqual(["gradient-b.jpg"]);
+  await from.fill("");
+  await until.fill("2024-06-15");
+  await expect(count).toHaveText("1 photo");
+  await expect.poll(names).toEqual(["gradient-a.jpg"]);
+  await from.fill("2024-06-15");
+  await until.fill("2024-06-16");
+  await expect(count).toHaveText("2 photos");
+  // Combined with the camera; Clear filters resets every field.
+  await camera.selectOption("TestCam Model B");
+  await expect.poll(names).toEqual(["gradient-b.jpg"]);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(count).toHaveText("2 photos");
+  await expect(camera).toHaveValue("");
+  await expect(from).toHaveValue("");
+  await expect(until).toHaveValue("");
+});

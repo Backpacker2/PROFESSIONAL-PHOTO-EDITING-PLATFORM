@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createId } from "@/lib/id";
 import { addSnapshot, canRedo, commitEdit, createEditDocument, goToHistory, MAX_HISTORY, redo, restoreSnapshot, undo } from "@/modules/develop/editDocument";
 import { openCatalog, type CatalogDb } from "./db";
-import { collapseStacks, dateRuleDay, dateRuleValue, formatShutter, matchesFilter, matchesSmartCollection, parseShutter, sortPhotos } from "./query";
+import { cameraNames, collapseStacks, dateRuleDay, dateRuleValue, formatShutter, matchesFilter, matchesSmartCollection, parseShutter, sortPhotos } from "./query";
 import {
   addPhoto,
   addToAlbum,
@@ -174,12 +174,46 @@ describe("filtering and sorting", () => {
     expect(names({ minRating: 3 })).toEqual(["a.jpg", "c.arw"]);
     expect(names({ flag: "pick" })).toEqual(["a.jpg"]);
     expect(names({ kinds: ["raw"] })).toEqual(["b.cr3", "c.arw"]);
-    expect(names({ camera: "ilce-7m4" })).toEqual(["c.arw"]);
+    expect(names({ camera: "sony ilce-7m4" })).toEqual(["c.arw"]);
+    expect(names({ camera: "ilce-7m4" })).toEqual([]); // the whole name, not a part of it
     expect(names({ isoMin: 500, isoMax: 1000 })).toEqual(["c.arw"]);
     expect(names({ text: "85mm sony" })).toEqual(["c.arw"]);
     expect(names({ colorLabel: "red" })).toEqual(["c.arw"]);
     expect(names({ trash: true })).toEqual(["d.jpg"]);
   });
+
+  it("filters by camera name exactly and by capture day, both days included", () => {
+    // A time zone far from UTC, so a real instant and the wall-clock encoding differ in date.
+    const zone = process.env.TZ;
+    process.env.TZ = "Pacific/Kiritimati"; // UTC+14
+    try {
+      filtersByCameraAndDay();
+    } finally {
+      process.env.TZ = zone;
+      if (zone === undefined) delete process.env.TZ;
+    }
+  });
+  function filtersByCameraAndDay() {
+    const day = (d: string, h = 0) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)), h);
+    const shots = [
+      photo({ fileName: "1.cr2", metadata: { make: "Canon", model: "Canon EOS 5D", captureDate: day("2024-06-15", 23) } }),
+      photo({ fileName: "2.cr2", metadata: { make: "Canon", model: "Canon EOS 5D Mark II", captureDate: day("2024-06-16") } }),
+      photo({ fileName: "3.cr2", metadata: { make: "Canon", model: "Canon EOS 5D", captureDate: day("2024-06-17", 23) + 59 * 60_000 } }),
+      photo({ fileName: "4.cr2", metadata: { make: "Canon", model: "Canon EOS 5D", captureDate: day("2024-06-18") } }),
+      photo({ fileName: "5.jpg", metadata: {}, importedAt: new Date(2024, 5, 16, 0, 30).getTime() }),
+      photo({ fileName: "6.cr2", metadata: { make: "NIKON CORPORATION", model: "NIKON D850" }, deletedAt: 1 }),
+    ];
+    const names = (f: Parameters<typeof matchesFilter>[1]) => shots.filter((p) => matchesFilter(p, f)).map((p) => p.fileName);
+    expect(cameraNames(shots)).toEqual(["Canon EOS 5D", "Canon EOS 5D Mark II"]);
+    expect(names({ camera: "Canon EOS 5D" })).toEqual(["1.cr2", "3.cr2", "4.cr2"]);
+    const from = dateRuleValue("2024-06-16", "gte");
+    const to = dateRuleValue("2024-06-17", "lte");
+    // 5.jpg has no capture date: its import counts, as the local time (00:30 on the 16th; as an
+    // instant it is still the 15th in UTC).
+    expect(names({ dateFrom: from, dateTo: to })).toEqual(["2.cr2", "3.cr2", "5.jpg"]);
+    expect(names({ dateFrom: from })).toEqual(["2.cr2", "3.cr2", "4.cr2", "5.jpg"]);
+    expect(names({ dateTo: to, camera: "canon eos 5d" })).toEqual(["1.cr2", "3.cr2"]);
+  }
 
   it("sorts by capture date and rating", () => {
     expect(sortPhotos(photos.slice(0, 3), "captureDate").map((p) => p.fileName)).toEqual(["b.cr3", "c.arw", "a.jpg"]);

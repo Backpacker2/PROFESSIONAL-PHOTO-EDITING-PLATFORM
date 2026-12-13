@@ -16,6 +16,7 @@ export interface PhotoFilter {
   flag?: PickFlag | "unflagged";
   colorLabel?: ColorLabel;
   favorite?: boolean;
+  /** Camera name as cameraName gives it (whole name, any case). */
   camera?: string;
   lens?: string;
   isoMin?: number;
@@ -26,6 +27,7 @@ export interface PhotoFilter {
   shutterMax?: number;
   focalMin?: number;
   focalMax?: number;
+  /** Capture time range in the capture-date encoding (src/lib/time.ts), both ends included. */
   dateFrom?: number;
   dateTo?: number;
   /** Include photos that are in the trash (default: only non-deleted). */
@@ -56,6 +58,25 @@ function searchableText(photo: Photo): string {
     .toLowerCase();
 }
 
+/**
+ * When a photo was taken, in the capture-date encoding (wall clock as UTC); photos without a
+ * capture date count from their import, whose time is a real instant and is re-encoded.
+ */
+export function captureTime(photo: Photo): number | undefined {
+  return photo.metadata.captureDate ?? localFieldsAsUtc(new Date(photo.importedAt));
+}
+
+/** The camera names of `photos`, sorted, each once (photos without camera data left out). */
+export function cameraNames(photos: readonly Photo[]): string[] {
+  const names = new Map<string, string>();
+  for (const p of photos) {
+    if (p.deletedAt) continue;
+    const name = cameraName(p);
+    if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
 function inRange(value: number | undefined, min?: number, max?: number): boolean {
   if (min === undefined && max === undefined) return true;
   if (value === undefined) return false;
@@ -78,14 +99,14 @@ export function matchesFilter(photo: Photo, f: PhotoFilter): boolean {
   }
   if (f.colorLabel !== undefined && photo.colorLabel !== f.colorLabel) return false;
   if (f.favorite !== undefined && photo.favorite !== f.favorite) return false;
-  if (f.camera && !cameraName(photo).toLowerCase().includes(f.camera.toLowerCase())) return false;
+  if (f.camera && cameraName(photo).toLowerCase() !== f.camera.toLowerCase()) return false;
   if (f.lens && !(photo.metadata.lens ?? "").toLowerCase().includes(f.lens.toLowerCase())) return false;
   const m = photo.metadata;
   if (!inRange(m.iso, f.isoMin, f.isoMax)) return false;
   if (!inRange(m.aperture, f.apertureMin, f.apertureMax)) return false;
   if (!inRange(m.shutter, f.shutterMin, f.shutterMax)) return false;
   if (!inRange(m.focalLength, f.focalMin, f.focalMax)) return false;
-  if (!inRange(m.captureDate ?? photo.importedAt, f.dateFrom, f.dateTo)) return false;
+  if (!inRange(captureTime(photo), f.dateFrom, f.dateTo)) return false;
   return true;
 }
 
@@ -142,8 +163,7 @@ function ruleValue(photo: Photo, field: SmartRule["field"], edited: boolean): st
     case "focalLength":
       return m.focalLength;
     case "captureDate":
-      // Same encoding as capture dates (wall clock as UTC): importedAt is a real instant.
-      return m.captureDate ?? localFieldsAsUtc(new Date(photo.importedAt));
+      return captureTime(photo);
     case "keyword":
       return [...(m.keywords ?? []), ...(photo.aiLabels ?? [])].join("\n");
     case "folder":

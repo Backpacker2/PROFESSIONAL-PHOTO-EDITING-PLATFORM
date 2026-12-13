@@ -1,7 +1,9 @@
 "use client";
 
-import type { SortKey } from "@/modules/catalog";
+import { useMemo } from "react";
+import { cameraNames, dateRuleDay, dateRuleValue, type SortKey } from "@/modules/catalog";
 import type { ColorLabel } from "@/modules/catalog";
+import { useCatalog } from "@/state/catalogStore";
 import { useLabeling } from "@/state/labeling";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
@@ -28,6 +30,8 @@ export function FilterBar({ count }: { count: number }) {
   const setGridSize = useView((s) => s.setGridSize);
   const active = Object.values(filter).some((v) => v !== undefined && v !== "");
   const labelling = useLabeling();
+  const photos = useCatalog((s) => s.photos);
+  const cameras = useMemo(() => cameraNames(photos), [photos]);
 
   return (
     <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5 text-xs">
@@ -92,6 +96,40 @@ export function FilterBar({ count }: { count: number }) {
         <option value="tiff">TIFF</option>
         <option value="webp">WebP</option>
       </select>
+      <select
+        className="input w-40 shrink-0"
+        aria-label="Camera"
+        value={filter.camera ?? ""}
+        onChange={(e) => setFilter({ camera: e.target.value || undefined })}
+      >
+        <option value="">Any camera</option>
+        {/* A chosen camera stays listed even when no photo of it is left (the filter shows 0). */}
+        {[...cameras, ...(filter.camera && !cameras.some((c) => c.toLowerCase() === filter.camera!.toLowerCase()) ? [filter.camera] : [])].map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+      <label className="flex shrink-0 items-center gap-1 text-dim">
+        Taken
+        <input
+          type="date"
+          className="input w-32"
+          aria-label="Taken on or after"
+          value={filter.dateFrom !== undefined ? dateRuleDay(filter.dateFrom) : ""}
+          max={filter.dateTo !== undefined ? dateRuleDay(filter.dateTo) : undefined}
+          onChange={(e) => setFilter({ dateFrom: dateRuleValue(e.target.value, "gte") })}
+        />
+        –
+        <input
+          type="date"
+          className="input w-32"
+          aria-label="Taken on or before"
+          value={filter.dateTo !== undefined ? dateRuleDay(filter.dateTo) : ""}
+          min={filter.dateFrom !== undefined ? dateRuleDay(filter.dateFrom) : undefined}
+          onChange={(e) => setFilter({ dateTo: dateRuleValue(e.target.value, "lte") })}
+        />
+      </label>
       {active && (
         <button type="button" className="text-accent hover:underline" onClick={clearFilter}>
           Clear filters
