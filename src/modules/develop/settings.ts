@@ -8,6 +8,7 @@
 
 import { sanitizeMasks, type Mask } from "./masks";
 import { sanitizeRetouch, type RetouchSpot } from "./retouch";
+import { sanitizePointColors, type PointColor } from "./pointColor";
 
 export const COLOR_BANDS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"] as const;
 export type ColorBand = (typeof COLOR_BANDS)[number];
@@ -95,6 +96,8 @@ export interface DevelopSettings {
   };
 
   colorMixer: Record<ColorBand, HslAdjustment>;
+  /** Point Color swatches (at most MAX_POINT_COLORS), applied after the Color Mixer. */
+  pointColors: PointColor[];
 
   blackAndWhite: {
     enabled: boolean;
@@ -282,6 +285,7 @@ export function defaultSettings(): DevelopSettings {
     },
     color: { vibrance: 0, saturation: 0 },
     colorMixer: bandRecord(() => ({ hue: 0, saturation: 0, luminance: 0 })),
+    pointColors: [],
     blackAndWhite: { enabled: false, mix: bandRecord(() => 0) },
     colorGrading: {
       shadows: { hue: 0, saturation: 0, luminance: 0 },
@@ -559,11 +563,13 @@ export const MAX_CURVE_POINTS = 1024;
  */
 export function sanitizeSettingsPatch(input: unknown): DeepPartial<DevelopSettings> {
   const out = (sanitizeAgainst(input, defaultSettings()) as DeepPartial<DevelopSettings> | undefined) ?? {};
-  // Masks and retouch spots are lists of objects, not curves: they have their own validation.
+  // Masks, retouch spots and point colours are lists of objects, not curves: they have their own validation.
   delete out.masks;
   delete out.retouch;
+  delete out.pointColors;
   if (input && typeof input === "object" && Object.hasOwn(input, "masks")) out.masks = sanitizeMasks((input as { masks: unknown }).masks);
   if (input && typeof input === "object" && Object.hasOwn(input, "retouch")) out.retouch = sanitizeRetouch((input as { retouch: unknown }).retouch);
+  if (input && typeof input === "object" && Object.hasOwn(input, "pointColors")) out.pointColors = sanitizePointColors((input as { pointColors: unknown }).pointColors);
   // Strings are only type-checked above; the background's choices are checked against their lists.
   const bg = out.background;
   if (bg) {
@@ -638,7 +644,7 @@ export const SETTINGS_GROUPS = [
   { id: "light", label: "Light", paths: ["light"] },
   { id: "toneCurve", label: "Tone Curve", paths: ["toneCurve"] },
   { id: "color", label: "Color", paths: ["color"] },
-  { id: "colorMixer", label: "Color Mixer", paths: ["colorMixer", "blackAndWhite"] },
+  { id: "colorMixer", label: "Color Mixer", paths: ["colorMixer", "pointColors", "blackAndWhite"] },
   { id: "colorGrading", label: "Color Grading", paths: ["colorGrading"] },
   { id: "effects", label: "Effects", paths: ["effects"] },
   { id: "creative", label: "Creative", paths: ["creative"] },

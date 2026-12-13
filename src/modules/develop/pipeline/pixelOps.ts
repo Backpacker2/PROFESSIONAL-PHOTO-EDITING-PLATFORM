@@ -1,5 +1,6 @@
 import { decode, encode, hsvToRgb, luma, rgbToHsv, smoothstep, type Vec3 } from "../color";
 import { MASTER_DOMAIN, sampleLut } from "../toneLut";
+import { applyPointColors } from "../pointColor";
 import { grainNoise } from "./noise";
 import { BAND_HUES, type GradeParams, type RenderParams } from "./params";
 
@@ -116,6 +117,10 @@ export function colorStage(input: Vec3, clarityBlur: number, textureBlur: number
       const s2 = Math.min(1, Math.max(0, s * sf));
       const v2 = Math.max(0, v * (1 + lf * 0.6 * satWeight * Math.min(1, s * 2)));
       rgb = hsvToRgb(h + dh * satWeight, s2, v2);
+    }
+    if (p.pointColors.length > 0) {
+      const [ph, ps, pv] = applyPointColors(rgbToHsv(rgb[0], rgb[1], rgb[2]), p.pointColors);
+      rgb = hsvToRgb(ph, ps, pv);
     }
     if (p.saturation !== 0 || p.vibrance !== 0) {
       const y = luma(rgb[0], rgb[1], rgb[2]);

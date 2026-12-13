@@ -13,6 +13,7 @@ import { ColorWheel } from "./ColorWheel";
 import { Histogram } from "./Histogram";
 import { HealingSection } from "./HealingPanel";
 import { MaskingSection } from "./MaskPanel";
+import { PointColorPanel } from "./PointColorPanel";
 import { BackgroundSection } from "./BackgroundPanel";
 import { SuggestionsSection } from "./SuggestionsPanel";
 import { CreativeSection } from "./CreativePanel";
@@ -202,6 +203,7 @@ export function ColorMixerSection() {
               track={mode === "hue" ? TRACKS.hue(band) : undefined}
             />
           ))}
+      {!bw && <PointColorPanel />}
     </Section>
   );
 }

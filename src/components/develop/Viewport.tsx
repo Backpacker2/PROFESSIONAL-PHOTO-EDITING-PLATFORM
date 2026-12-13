@@ -18,10 +18,12 @@ import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
 import { CropOverlay } from "./CropOverlay";
 import { MaskOverlay } from "./MaskOverlay";
+import { PickOverlay } from "./PickOverlay";
 import { RetouchOverlay } from "./RetouchOverlay";
 import { SplitDivider } from "./SplitDivider";
 import { useRetouchEdit } from "@/state/retouchEditStore";
 import { useCropEdit } from "@/state/cropEditStore";
+import { addPointColor, usePointColorEdit } from "@/state/pointColorEditStore";
 
 /** Delay after the last edit before the histogram is recomputed. */
 const HISTOGRAM_DELAY_MS = 120;
@@ -81,6 +83,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   /** Parameters of the frame on screen (mask handles are drawn in its coordinates). */
   const [frame, setFrame] = useState<{ params: RenderParams; srcSize: [number, number] } | null>(null);
   const spotTool = useRetouchEdit((s) => s.active);
+  const pickingPoint = usePointColorEdit((s) => s.picking);
+  const cancelPick = useCallback(() => usePointColorEdit.getState().setPicking(false), []);
   const showBefore = useView((s) => s.showBefore);
   const setShowBefore = useView((s) => s.setShowBefore);
   const splitView = useView((s) => s.splitView);
@@ -447,6 +451,19 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
               if (!pixels || ox < 0 || oy < 0 || ox >= pixels.width || oy >= pixels.height) return null;
               const i = (oy * pixels.width + ox) * 4;
               return [pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]];
+            }}
+          />
+        )}
+        {status === "ready" && !message && frame && pickingPoint && (
+          <PickOverlay
+            outSize={[frame.params.outWidth, frame.params.outHeight]}
+            rect={{ left, top, width, height }}
+            onCancel={cancelPick}
+            onPick={(ox, oy) => {
+              const pixels = renderer.current ? readCleanPixels(renderer.current) : null;
+              if (!pixels || ox >= pixels.width || oy >= pixels.height) return cancelPick();
+              const i = (oy * pixels.width + ox) * 4;
+              void addPointColor([pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]]);
             }}
           />
         )}

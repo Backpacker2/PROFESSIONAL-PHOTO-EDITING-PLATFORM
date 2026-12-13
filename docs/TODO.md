@@ -36,7 +36,7 @@ Only tick a box when the feature works and has a test.
 - [x] Tone curve: parametric + point curve (RGB, R, G, B)
 - [x] Colour: white balance (temp/tint), vibrance, saturation
 - [~] Auto white balance, auto tone, auto lateral CA — algorithms unit tested; Auto tone button e2e tested; Auto WB mode and auto CA toggle in the panel but not covered by e2e
-- [~] Colour mixer (HSL, 8 bands), B&W mix, point colour — point colour pending
+- [x] Colour mixer (HSL, 8 bands), B&W mix, point colour — Point Color: up to 8 colours picked on the photo, each with hue/saturation/luminance shift and range, same maths on CPU and GPU (unit tested; e2e: only the picked colour changes, and the GPU preview, the CPU fallback and the export agree). Lightroom presets' PointColors are not converted
 - [x] Colour grading (shadows/midtones/highlights/global, blending, balance)
 - [x] Effects: texture, clarity, dehaze, vignette, grain
 - [x] Detail: sharpening (amount, radius, detail, masking), luminance & colour NR

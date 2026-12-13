@@ -7,6 +7,7 @@ import { buildRenderParams, type RenderContext } from "./pipeline/params";
 import { renderCpu } from "./pipeline/cpuRenderer";
 import { grainNoise } from "./pipeline/noise";
 import { defaultSettings, defaultSettingsFor, type DevelopSettings } from "./settings";
+import { newPointColor, pickedToWorkingHsv } from "./pointColor";
 import { buildToneLut, LUT_SIZE, MASTER_DOMAIN, sampleLut } from "./toneLut";
 
 /** A deterministic test photo: horizontal grey ramp, colour patches and a gradient. */
@@ -196,6 +197,29 @@ describe("CPU pipeline", () => {
     expect(after[0]).toBeGreaterThan(before[0] + 5);
     // Green patch untouched.
     expect(pixel(bytes, img.width, 24, 20)).toEqual(pixel(base, img.width, 24, 20));
+  });
+
+  it("changes only the picked colour with Point Color", () => {
+    const { bytes: base } = render(img);
+    const red = [5, 20] as const;
+    const picked = pixel(base, img.width, ...red) as [number, number, number];
+    const swatch = { ...newPointColor("p1", pickedToWorkingHsv(picked)), hueShift: 100, luminanceShift: -50 };
+    const { bytes } = render(img, (s) => (s.pointColors = [swatch]));
+    const after = pixel(bytes, img.width, ...red);
+    // Red hue +30° moves towards orange: green rises; luminance -50 darkens red.
+    expect(after[1]).toBeGreaterThan(picked[1] + 10);
+    expect(after[0]).toBeLessThan(picked[0] - 10);
+    // Green, blue and skin patches and the grey ramp stay exactly as they were.
+    for (const [x, y] of [
+      [24, 20],
+      [40, 20],
+      [5, 5],
+      [60, 5],
+    ] as const) {
+      expect(pixel(bytes, img.width, x, y)).toEqual(pixel(base, img.width, x, y));
+    }
+    // A swatch that shifts nothing costs nothing: the render is identical.
+    expect(render(img, (s) => (s.pointColors = [{ ...swatch, hueShift: 0, luminanceShift: 0 }])).bytes).toEqual(base);
   });
 
   it("warms the image with Temperature", () => {

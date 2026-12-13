@@ -215,7 +215,7 @@ const KNOWN_UNSUPPORTED: Record<string, { level: SupportLevel; note: string }> =
   RetouchInfo: { level: "unsupported", note: "Spot-removal data is photo-specific and is not applied from presets." },
   RetouchAreas: { level: "unsupported", note: "Spot-removal data is photo-specific and is not applied from presets." },
   RedEyeInfo: { level: "unsupported", note: "Red-eye data is photo-specific and is not applied from presets." },
-  PointColors: { level: "unsupported", note: "Point Color is not available yet." },
+  PointColors: { level: "unsupported", note: "Point Color exists here, but Lightroom's stored swatch values are not mapped to it; pick the colours again." },
   MaskGroupBasedCorrections: { level: "unsupported", note: "Local adjustment masks are kept but not applied yet." },
   GradientBasedCorrections: { level: "unsupported", note: "Linear gradient masks are kept but not applied yet." },
   CircularGradientBasedCorrections: { level: "unsupported", note: "Radial gradient masks are kept but not applied yet." },

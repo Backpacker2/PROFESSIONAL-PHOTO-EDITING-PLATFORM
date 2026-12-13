@@ -17,6 +17,7 @@ import { resolveEffectiveSettings } from "../profiles";
 import { COLOR_BANDS, type DevelopSettings, type GradeWheel } from "../settings";
 import { buildToneLut } from "../toneLut";
 import type { RetouchSpot } from "../retouch";
+import { MAX_POINT_COLORS, pointColorActive, type PointColor } from "../pointColor";
 import { BACKGROUND_MODE_IDS } from "./background";
 import { hueChroma, hueColor } from "./creative";
 import { aiComponentParams, buildMaskParams, type ComponentParams, type MaskRenderParams } from "./maskOps";
@@ -105,6 +106,8 @@ export interface RenderParams {
   hslSat: Float32Array;
   hslLum: Float32Array;
   hslActive: boolean;
+  /** Point Color swatches that change something (at most MAX_POINT_COLORS), in order. */
+  pointColors: PointColor[];
   bwEnabled: boolean;
   bwMix: Float32Array;
   gradeShadows: GradeParams;
@@ -356,6 +359,7 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     hslSat,
     hslLum,
     hslActive,
+    pointColors: s.pointColors.filter(pointColorActive).slice(0, MAX_POINT_COLORS),
     bwEnabled: s.blackAndWhite.enabled,
     bwMix,
     gradeShadows: gradeParams(g.shadows, 0.3),

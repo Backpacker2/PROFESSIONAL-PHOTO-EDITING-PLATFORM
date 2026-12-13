@@ -9,6 +9,7 @@ import { OVERLAY_COLOR, OVERLAY_STRENGTH } from "../pipeline/maskOps";
 import type { RenderParams } from "../pipeline/params";
 import { RetouchPatcher } from "../pipeline/retouchOps";
 import { LUT_SIZE } from "../toneLut";
+import { MAX_POINT_COLORS, POINT_HUE_REACH, pointColorWidths, type PointColor } from "../pointColor";
 import {
   BACKGROUND_DOWNSAMPLE_SHADER,
   BACKGROUND_SHADER,
@@ -215,6 +216,8 @@ export class GlRenderer {
         u_hslHue: p.hslHue,
         u_hslSat: p.hslSat,
         u_hslLum: p.hslLum,
+        u_pointCount: p.pointColors.length,
+        u_point: packPointColors(p.pointColors),
         u_bw: p.bwEnabled,
         u_bwMix: p.bwMix,
         u_saturation: p.saturation,
@@ -697,4 +700,17 @@ export class GlRenderer {
 /** Matrix from encoded working values to a display space, exported for UI code. */
 export function displayMatrix(space: ColorSpaceId): Mat3 {
   return conversionMatrix("rec2020", space);
+}
+
+/** The Point Color swatches as the color shader reads them: 9 floats each, 8 swatches. */
+export function packPointColors(swatches: readonly PointColor[]): Float32Array {
+  const out = new Float32Array(MAX_POINT_COLORS * 9);
+  swatches.slice(0, MAX_POINT_COLORS).forEach((sw, i) => {
+    const widths = pointColorWidths(sw.range);
+    out.set(
+      [sw.hue, sw.saturation, sw.value, widths.hue, widths.saturation, widths.value, (sw.hueShift / 100) * POINT_HUE_REACH, sw.saturationShift / 100, sw.luminanceShift / 100],
+      i * 9,
+    );
+  });
+  return out;
 }

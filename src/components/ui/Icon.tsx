@@ -43,6 +43,7 @@ const PATHS = {
   close: "M6 6l12 12M18 6 6 18",
   check: "m5 12 5 5 9-10",
   crop: "M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",
+  eyedropper: "m15 4 5 5-2 2-5-5zM13 7l-8 8v4h4l8-8",
   copy: "M8 8h12v12H8zM4 16V4h12",
   paste: "M9 4h6v3H9zM7 5H5v16h14V5h-2",
   image: "M3 5h18v14H3zM8 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 19",

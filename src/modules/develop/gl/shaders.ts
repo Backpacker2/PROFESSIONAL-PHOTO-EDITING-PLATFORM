@@ -293,6 +293,11 @@ uniform bool u_hslActive;
 uniform float u_hslHue[8];
 uniform float u_hslSat[8];
 uniform float u_hslLum[8];
+// Point Color: 9 floats per swatch (see packPointColors in glRenderer.ts): picked hue,
+// saturation, value; hue, saturation and value widths; hue shift (degrees), saturation and
+// luminance shift (-1..1).
+uniform int u_pointCount;
+uniform float u_point[72];
 uniform bool u_bw;
 uniform float u_bwMix[8];
 uniform float u_saturation;
@@ -307,6 +312,24 @@ uniform float u_gradeWidth;
 uniform float u_shadowTint;
 
 const float BAND_HUES[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0);
+
+/** Mirrors applyPointColors in pointColor.ts. */
+vec3 applyPointColors(vec3 hsv) {
+  for (int i = 0; i < 8; i++) {
+    if (i >= u_pointCount) break;
+    int o = i * 9;
+    float dh = abs(mod(hsv.x - u_point[o] + 540.0, 360.0) - 180.0);
+    float wh = 1.0 - smoothstep1(u_point[o + 3] * 0.5, u_point[o + 3], dh);
+    float ws = 1.0 - smoothstep1(u_point[o + 4] * 0.5, u_point[o + 4], abs(hsv.y - u_point[o + 1]));
+    float wv = 1.0 - smoothstep1(u_point[o + 5] * 0.5, u_point[o + 5], abs(hsv.z - u_point[o + 2]));
+    float w = wh * ws * wv * smoothstep1(0.03, 0.1, hsv.y);
+    hsv.x += w * u_point[o + 6];
+    hsv.y = clamp(hsv.y * (1.0 + w * u_point[o + 7]), 0.0, 1.0);
+    hsv.z = max(0.0, hsv.z * (1.0 + w * u_point[o + 8] * 0.6));
+  }
+  hsv.x = mod(hsv.x, 360.0);
+  return hsv;
+}
 
 vec3 rgbToHsv(vec3 c) {
   float mx = max(c.r, max(c.g, c.b));
@@ -389,6 +412,10 @@ void main() {
       float s2 = clamp(hsv.y * sf, 0.0, 1.0);
       float v2 = max(0.0, hsv.z * (1.0 + lf * 0.6 * satWeight * min(1.0, hsv.y * 2.0)));
       rgb = hsvToRgb(hsv.x + dh * satWeight, s2, v2);
+    }
+    if (u_pointCount > 0) {
+      vec3 p = applyPointColors(rgbToHsv(rgb));
+      rgb = hsvToRgb(p.x, p.y, p.z);
     }
     if (u_saturation != 0.0 || u_vibrance != 0.0) {
       float y = luma(rgb);

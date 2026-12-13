@@ -2,6 +2,7 @@ import { createId } from "@/lib/id";
 import { deepEqual } from "@/lib/deepEqual";
 import { sanitizeMasks } from "./masks";
 import { sanitizeRetouch } from "./retouch";
+import { sanitizePointColors } from "./pointColor";
 import { cloneSettings, defaultSettings, defaultSettingsFor, mergeSettings, sanitizeSettingsPatch, type DevelopSettings } from "./settings";
 
 /**
@@ -109,13 +110,14 @@ export function migrateEditDocument(data: unknown): EditDocument {
     throw new Error("Not a pep-edit document.");
   }
   if (doc.version > EDIT_VERSION) throw new Error(`Edit document version ${doc.version} is newer than this app.`);
-  // Documents saved before masks, spot removal, creative looks and background replacement existed
+  // Documents saved before masks, spot removal, point colour, creative looks and background replacement existed
   // lack them; stored lists and values are validated (missing values get their defaults, which
   // change nothing).
   const withMasks = (s: DevelopSettings | undefined) => {
     if (!s) return;
     s.masks = sanitizeMasks(s.masks);
     s.retouch = sanitizeRetouch(s.retouch);
+    s.pointColors = sanitizePointColors(s.pointColors);
     s.creative = mergeSettings(defaultSettings(), { creative: sanitizeSettingsPatch({ creative: s.creative }).creative ?? {} }).creative;
     s.background = mergeSettings(defaultSettings(), { background: sanitizeSettingsPatch({ background: s.background }).background ?? {} }).background;
   };
