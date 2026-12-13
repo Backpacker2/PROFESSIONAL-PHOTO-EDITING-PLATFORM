@@ -10,7 +10,7 @@ import {
   PANEL_IDS,
   sectionsOf,
   type Workspace,
-} from "@/modules/workspace/workspaces";
+} from "@/modules/workspace";
 import { usePanels } from "./panelStore";
 import { useView } from "./viewStore";
 

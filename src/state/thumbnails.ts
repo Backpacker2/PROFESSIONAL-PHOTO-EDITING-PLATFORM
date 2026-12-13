@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { getPreviews, putPreviews } from "@/modules/catalog/repository";
-import { isEdited, type EditDocument } from "@/modules/develop/editDocument";
-import { THUMBNAIL_SIZE, PREVIEW_SIZE } from "@/modules/import/decode";
+import { getPreviews, putPreviews } from "@/modules/catalog";
+import { isEdited, type EditDocument } from "@/modules/develop";
+import { THUMBNAIL_SIZE, PREVIEW_SIZE } from "@/modules/import";
 import { getDb } from "./db";
 
 /**

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it } from "vitest";
-import { getOriginal, putPreviews } from "@/modules/catalog/repository";
-import type { Photo } from "@/modules/catalog/types";
+import { getOriginal, putPreviews } from "@/modules/catalog";
+import type { Photo } from "@/modules/catalog";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { loadOriginal, setOriginalSource } from "./originals";

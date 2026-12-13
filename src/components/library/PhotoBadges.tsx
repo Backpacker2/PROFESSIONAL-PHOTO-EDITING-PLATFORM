@@ -1,4 +1,4 @@
-import type { ColorLabel, Photo } from "@/modules/catalog/types";
+import type { ColorLabel, Photo } from "@/modules/catalog";
 import { Icon } from "../ui/Icon";
 
 export const LABEL_COLORS: Record<Exclude<ColorLabel, null>, string> = {

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { PanelId } from "@/modules/workspace/workspaces";
+import type { PanelId } from "@/modules/workspace";
 import { useCatalog } from "@/state/catalogStore";
 import { useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";

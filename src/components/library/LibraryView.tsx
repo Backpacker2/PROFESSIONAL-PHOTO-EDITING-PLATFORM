@@ -1,6 +1,6 @@
 "use client";
 
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { useView, type LibraryView as ViewMode } from "@/state/viewStore";
 import { PhotoContextMenu } from "../shell/PhotoContextMenu";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import type { Projection } from "@/modules/panorama/stitch";
+import type { Projection } from "@/modules/panorama";
 import { useCatalog } from "@/state/catalogStore";
 import { PANORAMA_FRAME_SIZE, mergeToPanorama, panoramaSelectionProblem } from "@/state/panoramaMerge";
 import { Button } from "../ui/Button";

@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { importPresetFiles, type PresetImportItem } from "@/modules/presets/import";
-import { PRESET_CATEGORIES, type Preset } from "@/modules/presets/types";
+import { importPresetFiles, type PresetImportItem } from "@/modules/presets";
+import { PRESET_CATEGORIES, type Preset } from "@/modules/presets";
 import { useCatalog } from "@/state/catalogStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

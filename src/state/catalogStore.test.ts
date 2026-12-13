@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it, vi } from "vitest";
 import { createId } from "@/lib/id";
-import { addPhoto } from "@/modules/catalog/repository";
-import type { Photo } from "@/modules/catalog/types";
+import { addPhoto } from "@/modules/catalog";
+import type { Photo } from "@/modules/catalog";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 

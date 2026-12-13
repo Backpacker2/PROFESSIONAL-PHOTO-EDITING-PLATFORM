@@ -2,8 +2,8 @@
 
 import { create } from "zustand";
 import { createId } from "@/lib/id";
-import { COMPONENT_LABELS, newComponent, newMask, type ComponentMode, type ComponentType, type Mask, type MaskComponent } from "@/modules/develop/masks";
-import { cloneSettings } from "@/modules/develop/settings";
+import { COMPONENT_LABELS, newComponent, newMask, type ComponentMode, type ComponentType, type Mask, type MaskComponent } from "@/modules/develop";
+import { cloneSettings } from "@/modules/develop";
 import { useDevelop } from "./developStore";
 
 /** Brush tool settings (not part of the edit until a stroke is painted). */

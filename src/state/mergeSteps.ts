@@ -1,9 +1,9 @@
 "use client";
 
 import { loadOriginal } from "./originals";
-import type { Photo } from "@/modules/catalog/types";
-import type { FloatImage } from "@/modules/develop/pipeline/image";
-import { decodeForDevelop } from "@/modules/import/decode";
+import type { Photo } from "@/modules/catalog";
+import type { FloatImage } from "@/modules/develop";
+import { decodeForDevelop } from "@/modules/import";
 import { useCatalog } from "./catalogStore";
 import { useView } from "./viewStore";
 

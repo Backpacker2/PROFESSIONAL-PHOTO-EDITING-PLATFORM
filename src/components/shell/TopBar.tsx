@@ -1,10 +1,10 @@
 "use client";
 
-import { canRedo, canUndo } from "@/modules/develop/editDocument";
+import { canRedo, canUndo } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
 import { useState } from "react";
-import { BUILT_IN_WORKSPACES, visiblePanels } from "@/modules/workspace/workspaces";
+import { BUILT_IN_WORKSPACES, visiblePanels } from "@/modules/workspace";
 import { useActiveWorkspace, useWorkspaces } from "@/state/workspaceStore";
 import { useWorkflows } from "@/state/workflowStore";
 import { WorkspaceDialog } from "../workspace/WorkspaceDialog";

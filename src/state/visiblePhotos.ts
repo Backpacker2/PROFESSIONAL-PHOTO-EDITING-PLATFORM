@@ -1,5 +1,5 @@
-import { collapseStacks, matchesFilter, matchesSmartCollection, sortPhotos, type PhotoFilter, type SortKey } from "@/modules/catalog/query";
-import type { Album, Photo } from "@/modules/catalog/types";
+import { collapseStacks, matchesFilter, matchesSmartCollection, sortPhotos, type PhotoFilter, type SortKey } from "@/modules/catalog";
+import type { Album, Photo } from "@/modules/catalog";
 import type { Source } from "./viewStore";
 
 /** "Recently added" covers the last seven days of imports. */

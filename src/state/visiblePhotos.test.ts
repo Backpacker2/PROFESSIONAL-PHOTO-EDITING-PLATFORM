@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Album, Photo } from "@/modules/catalog/types";
+import type { Album, Photo } from "@/modules/catalog";
 import { folderTree, visiblePhotos } from "./visiblePhotos";
 
 function photo(id: string, patch: Partial<Photo> = {}): Photo {

@@ -3,8 +3,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createId } from "@/lib/id";
-import { applyKeywordChange } from "@/modules/catalog/keywords";
-import { BUILT_IN_EXPORT_PRESETS } from "@/modules/export/settings";
+import { applyKeywordChange } from "@/modules/catalog";
+import { BUILT_IN_EXPORT_PRESETS } from "@/modules/export";
 import {
   BUILT_IN_WORKFLOWS,
   describeStep,
@@ -13,7 +13,7 @@ import {
   STEP_TYPES,
   type Workflow,
   type WorkflowStep,
-} from "@/modules/workflow/workflows";
+} from "@/modules/workflow";
 import { useCatalog } from "./catalogStore";
 import { applyPresetToPhotos } from "./developStore";
 import { useExport } from "./exportStore";

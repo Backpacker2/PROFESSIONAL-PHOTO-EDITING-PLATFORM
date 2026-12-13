@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { create } from "zustand";
-import { planRename, RENAME_TEMPLATES } from "@/modules/catalog/rename";
+import { planRename, RENAME_TEMPLATES } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

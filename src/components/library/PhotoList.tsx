@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useRef } from "react";
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { visibleRange } from "@/lib/virtual";
-import { cameraName } from "@/modules/catalog/query";
+import { cameraName } from "@/modules/catalog";
 import { useView } from "@/state/viewStore";
 import { exposureSummary, formatBytes, formatCaptureDate } from "../format";
 import { useScrollViewport } from "../ui/useScrollViewport";
@@ -37,7 +37,11 @@ export function PhotoList({ photos, onOpen }: { photos: Photo[]; onOpen(photo: P
           </tr>
         </thead>
         <tbody>
-          {first > 0 && <tr aria-hidden style={{ height: first * ROW_HEIGHT }} />}
+          {first > 0 && (
+            <tr aria-hidden style={{ height: first * ROW_HEIGHT }}>
+              <td colSpan={COLUMNS.length} />
+            </tr>
+          )}
           {photos.slice(first, last + 1).map((p) => (
             <tr
               key={p.id}
@@ -58,7 +62,11 @@ export function PhotoList({ photos, onOpen }: { photos: Photo[]; onOpen(photo: P
               <td className="px-3 py-1.5 text-dim">{formatBytes(p.fileSize)}</td>
             </tr>
           ))}
-          {last < photos.length - 1 && <tr aria-hidden style={{ height: (photos.length - 1 - last) * ROW_HEIGHT }} />}
+          {last < photos.length - 1 && (
+            <tr aria-hidden style={{ height: (photos.length - 1 - last) * ROW_HEIGHT }}>
+              <td colSpan={COLUMNS.length} />
+            </tr>
+          )}
         </tbody>
       </table>
     </div>

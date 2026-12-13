@@ -2,11 +2,11 @@
 
 import { useMemo, useState } from "react";
 import { createId } from "@/lib/id";
-import { getPresetFile } from "@/modules/catalog/repository";
-import { cloneSettings, getPath, leafPaths, PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS, type DeepPartial, type DevelopSettings, type SettingsGroupId } from "@/modules/develop/settings";
-import { applyPreset } from "@/modules/presets/apply";
-import { serializePepPreset } from "@/modules/presets/pepFormat";
-import { PRESET_CATEGORIES, type Preset } from "@/modules/presets/types";
+import { getPresetFile } from "@/modules/catalog";
+import { cloneSettings, getPath, leafPaths, PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS, type DeepPartial, type DevelopSettings, type SettingsGroupId } from "@/modules/develop";
+import { applyPreset } from "@/modules/presets";
+import { serializePepPreset } from "@/modules/presets";
+import { PRESET_CATEGORIES, type Preset } from "@/modules/presets";
 import { useCatalog } from "@/state/catalogStore";
 import { getDb } from "@/state/db";
 import { useDevelop } from "@/state/developStore";

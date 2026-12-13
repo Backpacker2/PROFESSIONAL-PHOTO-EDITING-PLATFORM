@@ -1,5 +1,5 @@
-import { formatShutter } from "@/modules/catalog/query";
-import type { Photo } from "@/modules/catalog/types";
+import { formatShutter } from "@/modules/catalog";
+import type { Photo } from "@/modules/catalog";
 
 /** Capture dates are wall-clock times encoded as UTC, so they are always formatted in UTC. */
 export function formatCaptureDate(time?: number): string {

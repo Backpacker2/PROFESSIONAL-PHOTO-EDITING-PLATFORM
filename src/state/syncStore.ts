@@ -2,17 +2,17 @@
 
 import { create } from "zustand";
 import type { Session } from "@supabase/supabase-js";
-import { cloudClient, cloudConfig } from "@/modules/sync/cloud";
-import { AccountMismatchError, switchAccount, syncAs, type SyncAccount, type SyncReport } from "@/modules/sync/engine";
-import { idbLocal } from "@/modules/sync/idbLocal";
-import { idbOriginals } from "@/modules/sync/idbOriginals";
-import { idbPreviews } from "@/modules/sync/idbPreviews";
-import { syncOriginals, type OriginalsRemote, type OriginalsReport } from "@/modules/sync/originals";
-import { syncPreviews, type PreviewsReport } from "@/modules/sync/previews";
-import { signedInOnly } from "@/modules/sync/signedIn";
-import { supabaseOriginals } from "@/modules/sync/supabaseOriginals";
-import { supabasePreviews } from "@/modules/sync/supabasePreviews";
-import { supabaseRemote } from "@/modules/sync/supabaseRemote";
+import { cloudClient, cloudConfig } from "@/modules/sync";
+import { AccountMismatchError, switchAccount, syncAs, type SyncAccount, type SyncReport } from "@/modules/sync";
+import { idbLocal } from "@/modules/sync";
+import { idbOriginals } from "@/modules/sync";
+import { idbPreviews } from "@/modules/sync";
+import { syncOriginals, type OriginalsRemote, type OriginalsReport } from "@/modules/sync";
+import { syncPreviews, type PreviewsReport } from "@/modules/sync";
+import { signedInOnly } from "@/modules/sync";
+import { supabaseOriginals } from "@/modules/sync";
+import { supabasePreviews } from "@/modules/sync";
+import { supabaseRemote } from "@/modules/sync";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { useDevelop } from "./developStore";

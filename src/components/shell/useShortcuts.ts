@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { Photo } from "@/modules/catalog/types";
-import { PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS } from "@/modules/develop/settings";
+import type { Photo } from "@/modules/catalog";
+import { PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS } from "@/modules/develop";
 import { pasteSettings, useDevelop } from "@/state/developStore";
-import { comboFromEvent, commandFor, type ShortcutId } from "@/modules/shortcuts/keymap";
+import { comboFromEvent, commandFor, type ShortcutId } from "@/modules/shortcuts";
 import { useShortcutMap } from "@/state/shortcutStore";
 import { useView } from "@/state/viewStore";
 import { exportSelection, mergeSelectionToHdr, mergeSelectionToPanorama, renameSelection, setFlag, setLabel, setRating, trashOrRestore, virtualCopy } from "./photoActions";

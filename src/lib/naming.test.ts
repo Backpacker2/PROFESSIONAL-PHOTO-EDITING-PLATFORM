@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyNamingTemplate, sanitizeFileName, uniqueNames } from "./naming";
-import { expandFolder } from "@/modules/import/importPhotos";
+import { expandFolder } from "@/modules/import";
 
 describe("naming templates", () => {
   const ctx = { fileName: "IMG_0042.CR3", sequence: 7, captureDate: Date.UTC(2024, 5, 9, 14, 3, 5), camera: "Canon EOS R5" };

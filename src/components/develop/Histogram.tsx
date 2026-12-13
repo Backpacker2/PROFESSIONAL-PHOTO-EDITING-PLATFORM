@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { Histogram as HistogramData } from "@/modules/develop/histogram";
+import type { Histogram as HistogramData } from "@/modules/develop";
 
 /**
  * RGB histogram (additive overlay like Lightroom) with clipping indicators.

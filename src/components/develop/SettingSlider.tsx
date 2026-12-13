@@ -1,7 +1,7 @@
 "use client";
 
-import { developsAsRaw } from "@/modules/catalog/types";
-import { defaultSettingsFor, getPath, RANGES } from "@/modules/develop/settings";
+import { developsAsRaw } from "@/modules/catalog";
+import { defaultSettingsFor, getPath, RANGES } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { Slider } from "../ui/Slider";
 

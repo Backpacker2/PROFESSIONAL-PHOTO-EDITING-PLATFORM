@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import { cloudClient } from "@/modules/sync/cloud";
+import { cloudClient } from "@/modules/sync";
 
 /**
  * The signed-in account's plan, the plans on sale and the way to buy or manage one: the server's

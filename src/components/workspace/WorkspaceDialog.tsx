@@ -13,7 +13,7 @@ import {
   type Column,
   type PanelId,
   type Workspace,
-} from "@/modules/workspace/workspaces";
+} from "@/modules/workspace";
 import { captureLayout, useActiveWorkspace, useWorkspaces } from "@/state/workspaceStore";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

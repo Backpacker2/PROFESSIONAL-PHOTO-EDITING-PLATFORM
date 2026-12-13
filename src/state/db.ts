@@ -1,4 +1,4 @@
-import { openCatalog, type CatalogDb } from "@/modules/catalog/db";
+import { openCatalog, type CatalogDb } from "@/modules/catalog";
 
 /** The app's single catalog connection, opened lazily in the browser. */
 let connection: Promise<CatalogDb> | null = null;

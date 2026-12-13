@@ -1,6 +1,6 @@
 "use client";
 
-import { hasSource, SPOT_LABELS, type SpotKind } from "@/modules/develop/retouch";
+import { hasSource, SPOT_LABELS, type SpotKind } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import {
   changeSpots,

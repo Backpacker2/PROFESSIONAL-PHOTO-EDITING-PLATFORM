@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { createId } from "@/lib/id";
-import type { Album, SmartRule } from "@/modules/catalog/types";
+import type { Album, SmartRule } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { useView, type Source } from "@/state/viewStore";
 import { folderTree, RECENT_WINDOW_MS } from "@/state/visiblePhotos";

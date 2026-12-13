@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type DragEvent } from "react";
-import type { ImportOptions } from "@/modules/import/importPhotos";
+import type { ImportOptions } from "@/modules/import";
 import { useCatalog } from "@/state/catalogStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

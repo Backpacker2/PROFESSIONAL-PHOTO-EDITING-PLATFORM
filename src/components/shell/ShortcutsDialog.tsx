@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { comboFromEvent, formatCombo, SHORTCUT_ACTIONS, SHORTCUT_IDS, type ShortcutId } from "@/modules/shortcuts/keymap";
+import { comboFromEvent, formatCombo, SHORTCUT_ACTIONS, SHORTCUT_IDS, type ShortcutId } from "@/modules/shortcuts";
 import { useShortcutMap } from "@/state/shortcutStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";

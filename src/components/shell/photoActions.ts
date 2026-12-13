@@ -1,4 +1,4 @@
-import type { ColorLabel, PickFlag } from "@/modules/catalog/types";
+import type { ColorLabel, PickFlag } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { useExport } from "@/state/exportStore";
 import { useHdrDialog } from "@/state/hdrMerge";

@@ -1,7 +1,7 @@
 "use client";
 
-import type { SortKey } from "@/modules/catalog/query";
-import type { ColorLabel } from "@/modules/catalog/types";
+import type { SortKey } from "@/modules/catalog";
+import type { ColorLabel } from "@/modules/catalog";
 import { useLabeling } from "@/state/labeling";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";

@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { assignCombo, removeCombo, resetCommandCombos, resolveKeymap, sanitizeOverrides, type Keymap, type KeymapOverrides, type ShortcutId } from "@/modules/shortcuts/keymap";
+import { assignCombo, removeCombo, resetCommandCombos, resolveKeymap, sanitizeOverrides, type Keymap, type KeymapOverrides, type ShortcutId } from "@/modules/shortcuts";
 
 /** The user's keyboard shortcut changes (stored in the browser). */
 interface ShortcutState {

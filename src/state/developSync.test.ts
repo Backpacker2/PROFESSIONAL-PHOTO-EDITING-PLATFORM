@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getEdit, putEdit } from "@/modules/catalog/repository";
-import type { Photo } from "@/modules/catalog/types";
-import { commitEdit, createEditDocument, type EditDocument } from "@/modules/develop/editDocument";
-import { cloneSettings } from "@/modules/develop/settings";
+import { getEdit, putEdit } from "@/modules/catalog";
+import type { Photo } from "@/modules/catalog";
+import { commitEdit, createEditDocument, type EditDocument } from "@/modules/develop";
+import { cloneSettings } from "@/modules/develop";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { SYNCED_SNAPSHOT_NAME, pasteSettings, useDevelop } from "./developStore";

@@ -1,11 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { OUTPUT_SPACES, type OutputSpace } from "@/modules/export/icc";
-import { METADATA_MODES, type MetadataMode } from "@/modules/export/metadata";
-import { exportFileName } from "@/modules/export/exportPhoto";
-import type { OutputSharpening } from "@/modules/export/output";
-import type { ResizeMode } from "@/modules/export/resize";
+import { OUTPUT_SPACES, type OutputSpace } from "@/modules/export";
+import { METADATA_MODES, type MetadataMode } from "@/modules/export";
+import { exportFileName } from "@/modules/export";
+import type { OutputSharpening } from "@/modules/export";
+import type { ResizeMode } from "@/modules/export";
 import {
   BUILT_IN_EXPORT_PRESETS,
   DEFAULT_EXPORT_SETTINGS,
@@ -14,7 +14,7 @@ import {
   type ExportFormat,
   type ExportSettings,
   type WatermarkPosition,
-} from "@/modules/export/settings";
+} from "@/modules/export";
 import { useCatalog } from "@/state/catalogStore";
 import { canExportToFolder, useExport, type ExportDestination } from "@/state/exportStore";
 import { Button } from "../ui/Button";

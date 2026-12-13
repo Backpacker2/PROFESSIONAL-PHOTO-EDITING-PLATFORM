@@ -1,9 +1,9 @@
 "use client";
 
 import { create } from "zustand";
-import { developsAsRaw, type Photo } from "@/modules/catalog/types";
-import { stitchInWorker } from "@/modules/panorama/panoramaTask";
-import { MAX_PANORAMA_PHOTOS, MIN_PANORAMA_PHOTOS, type PanoramaOptions } from "@/modules/panorama/stitch";
+import { developsAsRaw, type Photo } from "@/modules/catalog";
+import { stitchInWorker } from "@/modules/panorama";
+import { MAX_PANORAMA_PHOTOS, MIN_PANORAMA_PHOTOS, type PanoramaOptions } from "@/modules/panorama";
 import { addMergedPhoto, decodeOriginals, decodeSizeWithin, mergedMetadata } from "./mergeSteps";
 
 /** Longest side each frame is stitched at. */

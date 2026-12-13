@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { scrollToShow, visibleRange } from "@/lib/virtual";
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { useView } from "@/state/viewStore";
 import { useScrollViewport } from "../ui/useScrollViewport";

@@ -1,6 +1,6 @@
 "use client";
 
-import { visiblePanels } from "@/modules/workspace/workspaces";
+import { visiblePanels } from "@/modules/workspace";
 import { useView } from "@/state/viewStore";
 import { useActiveWorkspace } from "@/state/workspaceStore";
 import { Viewport } from "../develop/Viewport";

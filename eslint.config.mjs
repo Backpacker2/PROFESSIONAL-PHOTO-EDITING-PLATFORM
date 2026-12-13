@@ -5,6 +5,16 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // The app's components, state and shared helpers use a module only through its index.ts.
+  {
+    files: ["src/components/**", "src/state/**", "src/lib/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["@/modules/*/*"], message: "Import from the module's index (\"@/modules/<name>\") instead of its files." }] },
+      ],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { scrollToShow, visibleRange } from "@/lib/virtual";
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { usePreviewUrl } from "@/state/thumbnails";
 import { useView } from "@/state/viewStore";
@@ -30,13 +30,19 @@ export function Filmstrip({ photos, onOpen }: { photos: Photo[]; onOpen(photo: P
   const ids = useMemo(() => photos.map((p) => p.id), [photos]);
   const [first, last] = visibleRange(viewport.scrollLeft, viewport.width, STRIDE, photos.length, OVERSCAN, PADDING);
 
+  // Brings the active photo into view when it changes (not when the catalog changes: an import
+  // or a sync must not pull the strip back while the user scrolls it).
+  const idsNow = useRef(ids);
+  useEffect(() => {
+    idsNow.current = ids;
+  }, [ids]);
   useEffect(() => {
     const el = strip.current;
-    const index = activeId ? ids.indexOf(activeId) : -1;
+    const index = activeId ? idsNow.current.indexOf(activeId) : -1;
     if (!el || index < 0) return;
     const left = PADDING + index * STRIDE;
     el.scrollLeft = scrollToShow(el.scrollLeft, el.clientWidth, left - PADDING, left + ITEM_WIDTH + PADDING);
-  }, [activeId, ids]);
+  }, [activeId]);
 
   return (
     <div ref={strip} className="relative h-full overflow-x-auto" role="listbox" aria-label="Filmstrip" data-testid="filmstrip">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AI_TARGET_LABELS, AI_TARGETS, type AiTarget } from "@/modules/ai/targets";
+import { AI_TARGET_LABELS, AI_TARGETS, type AiTarget } from "@/modules/ai";
 import {
   COMPONENT_LABELS,
   LOCAL_SLIDERS,
@@ -9,7 +9,7 @@ import {
   type ComponentType,
   type Mask,
   type MaskComponent,
-} from "@/modules/develop/masks";
+} from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import {
   addComponent,

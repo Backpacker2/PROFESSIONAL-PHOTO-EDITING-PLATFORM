@@ -1,15 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { aiMasks } from "@/modules/ai/aiMasks";
-import { segmentationInput } from "@/modules/ai/input";
-import { AI_TARGET_LABELS, type AiTarget } from "@/modules/ai/targets";
-import { developsAsRaw } from "@/modules/catalog/types";
-import { FillPrefetcher } from "@/modules/develop/fillTask";
-import { computeHistogram } from "@/modules/develop/histogram";
-import { buildRenderParams, type RenderParams } from "@/modules/develop/pipeline/params";
-import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from "@/modules/develop/previewRenderer";
-import { beforeSettings } from "@/modules/develop/settings";
+import { aiMasks } from "@/modules/ai";
+import { segmentationInput } from "@/modules/ai";
+import { AI_TARGET_LABELS, type AiTarget } from "@/modules/ai";
+import { developsAsRaw } from "@/modules/catalog";
+import { FillPrefetcher } from "@/modules/develop";
+import { computeHistogram } from "@/modules/develop";
+import { buildRenderParams, type RenderParams } from "@/modules/develop";
+import { createPreviewRenderer, previewRendererKind, type PreviewRenderer } from "@/modules/develop";
+import { beforeSettings } from "@/modules/develop";
 import { deepEqual } from "@/lib/deepEqual";
 import { useDevelop } from "@/state/developStore";
 import { previewsAreStale, schedulePreviewSave } from "@/state/thumbnails";

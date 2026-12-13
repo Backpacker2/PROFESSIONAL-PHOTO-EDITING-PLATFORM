@@ -92,6 +92,19 @@ test("a 20,000-photo catalog: grid, list and filmstrip render only what is visib
   expect(reachesEnd).toBe(true);
 
   await grid.locator("[data-photo-id]").first().click();
+  // The filmstrip stays where the user scrolled it when the catalog changes (here: a rating),
+  // and brings the active photo back into view when the active photo changes.
+  const strip = page.getByTestId("filmstrip");
+  await strip.evaluate((el) => (el.scrollLeft = el.scrollWidth / 2));
+  const scrolled = await strip.evaluate((el) => el.scrollLeft);
+  await page.keyboard.press("2");
+  await expect(grid.getByRole("gridcell", { selected: true }).getByLabel("2 stars")).toHaveCount(1);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await strip.evaluate((el) => el.scrollLeft)).toBe(scrolled);
+  await page.keyboard.press("ArrowRight");
+  await expect(strip.locator('[aria-selected="true"]')).toBeInViewport();
+  expect(await strip.evaluate((el) => el.scrollLeft)).not.toBe(scrolled);
+
   timings.selectAll = await measure(page, () => page.keyboard.press("Control+A"));
   await expect(page.getByTestId("filmstrip").locator('[aria-selected="true"]').first()).toBeVisible();
 

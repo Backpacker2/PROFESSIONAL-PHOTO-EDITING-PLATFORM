@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEvent } from "react";
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { usePreviewUrl } from "@/state/thumbnails";
 import { LABEL_COLORS, PhotoBadges, Stars } from "./PhotoBadges";
 

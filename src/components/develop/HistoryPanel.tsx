@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS, type SettingsGroupId } from "@/modules/develop/settings";
+import { PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS, type SettingsGroupId } from "@/modules/develop";
 import { pasteSettings, useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
 import { Button, IconButton } from "../ui/Button";

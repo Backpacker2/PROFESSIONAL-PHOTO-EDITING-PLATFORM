@@ -2,12 +2,12 @@
 
 import { create } from "zustand";
 import { deepEqual } from "@/lib/deepEqual";
-import { analyzeImage, type AutoAnalysis } from "@/modules/develop/auto";
-import * as edits from "@/modules/develop/editDocument";
-import type { EditDocument } from "@/modules/develop/editDocument";
-import type { Histogram } from "@/modules/develop/histogram";
-import type { FloatImage } from "@/modules/develop/pipeline/image";
-import type { RenderContext } from "@/modules/develop/pipeline/params";
+import { analyzeImage, type AutoAnalysis } from "@/modules/develop";
+import { editDocument as edits } from "@/modules/develop";
+import type { EditDocument } from "@/modules/develop";
+import type { Histogram } from "@/modules/develop";
+import type { FloatImage } from "@/modules/develop";
+import type { RenderContext } from "@/modules/develop";
 import {
   cloneSettings,
   copyGroups,
@@ -15,15 +15,15 @@ import {
   setPath,
   type DevelopSettings,
   type SettingsGroupId,
-} from "@/modules/develop/settings";
-import { getEdit } from "@/modules/catalog/repository";
+} from "@/modules/develop";
+import { getEdit } from "@/modules/catalog";
 import { loadOriginal } from "./originals";
-import { developsAsRaw, type Photo } from "@/modules/catalog/types";
-import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import/decode";
-import { applyPreset } from "@/modules/presets/apply";
-import { mergeEditDocuments } from "@/modules/sync/merge";
+import { developsAsRaw, type Photo } from "@/modules/catalog";
+import { decodeForDevelop, DEVELOP_PREVIEW_SIZE } from "@/modules/import";
+import { applyPreset } from "@/modules/presets";
+import { mergeEditDocuments } from "@/modules/sync";
 import { createId } from "@/lib/id";
-import type { Preset } from "@/modules/presets/types";
+import type { Preset } from "@/modules/presets";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 

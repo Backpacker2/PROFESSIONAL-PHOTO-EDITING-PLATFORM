@@ -1,6 +1,6 @@
 "use client";
 
-import { STEP_TYPES } from "@/modules/workflow/workflows";
+import { STEP_TYPES } from "@/modules/workflow";
 import { describe, useWorkflows } from "@/state/workflowStore";
 import { Button } from "../ui/Button";
 

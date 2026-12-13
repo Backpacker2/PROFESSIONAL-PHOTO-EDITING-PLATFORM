@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { hasSource, SPOT_LABELS, type RetouchSpot } from "@/modules/develop/retouch";
-import { imageToOutput, outputToImage } from "@/modules/develop/pipeline/geometry";
-import type { RenderParams } from "@/modules/develop/pipeline/params";
+import { hasSource, SPOT_LABELS, type RetouchSpot } from "@/modules/develop";
+import { imageToOutput, outputToImage } from "@/modules/develop";
+import type { RenderParams } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { addSpot, changeSpots, commitSpots, removeSpot, spotsNow, updateSpot, useRetouchEdit } from "@/state/retouchEditStore";
 

@@ -1,10 +1,10 @@
 "use client";
 
 import { create } from "zustand";
-import { Labeler } from "@/modules/ai/labeler";
-import { LABELS_VERSION } from "@/modules/ai/labels";
-import type { LabelRequest, LabelResponse } from "@/modules/ai/labelTypes";
-import { getPreviews } from "@/modules/catalog/repository";
+import { Labeler } from "@/modules/ai";
+import { LABELS_VERSION } from "@/modules/ai";
+import type { LabelRequest, LabelResponse } from "@/modules/ai";
+import { getPreviews } from "@/modules/catalog";
 import { WorkerChannel } from "@/lib/workerJob";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";

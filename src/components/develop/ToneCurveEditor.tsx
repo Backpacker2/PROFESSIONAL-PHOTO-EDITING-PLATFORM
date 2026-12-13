@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { MonotoneCurve } from "@/modules/develop/curve";
-import type { CurvePoint } from "@/modules/develop/settings";
+import { MonotoneCurve } from "@/modules/develop";
+import type { CurvePoint } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { Segmented } from "../ui/Segmented";
 

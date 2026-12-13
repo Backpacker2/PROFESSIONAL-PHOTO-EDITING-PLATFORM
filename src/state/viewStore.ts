@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { PhotoFilter, SortKey } from "@/modules/catalog/query";
+import type { PhotoFilter, SortKey } from "@/modules/catalog";
 
 export type AppModule = "library" | "develop";
 export type LibraryView = "grid" | "list" | "loupe" | "compare";

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_RETOUCH_AREA, retouchArea } from "@/modules/develop/retouch";
-import { defaultSettings, type DevelopSettings } from "@/modules/develop/settings";
+import { MAX_RETOUCH_AREA, retouchArea } from "@/modules/develop";
+import { defaultSettings, type DevelopSettings } from "@/modules/develop";
 import { useDevelop } from "./developStore";
 import { addSpot, removeSpot, spotsNow, useRetouchEdit } from "./retouchEditStore";
 

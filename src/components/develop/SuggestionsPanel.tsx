@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { autoEnhance, measureForSuggestions, suggestEdits, type PhotoMeasures, type SuggestionId } from "@/modules/develop/suggestions";
+import { autoEnhance, measureForSuggestions, suggestEdits, type PhotoMeasures, type SuggestionId } from "@/modules/develop";
 import { useCatalog } from "@/state/catalogStore";
 import { useDevelop, type DevelopSource } from "@/state/developStore";
 import { Button } from "../ui/Button";

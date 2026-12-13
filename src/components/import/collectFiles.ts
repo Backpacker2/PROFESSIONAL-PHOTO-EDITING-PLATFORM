@@ -1,5 +1,5 @@
-import { extensionOf, SUPPORTED_EXTENSIONS } from "@/modules/import/fileTypes";
-import type { ImportFile } from "@/modules/import/importPhotos";
+import { extensionOf, SUPPORTED_EXTENSIONS } from "@/modules/import";
+import type { ImportFile } from "@/modules/import";
 
 /**
  * Turns a drop or picker selection into import files, walking dropped folders recursively.

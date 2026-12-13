@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { useCatalog } from "./catalogStore";
 import { useView } from "./viewStore";
 import { visiblePhotos } from "./visiblePhotos";

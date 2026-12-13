@@ -1,9 +1,9 @@
 "use client";
 
 import { create } from "zustand";
-import { developsAsRaw, type Photo } from "@/modules/catalog/types";
-import { mergeInWorker } from "@/modules/hdr/hdrTask";
-import { MAX_HDR_PHOTOS, MIN_HDR_PHOTOS, type HdrOptions } from "@/modules/hdr/merge";
+import { developsAsRaw, type Photo } from "@/modules/catalog";
+import { mergeInWorker } from "@/modules/hdr";
+import { MAX_HDR_PHOTOS, MIN_HDR_PHOTOS, type HdrOptions } from "@/modules/hdr";
 import { addMergedPhoto, decodeOriginals, decodeSizeWithin, mergedMetadata } from "./mergeSteps";
 
 /** Longest side HDR merges work at. */

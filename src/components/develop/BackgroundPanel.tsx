@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { cloneSettings, type BackgroundMode, type BackgroundSubject, type DevelopSettings } from "@/modules/develop/settings";
+import { cloneSettings, type BackgroundMode, type BackgroundSubject, type DevelopSettings } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { Section } from "../ui/Section";
 import { Segmented } from "../ui/Segmented";

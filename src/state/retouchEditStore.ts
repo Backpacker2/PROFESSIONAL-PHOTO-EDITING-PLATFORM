@@ -2,9 +2,9 @@
 
 import { create } from "zustand";
 import { createId } from "@/lib/id";
-import { fitsBudget, hasSource, MAX_RETOUCH_AREA, newSpot, retouchArea, spotCost, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop/retouch";
-import { findSpotSource } from "@/modules/develop/pipeline/retouchOps";
-import { cloneSettings } from "@/modules/develop/settings";
+import { fitsBudget, hasSource, MAX_RETOUCH_AREA, newSpot, retouchArea, spotCost, SPOT_LABELS, type RetouchSpot, type SpotKind } from "@/modules/develop";
+import { findSpotSource } from "@/modules/develop";
+import { cloneSettings } from "@/modules/develop";
 import { useDevelop } from "./developStore";
 import { useMaskEdit } from "./maskEditStore";
 

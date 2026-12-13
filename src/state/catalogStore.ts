@@ -1,11 +1,11 @@
 "use client";
 
 import { create } from "zustand";
-import * as repo from "@/modules/catalog/repository";
-import { developsAsRaw, type Album, type Photo } from "@/modules/catalog/types";
-import { isEdited } from "@/modules/develop/editDocument";
-import { importPhotos, type ImportFile, type ImportOptions, type ImportProgress, type ImportReport } from "@/modules/import/importPhotos";
-import type { Preset } from "@/modules/presets/types";
+import { repository as repo } from "@/modules/catalog";
+import { developsAsRaw, type Album, type Photo } from "@/modules/catalog";
+import { isEdited } from "@/modules/develop";
+import { importPhotos, type ImportFile, type ImportOptions, type ImportProgress, type ImportReport } from "@/modules/import";
+import type { Preset } from "@/modules/presets";
 import { getDb } from "./db";
 import { loadOriginal } from "./originals";
 import { forgetPreviews } from "./thumbnails";

@@ -1,6 +1,6 @@
-import { getOriginal } from "@/modules/catalog/repository";
-import type { Photo } from "@/modules/catalog/types";
-import { storeDownloadedOriginal } from "@/modules/sync/idbOriginals";
+import { getOriginal } from "@/modules/catalog";
+import type { Photo } from "@/modules/catalog";
+import { storeDownloadedOriginal } from "@/modules/sync";
 import { getDb } from "./db";
 
 /**

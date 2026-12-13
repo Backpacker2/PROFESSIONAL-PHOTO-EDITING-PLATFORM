@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { conversionMatrix, decode, encode } from "@/modules/develop/color";
-import { brushUsage, strokeFits, type BrushStroke, type LinearComponent, type Mask, type MaskComponent, type RadialComponent } from "@/modules/develop/masks";
-import { imageToOutput, outputToImage } from "@/modules/develop/pipeline/geometry";
-import type { RenderParams } from "@/modules/develop/pipeline/params";
+import { conversionMatrix, decode, encode } from "@/modules/develop";
+import { brushUsage, strokeFits, type BrushStroke, type LinearComponent, type Mask, type MaskComponent, type RadialComponent } from "@/modules/develop";
+import { imageToOutput, outputToImage } from "@/modules/develop";
+import type { RenderParams } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { changeMasks, commitMasks, updateComponent, useMaskEdit } from "@/state/maskEditStore";
 

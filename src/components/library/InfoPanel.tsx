@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { cameraName } from "@/modules/catalog/query";
-import { applyKeywordChange, parseKeywords } from "@/modules/catalog/keywords";
-import type { ColorLabel, Photo } from "@/modules/catalog/types";
+import { cameraName } from "@/modules/catalog";
+import { applyKeywordChange, parseKeywords } from "@/modules/catalog";
+import type { ColorLabel, Photo } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { exposureSummary, formatBytes, formatCaptureDate } from "../format";
 import { IconButton } from "../ui/Button";

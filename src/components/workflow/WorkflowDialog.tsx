@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { createId } from "@/lib/id";
 import { downloadBlob } from "@/lib/download";
-import { BUILT_IN_EXPORT_PRESETS } from "@/modules/export/settings";
+import { BUILT_IN_EXPORT_PRESETS } from "@/modules/export";
 import {
   moveStep,
   newStep,
@@ -13,7 +13,7 @@ import {
   type StepType,
   type Workflow,
   type WorkflowStep,
-} from "@/modules/workflow/workflows";
+} from "@/modules/workflow";
 import { useCatalog } from "@/state/catalogStore";
 import { useExport } from "@/state/exportStore";
 import { useView } from "@/state/viewStore";

@@ -6,7 +6,7 @@ Only tick a box when the feature works and has a test.
 ## Phase 0 — Foundation
 - [x] Next.js + TypeScript + Tailwind scaffold
 - [x] Lint, typecheck, Vitest, Playwright scripts
-- [ ] Module folders with public `index.ts`
+- [x] Module folders with public `index.ts`: each module in `src/modules` lists what the app's components, state and `src/lib` use; those import a module only through it (ESLint `no-restricted-imports`). Modules and workers import each other's files directly, which keeps worker bundles small and avoids import cycles between modules
 - [x] README with setup instructions
 
 ## Phase 1 — Interface & library

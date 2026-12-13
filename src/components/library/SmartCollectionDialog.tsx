@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Album, SmartField, SmartRule } from "@/modules/catalog/types";
+import type { Album, SmartField, SmartRule } from "@/modules/catalog";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 

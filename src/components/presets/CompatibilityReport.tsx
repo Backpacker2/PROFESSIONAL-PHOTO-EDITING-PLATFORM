@@ -1,6 +1,6 @@
 "use client";
 
-import type { CompatibilityReport as Report, SupportLevel } from "@/modules/presets/types";
+import type { CompatibilityReport as Report, SupportLevel } from "@/modules/presets";
 
 export const LEVEL_LABELS: Record<SupportLevel, string> = {
   full: "Fully supported",

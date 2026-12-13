@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import type { DeghostAmount } from "@/modules/hdr/merge";
+import type { DeghostAmount } from "@/modules/hdr";
 import { useCatalog } from "@/state/catalogStore";
 import { HDR_MAX_SIZE, hdrSelectionProblem, mergeToHdr } from "@/state/hdrMerge";
 import { Button } from "../ui/Button";

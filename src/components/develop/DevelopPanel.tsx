@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { CROP_ASPECTS, cropToAspect } from "@/modules/develop/crop";
-import { PROFILES } from "@/modules/develop/profiles";
-import { COLOR_BANDS, cloneSettings, type ColorBand, type CropAspect, type WhiteBalanceMode } from "@/modules/develop/settings";
+import { CROP_ASPECTS, cropToAspect } from "@/modules/develop";
+import { PROFILES } from "@/modules/develop";
+import { COLOR_BANDS, cloneSettings, type ColorBand, type CropAspect, type WhiteBalanceMode } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { Button } from "../ui/Button";
 import { Section } from "../ui/Section";

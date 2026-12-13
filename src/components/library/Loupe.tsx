@@ -1,6 +1,6 @@
 "use client";
 
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { usePreviewUrl } from "@/state/thumbnails";
 
 /** Single large preview (library loupe). Shows the stored preview, which reflects edits. */

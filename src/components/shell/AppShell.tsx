@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import type { Photo } from "@/modules/catalog/types";
+import type { Photo } from "@/modules/catalog";
 import { useCatalog } from "@/state/catalogStore";
 import { useDevelop } from "@/state/developStore";
 import { useVisiblePhotos } from "@/state/useVisiblePhotos";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { canRedo, canUndo } from "@/modules/develop/editDocument";
+import { canRedo, canUndo } from "@/modules/develop";
 import { useCatalog } from "@/state/catalogStore";
 import { useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";

@@ -13,10 +13,10 @@ globalThis.localStorage ??= {
 } as Storage;
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createId } from "@/lib/id";
-import { addPhoto, getEdit, savePreset } from "@/modules/catalog/repository";
-import type { Photo } from "@/modules/catalog/types";
-import type { Preset } from "@/modules/presets/types";
-import type { Workflow } from "@/modules/workflow/workflows";
+import { addPhoto, getEdit, savePreset } from "@/modules/catalog";
+import type { Photo } from "@/modules/catalog";
+import type { Preset } from "@/modules/presets";
+import type { Workflow } from "@/modules/workflow";
 import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { useView } from "./viewStore";
