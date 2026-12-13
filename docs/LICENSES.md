@@ -16,6 +16,7 @@
 | DeepLab v3 segmentation model (MediaPipe build) | Not stated in the file and no model card found; DeepLab is published in tensorflow/models, an Apache-2.0 repository. To be confirmed, see TODO | AI selections of subjects other than people |
 | Supabase JS | MIT | Cloud backend client |
 | Stripe Node | MIT | Payments |
+| Anthropic TypeScript SDK (`@anthropic-ai/sdk`) | Apache-2.0 (its package.json and LICENSE) | Opt-in cloud AI suggestions (title, caption, keywords) with the user's own API key; loaded only when suggestions are requested |
 
 The four AI models are published by Google in MediaPipe's model storage. They are downloaded at build
 time by `scripts/fetch-models.mjs` (each checked by its SHA-256) and are not committed; the
