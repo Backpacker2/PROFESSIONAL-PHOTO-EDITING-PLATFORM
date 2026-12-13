@@ -1,5 +1,8 @@
 /// <reference lib="webworker" />
 import { runHdr, type HdrRequest } from "./hdrRun";
+import { reportCspViolations } from "@/lib/reportCspViolations";
+
+reportCspViolations();
 
 /** Web worker that merges exposures (see hdrTask.ts); one job per worker. */
 const scope = self as unknown as DedicatedWorkerGlobalScope;

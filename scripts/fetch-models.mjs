@@ -10,7 +10,7 @@
 // Each file is checked against its SHA-256. Without network the build still succeeds: the app
 // then reports that the AI models are not installed.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,6 +43,8 @@ const MODELS = [
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 mkdirSync(target, { recursive: true });
+// The Apache-2.0 text travels with the models (the MediaPipe package ships the same licence).
+copyFileSync(path.join(root, "node_modules/@mediapipe/tasks-vision/LICENSE"), path.join(target, "LICENSE"));
 let missing = 0;
 for (const model of MODELS) {
   const out = path.join(target, model.file);

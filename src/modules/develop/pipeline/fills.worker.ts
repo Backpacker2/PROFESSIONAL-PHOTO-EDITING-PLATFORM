@@ -1,5 +1,8 @@
 /// <reference lib="webworker" />
 import { runFillRequest, type FillRequest } from "./inpaint";
+import { reportCspViolations } from "@/lib/reportCspViolations";
+
+reportCspViolations();
 
 /** Web worker that computes remove-spot fills (see fillTask.ts), one reply per request. */
 const scope = self as unknown as DedicatedWorkerGlobalScope;

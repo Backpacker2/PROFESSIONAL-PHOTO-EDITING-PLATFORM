@@ -14,6 +14,10 @@ mkdirSync(target, { recursive: true });
 for (const file of ["index.js", "worker.js", "libraw.js", "libraw.wasm"]) {
   cpSync(path.join(source, file), path.join(target, file));
 }
+// LibRaw's licences travel with it (third_party/README.md).
+for (const file of ["COPYRIGHT", "LICENSE.LGPL", "LICENSE.CDDL"]) {
+  cpSync(path.join(root, "third_party/LibRaw", file), path.join(target, file));
+}
 const { version } = JSON.parse(readFileSync(path.join(root, "node_modules/libraw-wasm/package.json"), "utf8"));
 console.log(`copied libraw-wasm ${version} to public/vendor/libraw`);
 
@@ -24,6 +28,9 @@ const mpTarget = path.join(root, "public/vendor/mediapipe");
 mkdirSync(mpTarget, { recursive: true });
 for (const file of ["vision_wasm_internal.js", "vision_wasm_internal.wasm"]) {
   cpSync(path.join(mpSource, file), path.join(mpTarget, file));
+}
+for (const file of ["LICENSE", "NOTICE"]) {
+  cpSync(path.join(root, "node_modules/@mediapipe/tasks-vision", file), path.join(mpTarget, file));
 }
 const mp = JSON.parse(readFileSync(path.join(root, "node_modules/@mediapipe/tasks-vision/package.json"), "utf8"));
 console.log(`copied @mediapipe/tasks-vision ${mp.version} to public/vendor/mediapipe`);

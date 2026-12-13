@@ -4,15 +4,22 @@
 | --------- | ------- | --- |
 | Next.js, React | MIT | Application framework |
 | Tailwind CSS | MIT | Styling |
-| LibRaw (via `libraw-wasm`) | LibRaw: LGPL-2.1 or CDDL-1.0; wrapper: ISC | RAW decoding. Loaded as a separate WebAssembly module so it can be replaced, which satisfies LGPL relinking requirements. Commercial use is allowed under either licence. |
+| LibRaw (via `libraw-wasm`) | LibRaw: LGPL-2.1 or CDDL-1.0 (texts in `third_party/LibRaw`, served with it); wrapper: ISC (stated in its package.json, no licence file published) | RAW decoding. Loaded as a separate WebAssembly module so it can be replaced, which satisfies LGPL relinking requirements. Commercial use is allowed under either licence. |
 | fast-xml-parser | MIT | XMP parsing |
 | fflate | MIT | ZIP reading/writing |
 | exifr | MIT | EXIF/XMP metadata |
 | idb | ISC | IndexedDB wrapper |
-| MediaPipe Tasks Vision | Apache-2.0 | On-device AI runtime (WebAssembly, served from /vendor/mediapipe) |
-| MediaPipe selfie multiclass, DeepLab v3, EfficientDet-Lite0 and EfficientNet-Lite0 models | Published by Google in MediaPipe's model storage; licence per their model cards (to be confirmed, see TODO) | AI selections and content labels for search. Downloaded at build time by `scripts/fetch-models.mjs` (checked by SHA-256), not committed. |
+| MediaPipe Tasks Vision | Apache-2.0 | On-device AI runtime (WebAssembly, served from /vendor/mediapipe with its LICENSE and NOTICE). Its web runtime uploads usage metrics to Google (odml.pa.googleapis.com) every minute; the app's AI workers refuse every request to another origin (`src/modules/ai/ownOriginOnly.ts`) and the CSP forbids it, so nothing is sent |
+| MediaPipe selfie multiclass segmentation model | Apache-2.0 (Google's model card, "Model Card Multiclass Segmentation", May 2023; it puts surveillance and identity recognition out of scope, which this app does not do) | AI selections of people (hair, skin, clothes) |
+| EfficientNet-Lite0 classifier (MediaPipe build) | Apache-2.0 (the licence field of the model file's own metadata) | Content labels for search |
+| EfficientDet-Lite0 detector (MediaPipe build) | Not stated in the file and no model card found; the checkpoints were published in google/automl, an Apache-2.0 repository. To be confirmed, see TODO | Content labels for search |
+| DeepLab v3 segmentation model (MediaPipe build) | Not stated in the file and no model card found; DeepLab is published in tensorflow/models, an Apache-2.0 repository. To be confirmed, see TODO | AI selections of subjects other than people |
 | Supabase JS | MIT | Cloud backend client |
 | Stripe Node | MIT | Payments |
+
+The four AI models are published by Google in MediaPipe's model storage. They are downloaded at build
+time by `scripts/fetch-models.mjs` (each checked by its SHA-256) and are not committed; the
+Apache-2.0 text is served with them (`/models/LICENSE`).
 
 ## Test fixtures
 

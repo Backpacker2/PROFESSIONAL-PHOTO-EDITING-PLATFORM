@@ -4,12 +4,18 @@ import { combineCategories, refinePlanes } from "./refine";
 import { skyMask } from "./sky";
 import { MODEL_FILES, type AiSource } from "./targets";
 import type { SegmentRequest, SegmentResponse } from "./segmentTypes";
+import { ownOriginOnly } from "./ownOriginOnly";
+import { reportCspViolations } from "@/lib/reportCspViolations";
 
 /**
  * Computes the mask planes of one AI source for one image, on the device (MediaPipe Tasks
  * Vision, WebAssembly, CPU). The WebAssembly runtime is served from /vendor/mediapipe (copied by
  * scripts/copy-vendor.mjs) and the models from /models (scripts/fetch-models.mjs).
  */
+
+reportCspViolations();
+// MediaPipe would upload usage metrics to Google; this worker talks to its own server only.
+ownOriginOnly(self);
 
 const segmenters = new Map<Exclude<AiSource, "sky">, Promise<ImageSegmenter>>();
 

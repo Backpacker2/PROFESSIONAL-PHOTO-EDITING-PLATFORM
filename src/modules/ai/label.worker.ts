@@ -1,12 +1,18 @@
 /// <reference lib="webworker" />
 import { FilesetResolver, ImageClassifier, ObjectDetector } from "@mediapipe/tasks-vision";
 import type { LabelRequest, LabelResponse } from "./labelTypes";
+import { ownOriginOnly } from "./ownOriginOnly";
+import { reportCspViolations } from "@/lib/reportCspViolations";
 
 /**
  * Finds search labels for one photo on the device (MediaPipe Tasks Vision, CPU): objects with
  * EfficientDet-Lite0 and the whole picture with EfficientNet-Lite0. The runtime is loaded from
  * /vendor/mediapipe like in segment.worker.ts, the models from /models.
  */
+
+reportCspViolations();
+// MediaPipe would upload usage metrics to Google; this worker talks to its own server only.
+ownOriginOnly(self);
 
 let models: Promise<{ detector: ObjectDetector; classifier: ImageClassifier }> | null = null;
 

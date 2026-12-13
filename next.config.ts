@@ -56,7 +56,18 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/((?!vendor/libraw/worker\\.js$).*)", headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders] },
-      { source: "/vendor/libraw/worker.js", headers: [{ key: "Content-Security-Policy", value: policy(true) }, ...securityHeaders] },
+      // Next.js matches paths without regard to case, so /VENDOR/LIBRAW/WORKER.JS (a 404 page) would
+      // match too: a page opened as a document never gets the exception.
+      {
+        source: "/vendor/libraw/worker.js",
+        missing: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
+        headers: [{ key: "Content-Security-Policy", value: policy(true) }, ...securityHeaders],
+      },
+      {
+        source: "/vendor/libraw/worker.js",
+        has: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
+        headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders],
+      },
     ];
   },
 };
