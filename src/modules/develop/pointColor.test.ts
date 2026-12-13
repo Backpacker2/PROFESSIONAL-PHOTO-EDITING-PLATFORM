@@ -20,6 +20,11 @@ describe("point color", () => {
     expect(s).toBeCloseTo(0.4, 9);
     expect(v).toBeCloseTo(0.7 * 1.3, 9);
     expect(applyPointColors([220, 0.8, 0.7], [red])).toEqual([220, 0.8, 0.7]);
+    // Hues wrap around 0°, also between swatches: the second one finds the colour at 340°.
+    const down = { ...red, hueShift: -100 };
+    expect(applyPointColors([10, 0.8, 0.7], [down])[0]).toBeCloseTo(340, 9);
+    const atWrapped = { ...newPointColor("w", [340, 0.8, 0.7]), hueShift: -100 };
+    expect(applyPointColors([10, 0.8, 0.7], [down, atWrapped])[0]).toBeCloseTo(310, 9);
   });
 
   it("round-trips a picked screen colour for display", () => {

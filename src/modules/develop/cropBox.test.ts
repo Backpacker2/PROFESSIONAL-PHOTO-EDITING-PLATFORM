@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { boxCorners, boxToCrop, cropToBox, limitToImage, moveBox, overshoot, resizeBox, type CropBox } from "./cropBox";
+import { boxCorners, boxToCrop, cropToBox, fitRotated, limitToImage, moveBox, overshoot, resizeBox, straightenCrop, type CropBox } from "./cropBox";
+import { straightCrop } from "./suggestions";
 import { defaultSettings } from "./settings";
 
 const W = 600;
@@ -90,4 +91,27 @@ describe("crop box", () => {
     expect(overshoot(grown, angle, W, H)).toBeLessThan(0.01);
     expect(grown.w).toBeGreaterThan(300);
   });
+
+  it("straightening shrinks the crop just enough, keeping its centre and shape", () => {
+    const full = defaultSettings().crop;
+    // A full frame: the same as the closed form the auto-straighten suggestion uses.
+    const fitted = straightenCrop(full, 3, W, H);
+    const expected = straightCrop(3, [W, H]);
+    for (const k of ["left", "right", "top", "bottom"] as const) expect(fitted[k]).toBeCloseTo(expected[k], 6);
+    expect(fitted.angle).toBe(3);
+    // An off-centre crop keeps its centre and aspect, and ends with its corners on the image.
+    const crop = { ...full, left: 0.02, right: 0.5, top: 0.05, bottom: 0.7, aspect: "free" as const };
+    const turned = straightenCrop(crop, -8, W, H);
+    const [a, b] = [cropToBox(crop, W, H), cropToBox(turned, W, H)];
+    expect(b.cx).toBeCloseTo(a.cx, 6);
+    expect(b.cy).toBeCloseTo(a.cy, 6);
+    expect(b.w / b.h).toBeCloseTo(a.w / a.h, 6);
+    expect(b.w).toBeLessThan(a.w);
+    expect(overshoot(b, (-8 * Math.PI) / 180, W, H)).toBeLessThanOrEqual(0);
+    expect(overshoot(b, (-8 * Math.PI) / 180, W, H)).toBeGreaterThan(-0.01); // as large as it can be
+    // A crop that already fits stays as it is.
+    const small = { cx: 300, cy: 200, w: 100, h: 80 };
+    expect(fitRotated(small, 0.2, W, H)).toBe(small);
+  });
 });
+

@@ -52,11 +52,12 @@ export function applyPointColors(hsv: [number, number, number], swatches: readon
   for (const swatch of swatches) {
     const w = pointColorWeight(h, s, v, swatch);
     if (w <= 0) continue;
-    h += w * (swatch.hueShift / 100) * POINT_HUE_REACH;
+    // Wrapped after every swatch, so the next one measures its hue distance from 0..360.
+    h = (((h + w * (swatch.hueShift / 100) * POINT_HUE_REACH) % 360) + 360) % 360;
     s = Math.min(1, Math.max(0, s * (1 + w * (swatch.saturationShift / 100))));
     v = Math.max(0, v * (1 + w * (swatch.luminanceShift / 100) * 0.6));
   }
-  return [((h % 360) + 360) % 360, s, v];
+  return [h, s, v];
 }
 
 const SRGB_TO_WORKING = conversionMatrix("srgb", "rec2020");

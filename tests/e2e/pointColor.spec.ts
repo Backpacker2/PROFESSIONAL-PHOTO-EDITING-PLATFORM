@@ -55,11 +55,16 @@ test("Point Color changes only the colour picked on the photo, on screen and in 
   const blueBefore = await screenRgb(page, BLUE);
   const greyBefore = await screenRgb(page, GREY);
 
-  // Escape cancels a pick.
+  // Escape cancels a pick, and only the pick: the crop tool stays on.
+  await page.keyboard.press("r");
+  await expect(page.getByTestId("crop-overlay")).toBeVisible();
   await panel.getByRole("button", { name: "Pick a colour" }).click();
   await expect(page.getByTestId("pick-overlay")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("pick-overlay")).toHaveCount(0);
+  await expect(page.getByTestId("crop-overlay")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("crop-overlay")).toHaveCount(0);
 
   // Pick the red half.
   await panel.getByRole("button", { name: "Pick a colour" }).click();

@@ -461,7 +461,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             onCancel={cancelPick}
             onPick={(ox, oy) => {
               const pixels = renderer.current ? readCleanPixels(renderer.current) : null;
-              if (!pixels || ox >= pixels.width || oy >= pixels.height) return cancelPick();
+              // Nothing to read (yet): stay in picking mode, so the next click can try again.
+              if (!pixels || ox >= pixels.width || oy >= pixels.height) return;
               const i = (oy * pixels.width + ox) * 4;
               void addPointColor([pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]]);
             }}

@@ -323,11 +323,10 @@ vec3 applyPointColors(vec3 hsv) {
     float ws = 1.0 - smoothstep1(u_point[o + 4] * 0.5, u_point[o + 4], abs(hsv.y - u_point[o + 1]));
     float wv = 1.0 - smoothstep1(u_point[o + 5] * 0.5, u_point[o + 5], abs(hsv.z - u_point[o + 2]));
     float w = wh * ws * wv * smoothstep1(0.03, 0.1, hsv.y);
-    hsv.x += w * u_point[o + 6];
+    hsv.x = mod(hsv.x + w * u_point[o + 6], 360.0);
     hsv.y = clamp(hsv.y * (1.0 + w * u_point[o + 7]), 0.0, 1.0);
     hsv.z = max(0.0, hsv.z * (1.0 + w * u_point[o + 8] * 0.6));
   }
-  hsv.x = mod(hsv.x, 360.0);
   return hsv;
 }
 

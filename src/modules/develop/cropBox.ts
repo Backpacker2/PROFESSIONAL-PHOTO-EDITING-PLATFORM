@@ -163,3 +163,31 @@ export function moveBox(start: CropBox, dx: number, dy: number, angle: number, w
   const across = limitToImage(start, { ...start, cx: start.cx + dx }, angle, width, height);
   return limitToImage(across, { ...across, cy: across.cy + dy }, angle, width, height);
 }
+
+/**
+ * The box scaled about its centre to the largest size (at most its own) whose rotated corners
+ * stay on the image. A box whose centre is off the image is returned as it is.
+ */
+export function fitRotated(box: CropBox, angle: number, width: number, height: number): CropBox {
+  if (overshoot(box, angle, width, height) <= 0) return box;
+  if (box.cx < 0 || box.cy < 0 || box.cx > width || box.cy > height) return box;
+  const scaled = (k: number): CropBox => ({ ...box, w: box.w * k, h: box.h * k });
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (overshoot(scaled(mid), angle, width, height) <= 0) lo = mid;
+    else hi = mid;
+  }
+  return scaled(lo);
+}
+
+/**
+ * The crop for a new straighten angle, as Lightroom does it: the crop keeps its centre and shape
+ * and shrinks as far as needed to show no empty corners. `base` is the crop the straightening
+ * started from, so turning back towards the start grows it again.
+ */
+export function straightenCrop(base: Crop, degrees: number, width: number, height: number): Crop {
+  const box = fitRotated(cropToBox(base, width, height), (degrees * Math.PI) / 180, width, height);
+  return boxToCrop(box, { ...base, angle: degrees }, width, height);
+}

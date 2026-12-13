@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CROP_ASPECTS, cropToAspect } from "@/modules/develop";
+import { CROP_ASPECTS, cropToAspect, RANGES, straightenCrop } from "@/modules/develop";
 import { PROFILES } from "@/modules/develop";
 import { COLOR_BANDS, cloneSettings, type ColorBand, type CropAspect, type WhiteBalanceMode } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
@@ -9,6 +9,7 @@ import { useCropEdit } from "@/state/cropEditStore";
 import { Button } from "../ui/Button";
 import { Section } from "../ui/Section";
 import { Segmented } from "../ui/Segmented";
+import { Slider } from "../ui/Slider";
 import { ColorWheel } from "./ColorWheel";
 import { Histogram } from "./Histogram";
 import { HealingSection } from "./HealingPanel";
@@ -344,7 +345,8 @@ export function CropSection() {
     const next = cloneSettings(settings);
     // Start from the full frame so changing the aspect never shrinks the crop step by step.
     const full = { ...settings.crop, left: 0, top: 0, right: 1, bottom: 1 };
-    next.crop = cropToAspect(full, aspect, source.fullWidth, source.fullHeight);
+    // A straightened crop then shrinks as far as needed to show no empty corners.
+    next.crop = straightenCrop(cropToAspect(full, aspect, source.fullWidth, source.fullHeight), settings.crop.angle, source.fullWidth, source.fullHeight);
     void apply(next, `Crop ${aspect}`);
   };
   const resetCrop = () => {
@@ -376,7 +378,7 @@ export function CropSection() {
       >
         {cropTool ? "Done cropping" : "Crop on photo"}
       </Button>
-      <SettingSlider path="crop.angle" label="Straighten" unit="°" />
+      <StraightenSlider />
       <Sub title="Edges">
         <SettingSlider path="crop.left" label="Left" />
         <SettingSlider path="crop.right" label="Right" />
@@ -384,6 +386,38 @@ export function CropSection() {
         <SettingSlider path="crop.bottom" label="Bottom" />
       </Sub>
     </Section>
+  );
+}
+
+/**
+ * Straighten: the crop follows the angle, keeping its centre and shape and shrinking only as far
+ * as needed to show no empty corners. It is fitted from the crop the gesture started with (the
+ * committed one), so turning back during one drag grows it again.
+ */
+function StraightenSlider() {
+  const angle = useDevelop((s) => s.settings!.crop.angle);
+  const source = useDevelop((s) => s.source);
+  const range = RANGES["crop.angle"];
+  const cropFor = (degrees: number) => {
+    const { doc, settings } = useDevelop.getState();
+    const base = doc?.settings.crop ?? settings!.crop;
+    return source ? straightenCrop(base, degrees, source.fullWidth, source.fullHeight) : { ...base, angle: degrees };
+  };
+  return (
+    <Slider
+      label="Straighten"
+      unit="°"
+      value={angle}
+      min={range.min}
+      max={range.max}
+      step={range.step}
+      defaultValue={0}
+      onChange={(v) => useDevelop.getState().change("crop", cropFor(v))}
+      onCommit={(v) => {
+        useDevelop.getState().change("crop", cropFor(v));
+        void useDevelop.getState().commit("Straighten");
+      }}
+    />
   );
 }
 

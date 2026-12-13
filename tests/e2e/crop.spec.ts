@@ -76,8 +76,9 @@ test("the crop is dragged on the photo by its sides and moved as a whole; each d
   await page.keyboard.press("Enter");
   await expect(overlay).toHaveCount(0);
   await expect(page.getByTestId("crop-tool")).toHaveAttribute("aria-pressed", "false");
-  await expect.poll(async () => (await previewSize(page))[0] / fullW).toBeCloseTo(1, 2);
-  expect((await previewSize(page))[1] / fullH).toBeCloseTo(0.875, 2);
+  // Waits on the height: the crop is full width, so the width alone cannot tell the frames apart.
+  await expect.poll(async () => (await previewSize(page))[1] / fullH).toBeCloseTo(0.875, 2);
+  expect((await previewSize(page))[0] / fullW).toBeCloseTo(1, 2);
 
   // Undo goes back one drag.
   await page.keyboard.press("Control+z");
@@ -123,7 +124,14 @@ test("a straightened crop is dragged in its own rotated frame and keeps its corn
   await straighten.focus();
   for (let i = 0; i < 50; i++) await page.keyboard.press("ArrowRight"); // +5°
   await expect(page.getByRole("button", { name: "Edit Straighten value" })).toHaveText("+5.0°");
+  // Straightening shrinks the full frame just enough to show no empty corners: for a 3:2 photo
+  // at 5° that is 88.7 % of each side, centred (the closed form of straightCrop).
+  await expect.poll(() => value(page, "Left")).toBeCloseTo(0.056, 2);
+  expect(await value(page, "Top")).toBeCloseTo(0.056, 2);
+  expect(await value(page, "Right")).toBeCloseTo(0.944, 2);
   await page.getByLabel("Crop aspect").selectOption("4:5");
+  // A new aspect at 5° is fitted the same way: a full-height 4:5 would show empty corners.
+  await expect.poll(() => value(page, "Top")).toBeGreaterThan(0.02);
   await page.getByTestId("crop-tool").click();
   const overlay = page.getByTestId("crop-overlay");
   const canvas = (await page.getByTestId("develop-canvas").boundingBox())!;
@@ -135,8 +143,7 @@ test("a straightened crop is dragged in its own rotated frame and keeps its corn
   await expect.poll(() => value(page, "Right")).toBeLessThan(before.right - 0.03);
   expect(await value(page, "Bottom")).toBeLessThan(before.bottom - 0.03);
 
-  // Out again, far past the photo: the box grows back, but its corners stay on the photo
-  // (the full-height start reached outside; it may not reach further out than that).
+  // Out again, far past the photo: the box grows back only until a corner meets the edge.
   await dragBy(page, corner, canvas.width, canvas.height);
   await expect(page.getByTestId("history-list").getByText("Crop", { exact: true })).toHaveCount(2);
   expect(await value(page, "Right")).toBeLessThanOrEqual(before.right + 0.002);

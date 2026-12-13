@@ -42,7 +42,7 @@ Only tick a box when the feature works and has a test.
 - [x] Detail: sharpening (amount, radius, detail, masking), luminance & colour NR
 - [x] Optics: distortion, vignetting, chromatic aberration
 - [x] Geometry: vertical, horizontal, rotate, scale, aspect, offset
-- [x] Crop with aspect presets, straighten — rendering, panel controls, and the crop tool on the photo (R): sides and corners resize in the crop's rotated frame, dragging inside moves it, a locked aspect stays exact, the rotated corners stay on the photo, one history step per drag (unit + e2e tested). Straightening does not shrink the crop by itself yet: a straightened full frame shows empty corners until the crop is made smaller
+- [x] Crop with aspect presets, straighten — rendering, panel controls, and the crop tool on the photo (R): sides and corners resize in the crop's rotated frame, dragging inside moves it, a locked aspect stays exact, the rotated corners stay on the photo, one history step per drag (unit + e2e tested). Straighten (and a new aspect at an angle) shrinks the crop around its centre just enough to show no empty corners, growing back within one slider drag (unit + e2e tested)
 - [x] Histogram (RGB + luminance, clipping indicators) — computation unit tested
 - [x] GL vs CPU consistency test
 
