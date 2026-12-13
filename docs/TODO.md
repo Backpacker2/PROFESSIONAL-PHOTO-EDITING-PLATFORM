@@ -25,7 +25,7 @@ Only tick a box when the feature works and has a test.
 - [x] Metadata extraction (EXIF) for JPEG/PNG/TIFF/WebP/RAW — every value is type-checked; tested on real CR2, CR3, NEF, ARW and a JPEG with non-standard rationals
 - [x] RAW decoding in a Web Worker (LibRaw WASM, served from /vendor/libraw) — CR2 imported and developed in the e2e suite (needs `npm run fixtures`)
 - [~] Preview + thumbnail generation, progress, recoverable errors — thumbnails generated at import and re-rendered after edits (e2e); progress display (current file) and the failed-file report e2e tested
-- [~] Import presets (auto rename, auto album, metadata, develop preset) — naming templates tested
+- [x] Import presets (auto rename, auto album, metadata, develop preset) — naming templates unit tested; e2e: a folder template, a rename template, an album, a develop preset (the photo opens with its settings), artist, copyright and keywords (shown in the library and written into an export), and a second import of the same file skipped as a duplicate
 - [~] Real-file tests: CR2, NEF, CR3, ARW — metadata for all four; decoding through the UI tested for CR2 only (needs `npm run fixtures`, files are not committed)
 
 ## Phase 3 — Develop engine

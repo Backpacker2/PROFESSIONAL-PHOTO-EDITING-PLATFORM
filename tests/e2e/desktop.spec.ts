@@ -304,3 +304,26 @@ test("F toggles full-screen, but not while typing in a field", async ({ page }) 
   await expect(keywords).toHaveValue("fog");
   expect(await fullScreen()).toBe(false);
 });
+
+test("a fast burst of wheel zoom adds up and keeps the point under the pointer", async ({ page }) => {
+  await importFiles(page, [JPEG_A]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  const canvas = page.getByTestId("develop-canvas");
+  await expect(canvas).toBeVisible({ timeout: 60_000 });
+  const before = (await canvas.boundingBox())!;
+  const x = before.x + before.width * 0.3;
+  const y = before.y + before.height * 0.6;
+  // Ten wheel steps in one go, as a trackpad sends them: none may be lost to a stale view.
+  await canvas.evaluate(
+    (el, { x, y }) => {
+      for (let i = 0; i < 10; i++) el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    },
+    { x, y },
+  );
+  await expect(page.getByTestId("zoom-level")).not.toHaveText("Fit");
+  const after = (await canvas.boundingBox())!;
+  // Each step zooms by e^0.15: ten give e^1.5 ≈ 4.48.
+  expect(after.width / before.width).toBeCloseTo(Math.exp(1.5), 1);
+  expect((x - after.x) / after.width).toBeCloseTo((x - before.x) / before.width, 2);
+  expect((y - after.y) / after.height).toBeCloseTo((y - before.y) / before.height, 2);
+});

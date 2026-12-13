@@ -40,6 +40,9 @@ test("mobile: two fingers pinch-zoom the photo around the point between them", a
   const canvas = page.getByTestId("develop-canvas");
   await expect(canvas).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("zoom-level")).toHaveText("Fit");
+  // The preview uses the full width of the phone.
+  const viewport = (await page.getByTestId("viewport").boundingBox())!;
+  expect(viewport.width).toBeCloseTo(page.viewportSize()!.width, 0);
   const before = (await canvas.boundingBox())!;
 
   // Spread two fingers from 60 px to 240 px apart, a little left of the photo's centre.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { aiMasks } from "@/modules/ai";
 import { segmentationInput } from "@/modules/ai";
 import { AI_TARGET_LABELS, type AiTarget } from "@/modules/ai";
@@ -327,12 +327,23 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const left = (box[0] - width) / 2 + (zoom === "fit" ? 0 : pan[0]);
   const top = (box[1] - height) / 2 + (zoom === "fit" ? 0 : pan[1]);
 
+  /**
+   * The view as last placed. Zoom events (wheel, trackpad, pinch) can arrive faster than the view
+   * re-renders: placeAt updates this at once, and every render sets it to what is shown, so each
+   * event builds on the newest view instead of a stale one.
+   */
+  const view = useRef({ scale, left, top });
+  useLayoutEffect(() => {
+    view.current = { scale, left, top };
+  });
+
   /** Shows the image at `next` scale with image point (ix, iy) at viewport point (cx, cy). */
   const placeAt = useCallback(
     (next: number, ix: number, iy: number, cx: number, cy: number) => {
       const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
       const newLeft = cx - ix * clamped;
       const newTop = cy - iy * clamped;
+      view.current = { scale: clamped, left: newLeft, top: newTop };
       setPan([newLeft - (box[0] - outSize[0] * clamped) / 2, newTop - (box[1] - outSize[1] * clamped) / 2]);
       setZoom(clamped);
     },
@@ -340,8 +351,11 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   );
   /** Zooms by `factor`, keeping the image point under (cx, cy) fixed. */
   const zoomAt = useCallback(
-    (factor: number, cx: number, cy: number) => placeAt(scale * factor, (cx - left) / scale, (cy - top) / scale, cx, cy),
-    [placeAt, scale, left, top],
+    (factor: number, cx: number, cy: number) => {
+      const v = view.current;
+      placeAt(v.scale * factor, (cx - v.left) / v.scale, (cy - v.top) / v.scale, cx, cy);
+    },
+    [placeAt],
   );
 
   // Pointer handling: one pointer pans, two pointers pinch-zoom.
@@ -353,17 +367,21 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
    */
   const pinch = useRef<{ distance: number; scale: number; ix: number; iy: number } | null>(null);
   const swipe = useRef<{ x: number; y: number; time: number } | null>(null);
+  /** Starts a pinch from the two fingers down now (also when a third finger lifts). */
+  const startPinch = () => {
+    const [a, b] = [...pointers.current.values()];
+    const rect = container.current!.getBoundingClientRect();
+    const v = view.current;
+    const mx = (a.x + b.x) / 2 - rect.left;
+    const my = (a.y + b.y) / 2 - rect.top;
+    pinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), scale: v.scale, ix: (mx - v.left) / v.scale, iy: (my - v.top) / v.scale };
+  };
   const onPointerDown = (e: React.PointerEvent) => {
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     swipe.current = pointers.current.size === 1 && e.pointerType === "touch" ? { x: e.clientX, y: e.clientY, time: e.timeStamp } : null;
-    if (pointers.current.size === 2) {
-      const [a, b] = [...pointers.current.values()];
-      const rect = container.current!.getBoundingClientRect();
-      const mx = (a.x + b.x) / 2 - rect.left;
-      const my = (a.y + b.y) / 2 - rect.top;
-      pinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), scale, ix: (mx - left) / scale, iy: (my - top) / scale };
-    }
+    if (pointers.current.size === 2) startPinch();
+    else if (pointers.current.size > 2) pinch.current = null;
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const prev = pointers.current.get(e.pointerId);
@@ -389,7 +407,8 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
     }
     if (pointers.current.size > 1) swipe.current = null;
     pointers.current.delete(e.pointerId);
-    if (pointers.current.size < 2) pinch.current = null;
+    if (pointers.current.size === 2) startPinch();
+    else pinch.current = null;
   };
 
   useEffect(() => {

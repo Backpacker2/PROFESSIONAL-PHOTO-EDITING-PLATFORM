@@ -85,7 +85,11 @@ export function PresetPanel() {
   const listRef = useRef<HTMLDivElement>(null);
   /** Focuses a preset's row once it has rendered (its row moves to another list when its folder changes). */
   const focusPreset = (id: string) =>
-    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-preset-id="${CSS.escape(id)}"] [data-testid="preset-item"]`)?.focus());
+    requestAnimationFrame(() => {
+      const row = listRef.current?.querySelector<HTMLElement>(`[data-preset-id="${CSS.escape(id)}"] [data-testid="preset-item"]`);
+      // The search may hide the row in its new folder: then the search field takes focus.
+      (row ?? searchRef.current)?.focus();
+    });
   const moveToFolder = async (preset: Preset) => {
     const group = window.prompt("Folder name", preset.group);
     if (!group?.trim() || group.trim() === preset.group) return;
