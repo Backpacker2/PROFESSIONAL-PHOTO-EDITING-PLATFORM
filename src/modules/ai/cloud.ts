@@ -1,12 +1,11 @@
-import Anthropic from "@anthropic-ai/sdk";
-
 /**
  * Cloud AI (opt-in): suggestions for a photo's title, caption and keywords from Claude, through
  * the Anthropic API with the user's own API key. Nothing is sent unless the user has saved a key
  * on this device, agreed to what is sent, and asked for suggestions for one photo. What is sent:
  * one JPEG of the photo as edited, at most CLOUD_IMAGE_SIZE px on its long side, and the
  * instruction below; no file name, metadata or location. The key and the agreement stay on
- * this device (they are never synced).
+ * this device (they are never synced). The request itself is in cloudRequest.ts, which loads the
+ * API client; it is imported only when suggestions are asked for.
  */
 
 /** Key of the device-only settings in the catalog's key/value store (not in SYNCED_SETTING_KEYS). */
@@ -47,7 +46,7 @@ export const SUGGESTION_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-const INSTRUCTION =
+export const INSTRUCTION =
   "Suggest catalog metadata for this photograph: a short title, a factual caption of one or two sentences, " +
   "and search keywords. Describe only what is visible; do not guess names of people or exact places.";
 
@@ -92,54 +91,6 @@ export function parseSuggestion(text: string): MetadataSuggestion {
     if (keywords.length === MAX_KEYWORDS) break;
   }
   return { title: clean(v.title, MAX_TITLE), caption: clean(v.caption, MAX_CAPTION), keywords };
-}
-
-/** Asks Claude for suggestions for one photo (`jpeg`: base64 JPEG data, at most CLOUD_IMAGE_SIZE px). */
-export async function requestSuggestion(jpeg: string, settings: CloudAiSettings, signal?: AbortSignal): Promise<MetadataSuggestion> {
-  if (!cloudAiReady(settings)) throw new CloudAiError("Save an API key and agree to what is sent first.");
-  // The key is the user's own and stays in their browser; requests go straight to the API.
-  // The API itself, whatever the environment says (no proxy or other base URL from it).
-  const client = new Anthropic({ apiKey: settings.apiKey, baseURL: "https://api.anthropic.com", dangerouslyAllowBrowser: true });
-  let response: Anthropic.Beta.BetaMessage;
-  try {
-    response = await client.beta.messages.create(
-      {
-        model: CLOUD_AI_MODEL,
-        max_tokens: 16000,
-        // A short, simple answer: little reasoning needed.
-        output_config: { effort: "low", format: { type: "json_schema", schema: SUGGESTION_SCHEMA } },
-        // A request the model declines is answered by the fallback the API chooses.
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } },
-              { type: "text", text: INSTRUCTION },
-            ],
-          },
-        ],
-      },
-      { signal },
-    );
-  } catch (error) {
-    throw describeError(error);
-  }
-  if (response.stop_reason === "refusal") throw new CloudAiError("The model declined to describe this photo.");
-  if (response.stop_reason === "max_tokens") throw new CloudAiError("The answer was cut off.");
-  const text = response.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  return parseSuggestion(text);
-}
-
-function describeError(error: unknown): Error {
-  if (error instanceof Anthropic.APIUserAbortError) return error;
-  if (error instanceof Anthropic.AuthenticationError) return new CloudAiError("The API key was not accepted.");
-  if (error instanceof Anthropic.PermissionDeniedError) return new CloudAiError("This API key may not use the model.");
-  if (error instanceof Anthropic.RateLimitError) return new CloudAiError("Too many requests for this API key; try again later.");
-  if (error instanceof Anthropic.APIConnectionError) return new CloudAiError("The Anthropic API could not be reached.");
-  if (error instanceof Anthropic.APIError) return new CloudAiError(`The Anthropic API answered with an error (${error.status ?? "unknown"}).`);
-  return error instanceof Error ? error : new Error(String(error));
 }
 
 /** The photo as sent: JPEG at most CLOUD_IMAGE_SIZE px on its long side, as base64. */

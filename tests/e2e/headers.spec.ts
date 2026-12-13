@@ -14,9 +14,10 @@ test("sends a Content Security Policy and the other security headers", async ({ 
   expect(csp["default-src"]).toBe("'self'");
   // No eval in production; WebAssembly may compile.
   expect(csp["script-src"]).toBe("'self' 'unsafe-inline' 'wasm-unsafe-eval'");
-  // The cloud project the build was configured with, and nothing else outside this origin.
+  // The Anthropic API (opt-in cloud AI) and the cloud project the build was configured with, and
+  // nothing else outside this origin.
   const cloud = new URL(process.env.E2E_CLOUD_URL ?? "http://cloud.e2e.test").origin;
-  expect(csp["connect-src"]).toBe(`'self' blob: data: ${cloud}`);
+  expect(csp["connect-src"]).toBe(`'self' blob: data: https://api.anthropic.com ${cloud}`);
   expect(csp["object-src"]).toBe("'none'");
   expect(csp["frame-ancestors"]).toBe("'none'");
   expect(headers["x-content-type-options"]).toBe("nosniff");

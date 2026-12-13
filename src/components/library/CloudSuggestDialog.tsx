@@ -9,7 +9,6 @@ import {
   cloudAiReady,
   imageForCloud,
   readCloudAiSettings,
-  requestSuggestion,
   type CloudAiSettings,
   type MetadataSuggestion,
 } from "@/modules/ai";
@@ -62,9 +61,17 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
     try {
       const previews = await getPreviews(await getDb(), photo.id);
       if (!previews) throw new Error("This photo has no preview yet.");
-      const result = await requestSuggestion(await imageForCloud(previews.preview), settings!, controller.signal);
+      const image = await imageForCloud(previews.preview);
+      // The API client is loaded only now, when it is needed.
+      const { requestSuggestion } = await import("@/modules/ai/cloudRequest");
+      const result = await requestSuggestion(image, settings!, controller.signal);
       setSuggestion(result);
-      setKeep({ title: !!result.title, caption: !!result.caption, keywords: new Set(result.keywords) });
+      // A title or caption the photo already has is replaced only if the user ticks it.
+      setKeep({
+        title: !!result.title && !photo.metadata.title,
+        caption: !!result.caption && !photo.metadata.caption,
+        keywords: new Set(result.keywords.filter((k) => !hasKeyword(photo, k))),
+      });
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message || String(e));
     } finally {
@@ -76,12 +83,17 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
   const apply = async () => {
     if (!suggestion) return;
     const added = suggestion.keywords.filter((k) => keep.keywords.has(k));
+    // Keywords the photo has in another letter case are not added again.
     await update([photo.id], (p) => ({
       metadata: {
         ...p.metadata,
         ...(keep.title && suggestion.title ? { title: suggestion.title } : {}),
         ...(keep.caption && suggestion.caption ? { caption: suggestion.caption } : {}),
-        keywords: applyKeywordChange(p.metadata.keywords ?? [], added, []),
+        keywords: applyKeywordChange(
+          p.metadata.keywords ?? [],
+          added.filter((k) => !hasKeyword(p, k)),
+          [],
+        ),
       },
     }));
     onClose();
@@ -95,7 +107,14 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
       footer={
         <>
           {settings && (
-            <Button variant="danger" className="mr-auto" onClick={() => void store(null).then(() => setSuggestion(null))}>
+            <Button
+              variant="danger"
+              className="mr-auto"
+              onClick={() => {
+                request.current?.abort();
+                void store(null).then(() => setSuggestion(null));
+              }}
+            >
               Forget key
             </Button>
           )}
@@ -141,7 +160,7 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
             <ul className="list-disc space-y-1 pl-5 text-dim">
               <li>
                 For each photo you ask about, one JPEG of the photo as edited, at most {CLOUD_IMAGE_SIZE} px, is sent to the {CLOUD_AI_PROVIDER} API
-                (model {CLOUD_AI_MODEL}) with your API key. No file name, metadata or location is sent.
+                (model {CLOUD_AI_MODEL}, or a fallback Claude model the API picks if that one declines) with your API key. No file name, metadata or location is sent.
               </li>
               <li>Requests are billed to your API account and handled under Anthropic&apos;s terms and data retention.</li>
               <li>Nothing is sent in the background: only when you press Suggest.</li>
@@ -162,6 +181,7 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
                 <span>
                   <span className="text-faint">Title: </span>
                   {suggestion.title}
+                  {photo.metadata.title && <span className="block text-faint">Replaces: {photo.metadata.title}</span>}
                 </span>
               </label>
             )}
@@ -171,6 +191,7 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
                 <span>
                   <span className="text-faint">Caption: </span>
                   {suggestion.caption}
+                  {photo.metadata.caption && <span className="block text-faint">Replaces: {photo.metadata.caption}</span>}
                 </span>
               </label>
             )}
@@ -203,4 +224,10 @@ export function CloudSuggestDialog({ photo, onClose }: { photo: Photo; onClose()
       </div>
     </Dialog>
   );
+}
+
+/** True when the photo already has this keyword, in any letter case. */
+function hasKeyword(photo: Photo, keyword: string): boolean {
+  const k = keyword.toLowerCase();
+  return (photo.metadata.keywords ?? []).some((existing) => existing.toLowerCase() === k);
 }

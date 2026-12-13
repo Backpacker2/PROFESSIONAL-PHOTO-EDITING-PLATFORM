@@ -20,6 +20,5 @@ export {
   cloudAiReady,
   imageForCloud,
   readCloudAiSettings,
-  requestSuggestion,
 } from "./cloud";
 export type { CloudAiSettings, MetadataSuggestion } from "./cloud";

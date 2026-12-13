@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SYNCED_SETTING_KEYS } from "@/modules/sync/tables";
-import { CLOUD_AI_KEY, CLOUD_AI_MODEL, CloudAiError, cloudAiReady, parseSuggestion, readCloudAiSettings, requestSuggestion, SUGGESTION_SCHEMA } from "./cloud";
+import { CLOUD_AI_KEY, CLOUD_AI_MODEL, CloudAiError, cloudAiReady, parseSuggestion, readCloudAiSettings, SUGGESTION_SCHEMA } from "./cloud";
+import { requestSuggestion } from "./cloudRequest";
 
 const READY = { apiKey: "sk-ant-test", consentedAt: 1 };
 

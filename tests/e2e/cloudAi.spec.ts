@@ -32,7 +32,7 @@ function answer(route: Route, status: number, body: unknown) {
 
 test("cloud AI suggests a title, caption and keywords only with a key and consent", async ({ page }) => {
   const requests: { headers: Record<string, string>; body: Record<string, unknown> }[] = [];
-  let reply: (route: Route) => Promise<void> = (route) =>
+  const suggestionReply = (suggestion: unknown) => (route: Route) =>
     answer(route, 200, {
       id: "msg_e2e",
       type: "message",
@@ -41,13 +41,9 @@ test("cloud AI suggests a title, caption and keywords only with a key and consen
       stop_reason: "end_turn",
       stop_sequence: null,
       usage: { input_tokens: 10, output_tokens: 10 },
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({ title: "Soft  gradient", caption: "A smooth colour gradient.", keywords: ["Gradient", "abstract", "smooth tones"] }),
-        },
-      ],
+      content: [{ type: "text", text: JSON.stringify(suggestion) }],
     });
+  let reply = suggestionReply({ title: "Soft  gradient", caption: "A smooth colour gradient.", keywords: ["Gradient", "abstract", "smooth tones"] });
   await page.context().route(API, async (route) => {
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
     requests.push({ headers: route.request().headers(), body: route.request().postDataJSON() });
@@ -57,6 +53,9 @@ test("cloud AI suggests a title, caption and keywords only with a key and consen
   await openApp(page);
   await importFiles(page, [JPEG_A]);
   await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+  // A keyword the photo already has, in another letter case than the suggestion's.
+  await page.getByTestId("info-panel").getByPlaceholder("Comma separated").fill("Gradient");
+  await page.getByTestId("info-panel").getByPlaceholder("Comma separated").press("Enter");
   await page.getByRole("button", { name: /Suggest title, caption and keywords/ }).click();
   const dialog = page.getByRole("dialog");
   const suggest = dialog.getByTestId("request-suggestion");
@@ -90,7 +89,11 @@ test("cloud AI suggests a title, caption and keywords only with a key and consen
   expect(Math.min(size.width, size.height)).toBeGreaterThan(0);
   expect(JSON.stringify(body)).not.toContain("gradient-a");
 
-  // Keep the title and two of the three keywords; drop the caption.
+  // The keyword the photo already has starts unticked; ticked, it is still not added twice.
+  // Keep the title and "abstract"; drop the caption and "smooth tones".
+  await expect(suggestion.getByRole("checkbox", { name: "gradient" })).not.toBeChecked();
+  await suggestion.getByRole("checkbox", { name: "gradient" }).check();
+  await expect(suggestion.getByLabel("Keep title")).toBeChecked();
   await suggestion.getByLabel("Keep caption").uncheck();
   await suggestion.getByRole("checkbox", { name: "smooth tones" }).uncheck();
   await dialog.getByTestId("apply-suggestion").click();
@@ -100,7 +103,7 @@ test("cloud AI suggests a title, caption and keywords only with a key and consen
   await expect(info.getByTestId("photo-title")).toHaveText("Soft gradient");
   await expect(info.getByTestId("photo-caption")).toHaveCount(0);
   const keywords = info.getByPlaceholder("Comma separated");
-  await expect(keywords).toHaveValue("gradient, abstract");
+  await expect(keywords).toHaveValue("Gradient, abstract");
   // The keyword field shows the new keywords, so saving it does not undo them.
   await keywords.focus();
   await keywords.blur();
@@ -115,10 +118,20 @@ test("cloud AI suggests a title, caption and keywords only with a key and consen
   await expect(page.getByText("Opening catalog…")).toHaveCount(0, { timeout: 60_000 });
   await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
   await page.getByRole("button", { name: /Suggest title, caption and keywords/ }).click();
+
+  // A title the photo already has is shown and is replaced only if the user ticks it.
+  reply = suggestionReply({ title: "Another title", caption: "", keywords: [] });
+  await dialog.getByTestId("request-suggestion").click();
+  await expect(suggestion).toContainText("Replaces: Soft gradient");
+  await expect(suggestion.getByLabel("Keep title")).not.toBeChecked();
+  await dialog.getByTestId("apply-suggestion").click();
+  await expect(info.getByTestId("photo-title")).toHaveText("Soft gradient");
+  await page.getByRole("button", { name: /Suggest title, caption and keywords/ }).click();
+
   reply = (route) => answer(route, 401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
   await dialog.getByTestId("request-suggestion").click();
   await expect(dialog.getByRole("alert")).toHaveText("The API key was not accepted.");
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(3);
   await dialog.getByRole("button", { name: "Forget key" }).click();
   await expect(dialog).toContainText("Cloud AI is off");
   await expect(dialog.getByTestId("request-suggestion")).toBeDisabled();
