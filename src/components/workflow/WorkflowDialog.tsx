@@ -225,6 +225,8 @@ function StepEditor({ steps, onChange }: { steps: WorkflowStep[]; onChange(steps
             onDragStart={(e) => {
               setDragging(i);
               e.dataTransfer.effectAllowed = "move";
+              // Firefox starts a drag only when it carries data; a type of our own is dropped nowhere else.
+              e.dataTransfer.setData("application/x-workflow-step", String(i));
             }}
             onDragOver={(e) => dragging !== null && e.preventDefault()}
             onDrop={(e) => {

@@ -53,6 +53,8 @@ export function WorkspaceDialog({ onClose }: { onClose(): void }) {
       onDragStart={(e) => {
         setDragging(id);
         e.dataTransfer.effectAllowed = "move";
+        // Firefox starts a drag only when it carries data; a type of our own is dropped nowhere else.
+        e.dataTransfer.setData("application/x-workspace-panel", id);
       }}
       onDragOver={(e) => dragging && e.preventDefault()}
       onDrop={(e) => {
