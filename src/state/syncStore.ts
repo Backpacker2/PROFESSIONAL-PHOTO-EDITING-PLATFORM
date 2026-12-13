@@ -17,6 +17,7 @@ import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { useDevelop } from "./developStore";
 import { setOriginalSource } from "./originals";
+import { usePlan } from "./planStore";
 import { forgetPreviews } from "./thumbnails";
 
 /**
@@ -112,7 +113,10 @@ export const useSync = create<SyncState>((set, get) => ({
     client.auth.onAuthStateChange((_event, session) => {
       const user = userOf(session);
       // Another account's sync results are not this one's.
-      if (user?.id !== get().user?.id) set({ lastSync: null, mismatch: null });
+      if (user?.id !== get().user?.id) {
+        set({ lastSync: null, mismatch: null });
+        usePlan.getState().clear();
+      }
       set({ user });
     });
   },
@@ -155,6 +159,7 @@ export const useSync = create<SyncState>((set, get) => ({
     if (!client) return;
     await client.auth.signOut();
     set({ user: null, lastSync: null, error: null, notice: null, mismatch: null });
+    usePlan.getState().clear();
   },
 
   syncNow: () => sync(false),

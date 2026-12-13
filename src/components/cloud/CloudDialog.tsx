@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { IN_FORCE, usePlan, type PlanInfo } from "@/state/planStore";
 import { useSync, type CloudReport } from "@/state/syncStore";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -123,7 +124,70 @@ function Account({ email }: { email: string }) {
         </section>
       )}
       {lastSync && <Summary at={lastSync.at} report={lastSync.report} />}
+      <Plan />
     </div>
+  );
+}
+
+const gigabytes = (bytes: number) => (bytes >= 1024 ** 4 ? `${bytes / 1024 ** 4} TB` : `${Math.round(bytes / 1024 ** 3)} GB`);
+
+/** What a plan includes, in a few words. */
+function describe(plan: PlanInfo): string {
+  const photos = plan.max_photos === null ? "unlimited photos" : `${plan.max_photos} photos`;
+  const originals = plan.storage_bytes === 0 ? "no original files" : plan.storage_bytes === null ? "unlimited original files" : `${gigabytes(plan.storage_bytes)} of original files`;
+  return `${photos} in the cloud, ${originals}${plan.cloud_ai ? ", cloud AI" : ""}`;
+}
+
+/** The account's plan, and buying or managing a subscription (Stripe). */
+function Plan() {
+  const { plans, current, subscription, busy, error, notice } = usePlan();
+  const lastSync = useSync((s) => s.lastSync);
+  useEffect(() => {
+    void usePlan.getState().load();
+  }, [lastSync]);
+  if (!current) {
+    return error ? (
+      <p className="text-danger" role="alert">
+        {error}
+      </p>
+    ) : null;
+  }
+  const subscribed = subscription !== null && IN_FORCE.has(subscription.status) && subscription.stripe_subscription_id !== null;
+  const forSale = plans.filter((p) => p.stripe_price_id !== null && p.id !== current.id);
+  const renews = subscribed && subscription.current_period_end ? new Date(subscription.current_period_end).toLocaleDateString() : null;
+  return (
+    <section className="space-y-2 rounded border border-line p-2" aria-label="Plan" data-testid="plan">
+      <p>
+        Plan: <strong>{current.name}</strong> — {describe(current)}
+        {renews && <span className="text-dim"> (current period until {renews})</span>}
+      </p>
+      {notice && <p role="status">{notice}</p>}
+      {subscribed ? (
+        <Button disabled={busy} onClick={() => void usePlan.getState().manage()}>
+          Manage subscription
+        </Button>
+      ) : (
+        forSale.length > 0 && (
+          <ul className="space-y-1.5">
+            {forSale.map((plan) => (
+              <li key={plan.id} className="flex items-center justify-between gap-2">
+                <span className="text-dim">
+                  {plan.name}: {describe(plan)}
+                </span>
+                <Button variant="primary" disabled={busy} onClick={() => void usePlan.getState().upgrade(plan.id)}>
+                  Upgrade to {plan.name}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+      {error && (
+        <p className="text-danger" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

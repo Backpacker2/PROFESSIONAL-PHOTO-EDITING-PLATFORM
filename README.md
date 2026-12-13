@@ -39,7 +39,8 @@ npm run test:e2e     # end-to-end tests against a production build
 
 | Path | Contents |
 | ---- | -------- |
-| `src/app` | Next.js app entry (layout, page, PWA manifest) |
+| `src/app` | Next.js app entry (layout, page, PWA manifest) and the billing routes (`api/billing`) |
+| `src/server` | Server-only code: billing with Stripe (Checkout, Billing Portal, webhook) |
 | `src/components` | User interface: `shell` (desktop/mobile layout, shortcuts), `library`, `develop`, `presets`, `import`, `export`, `workspace`, `workflow`, `ui` (buttons, sliders, dialogs) |
 | `src/state` | UI state (zustand): catalog mirror, develop session, view, panels, workspaces, shortcuts, workflows (library and runner), thumbnails, export queue, cloud account and sync |
 | `src/lib` | Small shared helpers (ids, TIFF reader and writer, file naming templates, downloads) |
@@ -62,5 +63,5 @@ npm run test:e2e     # end-to-end tests against a production build
 | `supabase` | Cloud schema (migrations with RLS, plans, storage) and its tests (PGlite; PostgREST on PostgreSQL) |
 | `scripts` | Fixture and AI model download, copying of runtime files to `public/vendor` |
 
-Modules that are still to come (more AI tools, billing)
+Modules that are still to come (more AI tools)
 are listed with their status in [docs/TODO.md](docs/TODO.md).

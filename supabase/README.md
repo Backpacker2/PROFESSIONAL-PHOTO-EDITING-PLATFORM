@@ -33,4 +33,8 @@ the `previews` bucket, a separate limit):
 | Professional | unlimited           | 200 GiB               | 50 GiB          | yes      |
 | Premium      | unlimited           | 2 TiB                 | 200 GiB         | yes      |
 
-Set `stripe_price_id` on the paid plans to the Stripe prices that sell them.
+Set `stripe_price_id` on the paid plans to the Stripe prices that sell them, give the server its
+Stripe and service-role settings (see `.env.example`) and point a Stripe webhook at
+`/api/billing/webhook` (events `checkout.session.completed` and
+`customer.subscription.created`/`updated`/`deleted`). `tests/billing.test.ts` tests the server's
+billing code against PostgREST and a local stand-in for the Stripe API (`tests/stripeStub.ts`).

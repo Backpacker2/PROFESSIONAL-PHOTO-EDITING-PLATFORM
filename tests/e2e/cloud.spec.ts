@@ -201,3 +201,46 @@ test("syncs a catalog between two devices of one account", async ({ browser }) =
   await a.close();
   await b.close();
 });
+
+test("shows the plan, buys one through the server's Checkout route and returns to it", async ({ browser }) => {
+  api.sql("update public.plans set stripe_price_id = 'price_pro' where id = 'professional'");
+  api.sql("update public.plans set stripe_price_id = 'price_premium' where id = 'premium'");
+  const buyer = { uid: api.createUser("buyer@example.test"), email: "buyer@example.test", password: "plan buyer" };
+  const context = await browser.newContext();
+  await connect(context, buyer);
+  const page = await context.newPage();
+  await openApp(page);
+  await signIn(page, buyer.email, buyer.password);
+  const plan = page.getByTestId("plan");
+  await expect(plan).toContainText("Plan: Free — 500 photos in the cloud, no original files");
+  await expect(plan).toContainText("Professional: unlimited photos in the cloud, 200 GB of original files, cloud AI");
+
+  // This test server has no Stripe keys: its real billing route says so.
+  await plan.getByRole("button", { name: "Upgrade to Professional" }).click();
+  await expect(plan.getByRole("alert")).toHaveText("Billing is not set up on this server.");
+
+  // With billing set up, the route answers with Stripe's Checkout page, where the app goes.
+  let asked: { authorization: string | undefined; body: unknown } | null = null;
+  await page.route("**/api/billing/checkout", async (route) => {
+    asked = { authorization: route.request().headers()["authorization"], body: route.request().postDataJSON() };
+    await route.fulfill({ json: { url: `${CLOUD}/stripe-checkout` } });
+  });
+  await page.route(`${CLOUD}/stripe-checkout`, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Stripe Checkout</h1>" }));
+  await plan.getByRole("button", { name: "Upgrade to Premium" }).click();
+  await expect(page.getByRole("heading", { name: "Stripe Checkout" })).toBeVisible();
+  expect(asked).toEqual({ authorization: expect.stringMatching(/^Bearer ey/), body: { plan: "premium" } });
+
+  // Stripe's webhook recorded the subscription; Checkout sends the user back.
+  api.sql(
+    `insert into public.subscriptions (user_id, plan_id, status, stripe_customer_id, stripe_subscription_id, current_period_end)
+     values ('${buyer.uid}', 'premium', 'active', 'cus_e2e', 'sub_e2e', now() + interval '30 days')`,
+  );
+  await page.goto("/?billing=success");
+  const dialog = page.getByRole("dialog", { name: "Cloud sync" });
+  await expect(dialog.getByTestId("plan")).toContainText("Plan: Premium — unlimited photos in the cloud, 2 TB of original files, cloud AI");
+  await expect(dialog.getByTestId("plan").getByRole("status")).toContainText("Your plan changes as soon as Stripe confirms");
+  await expect(dialog.getByRole("button", { name: "Manage subscription" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /Upgrade to/ })).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  await context.close();
+});
