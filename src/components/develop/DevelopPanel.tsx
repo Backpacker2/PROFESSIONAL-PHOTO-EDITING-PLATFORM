@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CROP_ASPECTS, cropToAspect, RANGES, straightenCrop } from "@/modules/develop";
 import { PROFILES } from "@/modules/develop";
-import { COLOR_BANDS, cloneSettings, type ColorBand, type CropAspect, type WhiteBalanceMode } from "@/modules/develop";
+import { COLOR_BANDS, cloneSettings, type ColorBand, type CropAspect, type DevelopSettings, type WhiteBalanceMode } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
 import { useCropEdit } from "@/state/cropEditStore";
 import { Button } from "../ui/Button";
@@ -391,16 +391,27 @@ export function CropSection() {
 
 /**
  * Straighten: the crop follows the angle, keeping its centre and shape and shrinking only as far
- * as needed to show no empty corners. It is fitted from the crop the gesture started with (the
- * committed one), so turning back during one drag grows it again.
+ * as needed to show no empty corners. It is fitted from the crop a run of straightening started
+ * from, so turning back (in one drag or step by step with the keyboard) grows it again. Any other
+ * change to the crop (edges, aspect, the crop tool, undo) starts a new run from that crop.
  */
+type Crop = DevelopSettings["crop"];
+
 function StraightenSlider() {
   const angle = useDevelop((s) => s.settings!.crop.angle);
   const source = useDevelop((s) => s.source);
   const range = RANGES["crop.angle"];
+  /** The crop the current run started from, and the crop it last committed. */
+  const run = useRef<{ photoId: string; base: Crop; last: Crop } | null>(null);
+  const baseCrop = (): Crop => {
+    const { doc, settings, photo } = useDevelop.getState();
+    const committed = doc?.settings.crop ?? settings!.crop;
+    const current = run.current;
+    if (current && photo && current.photoId === photo.id && sameCrop(current.last, committed)) return current.base;
+    return committed;
+  };
   const cropFor = (degrees: number) => {
-    const { doc, settings } = useDevelop.getState();
-    const base = doc?.settings.crop ?? settings!.crop;
+    const base = baseCrop();
     return source ? straightenCrop(base, degrees, source.fullWidth, source.fullHeight) : { ...base, angle: degrees };
   };
   return (
@@ -414,11 +425,19 @@ function StraightenSlider() {
       defaultValue={0}
       onChange={(v) => useDevelop.getState().change("crop", cropFor(v))}
       onCommit={(v) => {
-        useDevelop.getState().change("crop", cropFor(v));
+        const base = baseCrop();
+        const crop = cropFor(v);
+        const photo = useDevelop.getState().photo;
+        useDevelop.getState().change("crop", crop);
+        run.current = photo ? { photoId: photo.id, base, last: crop } : null;
         void useDevelop.getState().commit("Straighten");
       }}
     />
   );
+}
+
+function sameCrop(a: Crop, b: Crop): boolean {
+  return (Object.keys(a) as (keyof Crop)[]).every((k) => a[k] === b[k]) && Object.keys(a).length === Object.keys(b).length;
 }
 
 export function CalibrationSection() {

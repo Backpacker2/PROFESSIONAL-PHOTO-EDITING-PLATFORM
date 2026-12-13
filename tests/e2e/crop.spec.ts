@@ -129,6 +129,14 @@ test("a straightened crop is dragged in its own rotated frame and keeps its corn
   await expect.poll(() => value(page, "Left")).toBeCloseTo(0.056, 2);
   expect(await value(page, "Top")).toBeCloseTo(0.056, 2);
   expect(await value(page, "Right")).toBeCloseTo(0.944, 2);
+  // Past the angle and back, one keyboard step at a time: the crop grows back with the angle.
+  for (let i = 0; i < 30; i++) await page.keyboard.press("ArrowRight"); // +8°
+  await expect(page.getByRole("button", { name: "Edit Straighten value" })).toHaveText("+8.0°");
+  await expect.poll(() => value(page, "Left")).toBeGreaterThan(0.075);
+  for (let i = 0; i < 30; i++) await page.keyboard.press("ArrowLeft"); // +5°
+  await expect(page.getByRole("button", { name: "Edit Straighten value" })).toHaveText("+5.0°");
+  await expect.poll(() => value(page, "Left")).toBeCloseTo(0.056, 2);
+  expect(await value(page, "Right")).toBeCloseTo(0.944, 2);
   await page.getByLabel("Crop aspect").selectOption("4:5");
   // A new aspect at 5° is fitted the same way: a full-height 4:5 would show empty corners.
   await expect.poll(() => value(page, "Top")).toBeGreaterThan(0.02);
