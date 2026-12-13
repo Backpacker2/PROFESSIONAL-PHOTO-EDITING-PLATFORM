@@ -44,4 +44,4 @@ export const TABLES: Record<SyncKind, TableSpec> = {
  * shortcuts and workflows are kept in the browser's local storage, not in the catalog, and are
  * not synced yet.
  */
-export const SYNCED_SETTING_KEYS: readonly string[] = ["export.presets"];
+export const SYNCED_SETTING_KEYS: readonly string[] = ["export.presets", "import.presets"];

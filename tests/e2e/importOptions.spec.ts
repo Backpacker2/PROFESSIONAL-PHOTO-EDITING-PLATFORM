@@ -5,7 +5,8 @@ import { FIXTURES, importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
 
 /**
  * Import options: folder and file name templates, an album, a develop preset and metadata
- * (artist, copyright, keywords) are applied to the imported photos; duplicates are skipped.
+ * (artist, copyright, keywords) are applied to the imported photos; duplicates are skipped. The
+ * options can be saved as import presets, and the next import starts from the last options.
  */
 
 test("import options file, name, edit and describe the imported photos; a second import skips the duplicate", async ({ page }) => {
@@ -37,6 +38,14 @@ test("import options file, name, edit and describe the imported photos; a second
   await dialog.getByLabel("Artist").fill("Sam Example");
   await dialog.getByLabel("Copyright").fill("© 2026 Sam Example");
   await dialog.getByLabel("Keywords").fill("beach, summer ,");
+  // These options are saved as an import preset.
+  await expect(dialog.getByLabel("Import preset")).toHaveValue("");
+  page.once("dialog", (d) => {
+    expect(d.message()).toBe("Import preset name");
+    void d.accept("Beach shoot");
+  });
+  await dialog.getByRole("button", { name: "Save as preset" }).click();
+  await expect(dialog.getByLabel("Import preset").locator("option:checked")).toHaveText("Beach shoot");
   await dialog.getByRole("button", { name: "Import 1 photo" }).click();
   await expect(page.getByTestId("import-report")).toContainText("1 imported", { timeout: 60_000 });
   await page.getByRole("button", { name: "Done" }).click();
@@ -79,9 +88,23 @@ test("import options file, name, edit and describe the imported photos; a second
   expect(meta.Copyright).toBe("© 2026 Sam Example");
   expect([meta.subject].flat()).toEqual(["beach", "summer"]);
 
-  // Importing the same file again: it is reported as a duplicate and not added.
-  await page.getByTestId("module-library").click();
+  // The next import, after a reload, starts from the last import's options.
+  await page.reload();
   await page.getByTestId("open-import").click();
+  await expect(dialog.getByLabel("Folder")).toHaveValue("Shoots/{camera}");
+  await expect(dialog.getByLabel("Rename files")).toHaveValue("{camera}-{seq:2}.{ext}");
+  await expect(dialog.getByLabel("Add to album").locator("option:checked")).toHaveText("Trip");
+  await expect(dialog.getByLabel("Apply develop preset").locator("option:checked")).toHaveText("Warm Film 01");
+  await expect(dialog.getByLabel("Keywords")).toHaveValue("beach, summer ,");
+  // Changing an option leaves the preset ("Custom"); choosing the preset brings its options back.
+  await dialog.getByLabel("Folder").fill("Elsewhere");
+  await dialog.getByLabel("Artist").fill("Someone else");
+  await expect(dialog.getByLabel("Import preset").locator("option:checked")).toHaveText("Custom");
+  await dialog.getByLabel("Import preset").selectOption({ label: "Beach shoot" });
+  await expect(dialog.getByLabel("Folder")).toHaveValue("Shoots/{camera}");
+  await expect(dialog.getByLabel("Artist")).toHaveValue("Sam Example");
+
+  // Importing the same file again: it is reported as a duplicate and not added.
   await page.locator("input[type=file]:not([webkitdirectory])").setInputFiles([JPEG_A]);
   await expect(dialog.getByLabel("Skip photos already in the catalog")).toBeChecked();
   await dialog.getByRole("button", { name: "Import 1 photo" }).click();
@@ -91,4 +114,17 @@ test("import options file, name, edit and describe the imported photos; a second
   await page.getByRole("button", { name: "Done" }).click();
   await page.getByRole("complementary").first().getByRole("button", { name: /^All Photos/ }).click();
   await expect(tiles).toHaveCount(2);
+
+  // Deleting the import preset.
+  await page.getByTestId("open-import").click();
+  await dialog.getByLabel("Import preset").selectOption({ label: "Beach shoot" });
+  page.once("dialog", (d) => {
+    expect(d.message()).toBe('Delete import preset "Beach shoot"?');
+    void d.accept();
+  });
+  await dialog.getByRole("button", { name: "Delete preset" }).click();
+  await expect(dialog.getByLabel("Import preset").locator("option")).toHaveText(["None saved"]);
+  await page.reload();
+  await page.getByTestId("open-import").click();
+  await expect(dialog.getByLabel("Import preset").locator("option")).toHaveText(["None saved"]);
 });

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createId } from "@/lib/id";
 import { addSnapshot, canRedo, commitEdit, createEditDocument, goToHistory, MAX_HISTORY, redo, restoreSnapshot, undo } from "@/modules/develop/editDocument";
 import { openCatalog, type CatalogDb } from "./db";
-import { collapseStacks, formatShutter, matchesFilter, matchesSmartCollection, sortPhotos } from "./query";
+import { collapseStacks, dateRuleDay, dateRuleValue, formatShutter, matchesFilter, matchesSmartCollection, parseShutter, sortPhotos } from "./query";
 import {
   addPhoto,
   addToAlbum,
@@ -195,9 +195,41 @@ describe("filtering and sorting", () => {
     expect(photos.filter((p) => matchesSmartCollection(p, rules, "any")).map((p) => p.fileName)).toEqual(["a.jpg", "b.cr3", "c.arw"]);
   });
 
-  it("formats shutter speeds", () => {
+  it("formats shutter speeds and reads them back", () => {
     expect(formatShutter(1 / 250)).toBe("1/250");
     expect(formatShutter(2)).toBe('2"');
+    expect(parseShutter("1/250")).toBe(1 / 250);
+    expect(parseShutter(" 1 / 250 s")).toBe(1 / 250);
+    expect(parseShutter('2"')).toBe(2);
+    expect(parseShutter("0.5")).toBe(0.5);
+    expect(parseShutter("2s")).toBe(2);
+    for (const bad of ["", "fast", "1/0", "0", "-1/250", "1/250/2"]) expect(parseShutter(bad)).toBeUndefined();
+  });
+
+  it("matches capture-date rules by calendar day, the day itself included", () => {
+    const at = (iso: string) => photo({ fileName: iso, metadata: { captureDate: Date.parse(`${iso}Z`) } });
+    const shots = [at("2024-06-15T23:59:59"), at("2024-06-16T00:00:00"), at("2024-06-16T23:59:59.999"), at("2024-06-17T00:00:00")];
+    const on = (op: "gte" | "lte", day: string) =>
+      shots.filter((p) => matchesSmartCollection(p, [{ field: "captureDate", op, value: dateRuleValue(day, op)! }], "all")).map((p) => p.fileName);
+    expect(on("gte", "2024-06-16")).toEqual(["2024-06-16T00:00:00", "2024-06-16T23:59:59.999", "2024-06-17T00:00:00"]);
+    expect(on("lte", "2024-06-16")).toEqual(["2024-06-15T23:59:59", "2024-06-16T00:00:00", "2024-06-16T23:59:59.999"]);
+    expect(dateRuleDay(dateRuleValue("2024-06-16", "lte")!)).toBe("2024-06-16");
+    expect(dateRuleValue("2024-02-30", "gte")).toBeUndefined();
+    expect(dateRuleValue("16-06-2024", "gte")).toBeUndefined();
+  });
+
+  it("matches shutter-speed rules: faster is a shorter time", () => {
+    const shot = (shutter: number) => photo({ fileName: String(shutter), metadata: { shutter } });
+    const shots = [shot(1 / 1000), shot(1 / 250), shot(1 / 60), shot(2)];
+    const faster = shots.filter((p) => matchesSmartCollection(p, [{ field: "shutter", op: "lte", value: parseShutter("1/250")! }], "all"));
+    expect(faster.map((p) => p.metadata.shutter)).toEqual([1 / 1000, 1 / 250]);
+  });
+
+  it("uses the import time, in the capture-date encoding, for photos without a capture date", () => {
+    const imported = new Date(2024, 5, 16, 22, 30).getTime(); // 22:30 local time
+    const p = photo({ fileName: "no-exif.png", importedAt: imported, metadata: {} });
+    expect(matchesSmartCollection(p, [{ field: "captureDate", op: "gte", value: dateRuleValue("2024-06-16", "gte")! }], "all")).toBe(true);
+    expect(matchesSmartCollection(p, [{ field: "captureDate", op: "lte", value: dateRuleValue("2024-06-16", "lte")! }], "all")).toBe(true);
   });
 });
 

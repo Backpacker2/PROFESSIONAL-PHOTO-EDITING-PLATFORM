@@ -1,14 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import type { Album, SmartField, SmartRule } from "@/modules/catalog";
+import { dateRuleDay, dateRuleValue, formatShutter, parseShutter, type Album, type SmartField, type SmartRule } from "@/modules/catalog";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 
 type Op = SmartRule["op"];
 
 /** Field → value type and the operators that make sense for it. */
-const FIELDS: ReadonlyArray<{ id: SmartField; label: string; type: "text" | "number" | "boolean" | "choice"; choices?: string[] }> = [
+type FieldType = "text" | "number" | "boolean" | "choice" | "date" | "shutter";
+
+const FIELDS: ReadonlyArray<{ id: SmartField; label: string; type: FieldType; choices?: string[] }> = [
   { id: "rating", label: "Rating", type: "number" },
   { id: "flag", label: "Flag", type: "choice", choices: ["pick", "reject", "none"] },
   { id: "colorLabel", label: "Color label", type: "choice", choices: ["red", "yellow", "green", "blue", "purple", "none"] },
@@ -19,13 +21,15 @@ const FIELDS: ReadonlyArray<{ id: SmartField; label: string; type: "text" | "num
   { id: "lens", label: "Lens", type: "text" },
   { id: "iso", label: "ISO", type: "number" },
   { id: "aperture", label: "Aperture (f/)", type: "number" },
+  { id: "shutter", label: "Shutter speed", type: "shutter" },
   { id: "focalLength", label: "Focal length (mm)", type: "number" },
+  { id: "captureDate", label: "Capture date", type: "date" },
   { id: "keyword", label: "Keyword", type: "text" },
   { id: "fileName", label: "File name", type: "text" },
   { id: "folder", label: "Folder", type: "text" },
 ];
 
-const OPS: Record<string, ReadonlyArray<{ id: Op; label: string }>> = {
+const OPS: Record<FieldType, ReadonlyArray<{ id: Op; label: string }>> = {
   text: [
     { id: "contains", label: "contains" },
     { id: "notContains", label: "does not contain" },
@@ -39,6 +43,16 @@ const OPS: Record<string, ReadonlyArray<{ id: Op; label: string }>> = {
     { id: "neq", label: "≠" },
   ],
   boolean: [{ id: "eq", label: "is" }],
+  // Both include the day itself (see dateRuleValue).
+  date: [
+    { id: "gte", label: "is on or after" },
+    { id: "lte", label: "is on or before" },
+  ],
+  // Shutter speeds are exposure times: a faster speed is a shorter time.
+  shutter: [
+    { id: "lte", label: "is this fast or faster" },
+    { id: "gte", label: "is this slow or slower" },
+  ],
   choice: [
     { id: "eq", label: "is" },
     { id: "neq", label: "is not" },
@@ -48,7 +62,18 @@ const OPS: Record<string, ReadonlyArray<{ id: Op; label: string }>> = {
 function defaultRule(field: SmartField): SmartRule {
   const def = FIELDS.find((f) => f.id === field)!;
   const op = OPS[def.type][0].id;
-  const value = def.type === "number" ? 0 : def.type === "boolean" ? true : def.type === "choice" ? def.choices![0] : "";
+  const value =
+    def.type === "number"
+      ? 0
+      : def.type === "boolean"
+        ? true
+        : def.type === "choice"
+          ? def.choices![0]
+          : def.type === "date"
+            ? dateRuleValue(new Date().toISOString().slice(0, 10), "gte")!
+            : def.type === "shutter"
+              ? 1 / 250
+              : "";
   return { field, op, value };
 }
 
@@ -101,7 +126,17 @@ export function SmartCollectionDialog({
                   </option>
                 ))}
               </select>
-              <select className="input w-32" aria-label={`Rule ${i + 1} condition`} value={rule.op} onChange={(e) => update(i, { ...rule, op: e.target.value as Op })}>
+              <select
+                className="input w-32"
+                aria-label={`Rule ${i + 1} condition`}
+                value={rule.op}
+                onChange={(e) => {
+                  const op = e.target.value as Op;
+                  // A date's value depends on the condition: the start or the end of the day.
+                  const value = def.type === "date" ? dateRuleValue(dateRuleDay(rule.value as number), op as "gte" | "lte")! : rule.value;
+                  update(i, { ...rule, op, value });
+                }}
+              >
                 {OPS[def.type].map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.label}
@@ -121,6 +156,19 @@ export function SmartCollectionDialog({
                     </option>
                   ))}
                 </select>
+              ) : def.type === "date" ? (
+                <input
+                  className="input"
+                  type="date"
+                  aria-label={`Rule ${i + 1} value`}
+                  value={dateRuleDay(rule.value as number)}
+                  onChange={(e) => {
+                    const value = dateRuleValue(e.target.value, rule.op as "gte" | "lte");
+                    if (value !== undefined) update(i, { ...rule, value });
+                  }}
+                />
+              ) : def.type === "shutter" ? (
+                <ShutterInput label={`Rule ${i + 1} value`} seconds={rule.value as number} onChange={(value) => update(i, { ...rule, value })} />
               ) : (
                 <input
                   className="input"
@@ -139,5 +187,25 @@ export function SmartCollectionDialog({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+/** An exposure time typed as photographers write it ("1/250", "2\""); only valid times are kept. */
+function ShutterInput({ label, seconds, onChange }: { label: string; seconds: number; onChange(seconds: number): void }) {
+  const [text, setText] = useState(formatShutter(seconds));
+  const valid = parseShutter(text) !== undefined;
+  return (
+    <input
+      className="input"
+      aria-label={label}
+      aria-invalid={!valid}
+      title='For example 1/250 or 2"'
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const parsed = parseShutter(e.target.value);
+        if (parsed !== undefined) onChange(parsed);
+      }}
+    />
   );
 }

@@ -8,3 +8,13 @@ export { DEVELOP_PREVIEW_SIZE, PREVIEW_SIZE, THUMBNAIL_SIZE, decodeForDevelop } 
 export { SUPPORTED_EXTENSIONS, extensionOf } from "./fileTypes";
 export { expandFolder, importPhotos } from "./importPhotos";
 export type { ImportFile, ImportOptions, ImportProgress, ImportReport } from "./importPhotos";
+export {
+  DEFAULT_IMPORT_SETTINGS,
+  IMPORT_PRESETS_KEY,
+  keywordList,
+  LAST_IMPORT_SETTINGS_KEY,
+  normalizeImportPresets,
+  normalizeImportSettings,
+  type ImportPreset,
+  type ImportSettings,
+} from "./importPresets";

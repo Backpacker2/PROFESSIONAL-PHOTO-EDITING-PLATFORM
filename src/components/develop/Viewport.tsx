@@ -411,17 +411,23 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
     else pinch.current = null;
   };
 
+  // The wheel listener is attached once and calls the latest zoomAt through a ref: re-attaching
+  // it after each change would leave events between a commit and the effect on the old one.
+  const zoomAtRef = useRef(zoomAt);
+  useLayoutEffect(() => {
+    zoomAtRef.current = zoomAt;
+  });
   useEffect(() => {
     const el = container.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = el.getBoundingClientRect();
-      zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top);
+      zoomAtRef.current(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [zoomAt]);
+  }, []);
 
   const message = error ?? (status === "error" ? loadError : null);
   return (

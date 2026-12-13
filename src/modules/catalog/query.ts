@@ -1,3 +1,4 @@
+import { localFieldsAsUtc, parseWallClock } from "@/lib/time";
 import type { ColorLabel, FileKind, Photo, PickFlag, SmartRule } from "./types";
 
 /**
@@ -141,7 +142,8 @@ function ruleValue(photo: Photo, field: SmartRule["field"], edited: boolean): st
     case "focalLength":
       return m.focalLength;
     case "captureDate":
-      return m.captureDate ?? photo.importedAt;
+      // Same encoding as capture dates (wall clock as UTC): importedAt is a real instant.
+      return m.captureDate ?? localFieldsAsUtc(new Date(photo.importedAt));
     case "keyword":
       return [...(m.keywords ?? []), ...(photo.aiLabels ?? [])].join("\n");
     case "folder":
@@ -198,6 +200,33 @@ export function collapseStacks(photos: Photo[]): Photo[] {
     seen.add(p.stackId);
     return true;
   });
+}
+
+/**
+ * Parses an exposure time as photographers write it: "1/250", "1/250 s", "0.5", "2\"", "2s".
+ * Returns seconds, or undefined for anything else.
+ */
+export function parseShutter(text: string): number | undefined {
+  const t = text.trim().replace(/\s*(s|sec|")$/i, "");
+  const fraction = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(t);
+  const seconds = fraction ? Number(fraction[1]) / Number(fraction[2]) : /^\d+(?:\.\d+)?$/.test(t) ? Number(t) : NaN;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
+/**
+ * A capture-date rule's value for a calendar day ("2024-06-16"), in the capture-date encoding
+ * (src/lib/time.ts): "on or after" starts at the day's first millisecond, "on or before" ends at
+ * its last, so both include the day itself.
+ */
+export function dateRuleValue(day: string, op: "gte" | "lte"): number | undefined {
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(day) ? parseWallClock(day) : undefined;
+  if (start === undefined) return undefined;
+  return op === "gte" ? start : start + 24 * 60 * 60 * 1000 - 1;
+}
+
+/** The calendar day ("2024-06-16") a capture-date rule's value falls on. */
+export function dateRuleDay(value: number): string {
+  return new Date(value).toISOString().slice(0, 10);
 }
 
 /** Formats an exposure time the way photographers read it (1/250, 0.5", 2"). */

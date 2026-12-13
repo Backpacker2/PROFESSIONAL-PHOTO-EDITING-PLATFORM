@@ -103,6 +103,73 @@ test("smart collections follow their rules live and can be edited", async ({ pag
   await expect(page.getByTestId("photo-count")).toHaveText("0 photos");
 });
 
+test("smart collections select by camera, ISO, aperture, capture date and shutter speed", async ({ page }) => {
+  // Model A: 15 June 2024, Model B: 16 June 2024; both ISO 200, f/2.8, 1/250.
+  const count = page.getByTestId("photo-count");
+  const names = () => tiles(page).locator("img").evaluateAll((imgs) => imgs.map((i) => (i as HTMLImageElement).alt).sort());
+  await sources(page).getByRole("button", { name: "New smart collection" }).click();
+  const dialog = page.getByRole("dialog", { name: "New smart collection" });
+  await dialog.getByLabel("Collection name").fill("Shoot");
+  await dialog.getByLabel("Rule 1 field").selectOption("camera");
+  await dialog.getByLabel("Rule 1 value").fill("model b");
+  await dialog.getByRole("button", { name: "Add rule" }).click();
+  await dialog.getByLabel("Rule 2 field").selectOption("iso");
+  await dialog.getByLabel("Rule 2 condition").selectOption("lte");
+  await dialog.getByLabel("Rule 2 value").fill("200");
+  await dialog.getByRole("button", { name: "Add rule" }).click();
+  await dialog.getByLabel("Rule 3 field").selectOption("aperture");
+  await dialog.getByLabel("Rule 3 condition").selectOption("eq");
+  await dialog.getByLabel("Rule 3 value").fill("2.8");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await sources(page).getByRole("button", { name: /^Shoot/ }).click();
+  await expect(count).toHaveText("1 photo");
+  await expect.poll(names).toEqual(["gradient-b.jpg"]);
+
+  // Capture date, by calendar day and including the day: on or before 15 June → A only.
+  const editRules = async () => {
+    await sources(page).getByRole("button", { name: "Edit rules" }).click();
+    return page.getByRole("dialog", { name: "Smart collection: Shoot" });
+  };
+  let edit = await editRules();
+  await edit.getByLabel("Rule 1 field").selectOption("captureDate");
+  await edit.getByLabel("Rule 1 condition").selectOption("lte");
+  await edit.getByLabel("Rule 1 value").fill("2024-06-15");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(count).toHaveText("1 photo");
+  await expect.poll(names).toEqual(["gradient-a.jpg"]);
+  // On or after 15 June → both; on or after 16 June → B.
+  edit = await editRules();
+  await edit.getByLabel("Rule 1 condition").selectOption("gte");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(count).toHaveText("2 photos");
+  edit = await editRules();
+  await expect(edit.getByLabel("Rule 1 value")).toHaveValue("2024-06-15");
+  await edit.getByLabel("Rule 1 value").fill("2024-06-16");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(count).toHaveText("1 photo");
+  await expect.poll(names).toEqual(["gradient-b.jpg"]);
+
+  // Shutter speed, typed as photographers write it: 1/250 is "this fast or faster", 1/500 is not.
+  edit = await editRules();
+  await edit.getByLabel("Rule 1 field").selectOption("shutter");
+  await expect(edit.getByLabel("Rule 1 condition")).toHaveValue("lte");
+  await edit.getByLabel("Rule 1 value").fill("1/250");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(count).toHaveText("2 photos");
+  edit = await editRules();
+  await expect(edit.getByLabel("Rule 1 value")).toHaveValue("1/250");
+  await edit.getByLabel("Rule 1 value").fill("fast");
+  await expect(edit.getByLabel("Rule 1 value")).toHaveAttribute("aria-invalid", "true");
+  await edit.getByLabel("Rule 1 value").fill("1/500 s");
+  await expect(edit.getByLabel("Rule 1 value")).toHaveAttribute("aria-invalid", "false");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(count).toHaveText("0 photos");
+  edit = await editRules();
+  await edit.getByLabel("Rule 1 condition").selectOption("gte");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(count).toHaveText("2 photos");
+});
+
 test("stacks: group photos into a stack shown as one tile, then unstack", async ({ page }) => {
   await tiles(page).first().click();
   await page.keyboard.press("Control+A");
