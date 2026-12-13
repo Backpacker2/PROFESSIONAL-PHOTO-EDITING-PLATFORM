@@ -102,9 +102,9 @@ export async function startCheckout(deps: BillingDeps, user: BillingUser, planId
   if (!plan?.stripe_price_id) throw new BillingError("This plan cannot be bought.", 400);
   const row = await subscriptionOf(deps.admin, user.id);
   // One subscription per account: changing it goes through the portal (Stripe prorates there).
-  // Stripe is asked, not only our row: a subscription whose payment failed is still there.
+  // Stripe decides, not our row (which can lag behind its webhooks): any subscription that is
+  // not over, also one whose payment failed, can still charge.
   const taken = new BillingError("You already have a subscription. Change or cancel it under Manage subscription.", 409);
-  if (row?.stripe_subscription_id && !ENDED.has(row.status)) throw taken;
   const customer = await customerFor(deps, user, row);
   for await (const sub of deps.stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
     if (!ENDED.has(sub.status)) throw taken;

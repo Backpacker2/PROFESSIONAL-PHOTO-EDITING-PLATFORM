@@ -104,9 +104,14 @@ describe.skipIf(!available())("billing (PostgREST + Stripe stand-in)", () => {
     expect(await status(post("/api/billing/checkout", null, { plan: "professional" }))).toBe(401);
     expect(await status(post("/api/billing/checkout", "forged", { plan: "professional" }))).toBe(401);
     api.sql(`insert into public.subscriptions (user_id, plan_id, status, stripe_customer_id, stripe_subscription_id) values ('${buyer.id}', 'professional', 'active', 'cus_x${n}', 'sub_x${n}')`);
+    stripeApi.subscriptions.set(`sub_x${n}`, subscription(`sub_x${n}`, { customer: `cus_x${n}`, status: "active", price: "price_pro", userId: buyer.id }));
     const refused = await checkoutRoute(post("/api/billing/checkout", buyer.token, { plan: "premium" }), deps);
     expect(refused.status).toBe(409);
     expect(((await refused.json()) as { error: string }).error).toMatch(/Manage subscription/);
+    // Stripe decides: our row can lag behind (a webhook not delivered yet).
+    stripeApi.subscriptions.set(`sub_x${n}`, subscription(`sub_x${n}`, { customer: `cus_x${n}`, status: "canceled", price: "price_pro", userId: buyer.id }));
+    expect(await status(post("/api/billing/checkout", buyer.token, { plan: "premium" }))).toBe(200);
+    stripeApi.subscriptions.set(`sub_x${n}`, subscription(`sub_x${n}`, { customer: `cus_x${n}`, status: "active", price: "price_pro", userId: buyer.id }));
     // Without the server's billing setup nothing is offered.
     expect((await checkoutRoute(post("/api/billing/checkout", buyer.token, { plan: "premium" }), null)).status).toBe(503);
     expect(billingDeps({ NODE_ENV: "test" })).toBeNull();
