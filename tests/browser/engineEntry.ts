@@ -6,6 +6,9 @@ import { srgb8ToWorking, encodedWorkingTo8 } from "@/modules/develop/pipeline/co
 import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
 import { buildRenderParams } from "@/modules/develop/pipeline/params";
 import { GlRenderer, isWebGlSupported } from "@/modules/develop/gl/glRenderer";
+import { renderTiled } from "@/modules/develop/gl/windowRender";
+import { windowPadding } from "@/modules/develop/pipeline/window";
+import { downscaleImage } from "@/modules/develop/pipeline/convert";
 import type { AiPlaneLookup } from "@/modules/ai/segmentTypes";
 import { defaultSettings, mergeSettings, type DeepPartial, type DevelopSettings } from "@/modules/develop/settings";
 
@@ -132,4 +135,62 @@ function check(
   return results;
 }
 
-(window as unknown as { engineCheck: typeof check }).engineCheck = check;
+export interface TileCheckResult {
+  name: string;
+  width: number;
+  height: number;
+  tiles: number;
+  /** Margin each window is rendered with. */
+  padding: number;
+  /** Largest and mean difference between the tiled and the one-piece GPU render, in 1/255. */
+  maxDiff: number;
+  meanDiff: number;
+  worstPixel: string;
+}
+
+/** Renders every variant on the GPU in one piece and in `tile` × `tile` windows, and compares them. */
+function tileCheck(variants: Record<string, DeepPartial<DevelopSettings>>, width: number, height: number, tile: number): TileCheckResult[] | string {
+  if (!isWebGlSupported()) return "WebGL2 with float render targets is not available";
+  const img = testImage(width, height);
+  const proxy = downscaleImage(img, 64);
+  const whole = new GlRenderer(document.createElement("canvas"));
+  const tiled = new GlRenderer(document.createElement("canvas"));
+  whole.setSource(img, proxy);
+  const ai = testAiPlanes();
+  const results: TileCheckResult[] = [];
+  for (const [name, patch] of Object.entries(variants)) {
+    const settings = mergeSettings(defaultSettings(), patch);
+    const params = buildRenderParams(settings, { isRaw: false, srcWidth: img.width, srcHeight: img.height, fullWidth: img.width, fullHeight: img.height, ai });
+    whole.render(params);
+    const a = whole.readEncodedWorking().data;
+    const b = renderTiled(tiled, img, proxy, params, tile).data;
+    let max = 0;
+    let maxAt = 0;
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) {
+      const d = Math.abs(a[i] - b[i]) * 255;
+      if (!(d <= max)) {
+        max = Number.isNaN(d) ? Infinity : d;
+        maxAt = i;
+      }
+      if (Number.isFinite(d)) sum += d;
+    }
+    const pixel = Math.floor(maxAt / 4);
+    results.push({
+      name,
+      width: params.outWidth,
+      height: params.outHeight,
+      tiles: Math.ceil(params.outWidth / tile) * Math.ceil(params.outHeight / tile),
+      padding: windowPadding(params),
+      maxDiff: max,
+      meanDiff: sum / a.length,
+      worstPixel: `${pixel % params.outWidth},${Math.floor(pixel / params.outWidth)}`,
+    });
+  }
+  whole.dispose();
+  tiled.dispose();
+  return results;
+}
+
+(window as unknown as { engineCheck: typeof check; tileCheck: typeof tileCheck }).engineCheck = check;
+(window as unknown as { tileCheck: typeof tileCheck }).tileCheck = tileCheck;

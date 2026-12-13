@@ -3,6 +3,7 @@ import { segmentationInput } from "@/modules/ai/input";
 import { analyzeImage } from "@/modules/develop/auto";
 import { prepareFills } from "@/modules/develop/fillTask";
 import { GlRenderer } from "@/modules/develop/gl/glRenderer";
+import { renderTiled } from "@/modules/develop/gl/windowRender";
 import { backgroundTarget, BACKGROUND_MODE_IDS } from "@/modules/develop/pipeline/background";
 import { renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
 import { downscaleImage } from "@/modules/develop/pipeline/convert";
@@ -22,7 +23,8 @@ import { resample, targetSize, type ResizeOptions } from "./resize";
  * The source is decoded at the resolution the export needs (full size, or twice the target
  * size when downsizing, so the final Lanczos step still has detail to work with). The develop
  * pipeline runs on the GPU when it can and on the CPU otherwise; both produce the same result
- * (see tests/browser/engine.spec.ts). The result is resampled in linear light.
+ * (see tests/browser/engine.spec.ts). Large images are rendered on the GPU in tiles, which give
+ * the same result as one piece (same test file). The result is resampled in linear light.
  */
 
 export interface RenderedForExport {
@@ -40,9 +42,23 @@ export function sourceSizeForScale(fullLongSide: number, scale: number): number 
   return renderScale >= 1 ? Infinity : Math.ceil(fullLongSide * renderScale);
 }
 
-function renderOnGpu(source: FloatImage, proxy: FloatImage, params: ReturnType<typeof buildRenderParams>): FloatImage {
+/** Above this many output pixels, or when the source or output exceeds the texture limit, the GPU renders in tiles. */
+export const ONE_PIECE_PIXELS = 16_000_000;
+/** Edge of the tiles (before their margins). */
+export const EXPORT_TILE = 2048;
+
+/** Whether a GPU render of this size is done in one piece or in tiles. */
+export function gpuRenderPlan(outWidth: number, outHeight: number, srcWidth: number, srcHeight: number, maxTexture: number): "one piece" | "tiles" {
+  const fits = Math.max(outWidth, outHeight, srcWidth, srcHeight) <= maxTexture;
+  return fits && outWidth * outHeight <= ONE_PIECE_PIXELS ? "one piece" : "tiles";
+}
+
+function renderOnGpu(source: FloatImage, proxy: FloatImage, params: ReturnType<typeof buildRenderParams>, signal?: AbortSignal): FloatImage {
   const renderer = new GlRenderer(new OffscreenCanvas(1, 1));
   try {
+    if (gpuRenderPlan(params.outWidth, params.outHeight, source.width, source.height, renderer.maxTextureSize) === "tiles") {
+      return renderTiled(renderer, source, proxy, params, Math.min(EXPORT_TILE, Math.floor(renderer.maxTextureSize / 2)), signal);
+    }
     renderer.setSource(source, proxy);
     renderer.render(params);
     return renderer.readEncodedWorking();
@@ -138,10 +154,11 @@ export async function renderForExport(
   let renderer: RenderedForExport["renderer"] = "cpu";
   if (options.allowGpu !== false && typeof OffscreenCanvas !== "undefined") {
     try {
-      encoded = renderOnGpu(source, proxy, params);
+      encoded = renderOnGpu(source, proxy, params, options.signal);
       renderer = "webgl";
     } catch (error) {
-      // No WebGL2/float support, or the image exceeds the GPU limits: the CPU path is exact too.
+      options.signal?.throwIfAborted(); // a cancelled export stays a cancellation
+      // No WebGL2/float support, or the GPU ran out of memory: the CPU path is exact too.
       console.warn("Export falls back to the CPU renderer:", error);
     }
   }

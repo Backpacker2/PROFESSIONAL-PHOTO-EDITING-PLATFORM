@@ -37,6 +37,19 @@ import {
 
 type Uniform = number | boolean | number[] | Float32Array | Vec3 | [number, number];
 
+/** A rectangle of output (or source) pixels. */
+export interface PixelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Number of factor × factor blocks, counted from pixel 0, that cover `size` pixels from `origin` on (see u_origin in shaders.ts). */
+export function blockCount(origin: number, size: number, factor: number): number {
+  return Math.floor((origin + size - 1) / factor) - Math.floor(origin / factor) + 1;
+}
+
 interface Target {
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
@@ -59,8 +72,12 @@ export class GlRenderer {
   private programs = new Map<string, { program: WebGLProgram; uniforms: Map<string, WebGLUniformLocation | null> }>();
   private quad: WebGLVertexArrayObject;
   private source: WebGLTexture | null = null;
+  /** Size of the whole source, and where the uploaded part of it starts (all of it unless setSource got a region). */
   private sourceSize: [number, number] = [0, 0];
+  private sourceOrigin: [number, number] = [0, 0];
   private proxy: FloatImage | null = null;
+  /** Output pixel the current render's targets start at (see render's window). */
+  private origin: [number, number] = [0, 0];
   /** Brings the source texture up to date with the retouch spots (uploads changed areas only). */
   private retouch: RetouchPatcher | null = null;
   private lut: WebGLTexture;
@@ -114,18 +131,29 @@ export class GlRenderer {
     for (const [name, source] of Object.entries(shaders)) this.programs.set(name, this.compile(source));
   }
 
-  /** Uploads a linear working-space image. `proxy` (small copy) is used for image statistics. */
-  setSource(image: FloatImage, proxy?: FloatImage): void {
+  /** Largest texture side this GPU accepts. */
+  get maxTextureSize(): number {
+    return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+  }
+
+  /**
+   * Uploads a linear working-space image. `proxy` (small copy of the whole image) is used for
+   * image statistics. With `region`, `image` is only the part of a larger source that starts at
+   * `region.origin` (see windowSourceRect); that part must already show the retouch spots
+   * (retouchOps.applyRetouch on the whole source), as they are not applied here.
+   */
+  setSource(image: FloatImage, proxy?: FloatImage, region?: { origin: [number, number]; fullSize: [number, number] }): void {
     const gl = this.gl;
-    const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const max = this.maxTextureSize;
     if (image.width > max || image.height > max) {
       throw new Error(`Image ${image.width}×${image.height} exceeds the GPU texture limit (${max}).`);
     }
     if (this.source) gl.deleteTexture(this.source);
     this.source = this.createTexture(image.width, image.height, gl.RGBA32F, gl.RGBA, gl.FLOAT, image.data);
-    this.sourceSize = [image.width, image.height];
+    this.sourceSize = region ? region.fullSize : [image.width, image.height];
+    this.sourceOrigin = region ? region.origin : [0, 0];
     this.proxy = proxy ?? image;
-    this.retouch = new RetouchPatcher(image);
+    this.retouch = region ? null : new RetouchPatcher(image);
   }
 
   /** Applies the retouch spots on the CPU and uploads the area that changed. */
@@ -143,8 +171,15 @@ export class GlRenderer {
     return this.source !== null;
   }
 
-  /** Runs the full pipeline. The result stays on the GPU until `present` or `readPixels`. */
-  render(p: RenderParams): void {
+  /**
+   * Runs the full pipeline. The result stays on the GPU until `present` or `readPixels`.
+   *
+   * With `window`, only those output pixels are rendered (the result is window-sized). Pixels
+   * within windowPadding(p) of a window edge that is not an image edge can differ from a whole
+   * render, as filters there miss their neighbours: render a padded window (padWindow) and keep
+   * its middle.
+   */
+  render(p: RenderParams, window?: PixelRect): void {
     if (!this.source) throw new Error("No source image.");
     this.releaseAll();
     this.syncRetouch(p.retouch);
@@ -153,12 +188,16 @@ export class GlRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.lut);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_SIZE, 4, gl.RED, gl.FLOAT, p.toneLut);
 
-    const W = p.outWidth;
-    const H = p.outHeight;
+    const win = window ?? { x: 0, y: 0, width: p.outWidth, height: p.outHeight };
+    this.origin = [win.x, win.y];
+    const W = win.width;
+    const H = win.height;
 
     const base = this.acquire(W, H);
     this.draw("geometry", base, { u_src: this.source }, {
-      u_outSize: [W, H],
+      u_outSize: [p.outWidth, p.outHeight],
+      u_srcSize: this.sourceSize,
+      u_srcOrigin: this.sourceOrigin,
       u_cropCenter: p.cropCenter,
       u_cropSize: p.cropSize,
       u_cropRotation: [Math.cos(p.cropAngle), Math.sin(p.cropAngle)],
@@ -187,8 +226,8 @@ export class GlRenderer {
     let dark: Target | null = null;
     let darkFactor = 1;
     if (p.dehaze > 0) {
-      darkFactor = darkChannelFactor(W, H);
-      const small = this.acquire(Math.ceil(W / darkFactor), Math.ceil(H / darkFactor));
+      darkFactor = darkChannelFactor(p.outWidth, p.outHeight);
+      const small = this.acquireBlocks(W, H, darkFactor);
       this.draw("dark", small, { u_img: denoised.texture }, { u_factor: darkFactor, u_atm: atmosphere });
       dark = this.blurPlane(small, 1.5);
     }
@@ -245,7 +284,7 @@ export class GlRenderer {
       u_sharpAmount: p.sharpenAmount,
       u_sharpDetail: p.sharpenDetail,
       u_sharpMasking: p.sharpenMasking,
-      u_outSize: [W, H],
+      u_outSize: [p.outWidth, p.outHeight],
       u_vigAmount: p.vignetteAmount,
       u_vigMidpoint: p.vignetteMidpoint,
       u_vigRoundness: p.vignetteRoundness,
@@ -282,14 +321,14 @@ export class GlRenderer {
     });
   }
 
-  /** Reads the last result as encoded working-space floats (RGBA, top row first). */
-  readEncodedWorking(): FloatImage {
+  /** Reads the last result (or the part `rect` of it) as encoded working-space floats (RGBA, top row first). */
+  readEncodedWorking(rect?: PixelRect): FloatImage {
     if (!this.result) throw new Error("Nothing rendered yet.");
     const gl = this.gl;
-    const { width, height } = this.result;
+    const { x, y, width, height } = rect ?? { x: 0, y: 0, width: this.result.width, height: this.result.height };
     const data = new Float32Array(width * height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.result.framebuffer);
-    gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, data);
+    gl.readPixels(x, y, width, height, gl.RGBA, gl.FLOAT, data);
     // WebGL reports out-of-memory and context loss through flags, not exceptions; a failed
     // render would otherwise read back as a black image.
     const error = gl.getError();
@@ -336,9 +375,9 @@ export class GlRenderer {
   // ---------------------------------------------------------------------------------------
 
   /** Uniforms that map output pixels to the source for mask components. */
-  private maskGeometry(W: number, H: number, p: RenderParams) {
+  private maskGeometry(p: RenderParams) {
     return {
-      u_outSize: [W, H] as [number, number],
+      u_outSize: [p.outWidth, p.outHeight] as [number, number],
       u_cropCenter: p.cropCenter,
       u_cropSize: p.cropSize,
       u_cropRotation: [Math.cos(p.cropAngle), Math.sin(p.cropAngle)] as [number, number],
@@ -354,7 +393,7 @@ export class GlRenderer {
     const W = colored.width;
     const H = colored.height;
     const blur = p.masks.some((m) => m.adjust.clarity !== 0) ? this.blurredLuma(colored, p.claritySigma) : null;
-    const geometry = this.maskGeometry(W, H, p);
+    const geometry = this.maskGeometry(p);
     let current = colored;
     for (const mask of p.masks) {
       let weight = colored; // ignored by the first component ("replace")
@@ -408,7 +447,7 @@ export class GlRenderer {
     const coverage = this.acquire(W, H);
     usedPlanes.add(subject.brushVersion);
     this.draw("maskComponent", coverage, { u_prev: img.texture, u_img: img.texture, u_brush: this.brushTexture(subject.brushVersion, subject.brush) }, {
-      ...this.maskGeometry(W, H, p),
+      ...this.maskGeometry(p),
       u_type: subject.type,
       u_mode: subject.mode,
       u_invert: subject.invert,
@@ -417,7 +456,7 @@ export class GlRenderer {
     });
     const buffer = (sigma: number) => {
       const plan = blurPlan(sigma);
-      const small = this.acquire(Math.ceil(W / plan.factor), Math.ceil(H / plan.factor));
+      const small = this.acquireBlocks(W, H, plan.factor);
       this.draw("backgroundDown", small, { u_img: img.texture, u_cover: coverage.texture }, { u_factor: plan.factor });
       return { target: this.blurRgb(small, plan.sigma), factor: plan.factor };
     };
@@ -463,7 +502,7 @@ export class GlRenderer {
   private creativePass(img: Target, p: RenderParams): Target {
     const buffer = (kind: Spread, sigma: number, threshold: number) => {
       const plan = blurPlan(sigma);
-      const small = this.acquire(Math.ceil(img.width / plan.factor), Math.ceil(img.height / plan.factor));
+      const small = this.acquireBlocks(img.width, img.height, plan.factor);
       this.draw("lightDown", small, { u_img: img.texture }, { u_factor: plan.factor, u_kind: kind, u_threshold: threshold });
       return { target: this.blurRgb(small, plan.sigma), factor: plan.factor };
     };
@@ -479,7 +518,7 @@ export class GlRenderer {
         u_glowFactor: glow?.factor ?? 1,
         u_halFactor: hal?.factor ?? 1,
         u_softFactor: soft?.factor ?? 1,
-        u_outSize: [img.width, img.height],
+        u_outSize: [p.outWidth, p.outHeight],
         u_glowAmount: p.glowAmount,
         u_halAmount: p.halationAmount,
         u_softAmount: p.softAmount,
@@ -511,7 +550,7 @@ export class GlRenderer {
 
   private blurredLuma(img: Target, sigma: number): { target: Target; factor: number } {
     const plan = blurPlan(sigma);
-    const small = this.acquire(Math.ceil(img.width / plan.factor), Math.ceil(img.height / plan.factor));
+    const small = this.acquireBlocks(img.width, img.height, plan.factor);
     this.draw("lumaDown", small, { u_img: img.texture }, { u_factor: plan.factor });
     return { target: this.blurPlane(small, plan.sigma), factor: plan.factor };
   }
@@ -595,6 +634,11 @@ export class GlRenderer {
     this.result = null;
   }
 
+  /** A target for the factor × factor blocks of a window-sized image (see blockCount). */
+  private acquireBlocks(width: number, height: number, factor: number): Target {
+    return this.acquire(blockCount(this.origin[0], width, factor), blockCount(this.origin[1], height, factor));
+  }
+
   private draw(name: string, target: Target, textures: Record<string, WebGLTexture>, uniforms: Record<string, Uniform>): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
@@ -618,6 +662,7 @@ export class GlRenderer {
       gl.uniform1i(loc(uniform), unit);
       unit++;
     }
+    this.setUniform(entry.program, "u_origin", loc("u_origin"), this.origin);
     for (const [uniform, value] of Object.entries(uniforms)) this.setUniform(entry.program, uniform, loc(uniform), value);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Photo } from "@/modules/catalog/types";
 import { exportFileName } from "./exportPhoto";
-import { needsImageStatistics, sourceSizeForScale } from "./render";
+import { gpuRenderPlan, needsImageStatistics, ONE_PIECE_PIXELS, sourceSizeForScale } from "./render";
 import { defaultSettings } from "@/modules/develop/settings";
 import { BUILT_IN_EXPORT_PRESETS, DEFAULT_EXPORT_SETTINGS, effectiveBitDepth, normalizeExportSettings } from "./settings";
 import { watermarkLayout } from "./watermark";
@@ -83,5 +83,17 @@ describe("needsImageStatistics", () => {
     expect(needsImageStatistics({ ...s, effects: { ...s.effects, dehaze: 20 } })).toBe(true);
     expect(needsImageStatistics({ ...s, whiteBalance: { ...s.whiteBalance, mode: "auto" } })).toBe(true);
     expect(needsImageStatistics({ ...s, optics: { ...s.optics, chromaticAberration: 50 } })).toBe(true);
+  });
+});
+
+describe("gpuRenderPlan", () => {
+  it("renders in one piece up to the pixel budget and texture limit, in tiles beyond", () => {
+    expect(gpuRenderPlan(4000, 3000, 4000, 3000, 16384)).toBe("one piece");
+    expect(gpuRenderPlan(6000, 4000, 6000, 4000, 16384)).toBe("tiles"); // 24 MP: about 1.5 GB of GPU memory in one piece
+    expect(ONE_PIECE_PIXELS).toBeLessThan(8000 * 5000);
+    expect(gpuRenderPlan(8000, 5000, 8000, 5000, 16384)).toBe("tiles");
+    // Over the texture limit on either side, the output or the source (a crop of a large panorama).
+    expect(gpuRenderPlan(9000, 1000, 9000, 1000, 8192)).toBe("tiles");
+    expect(gpuRenderPlan(3000, 2000, 20000, 4000, 16384)).toBe("tiles");
   });
 });

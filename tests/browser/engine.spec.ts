@@ -163,3 +163,36 @@ test("WebGL renderer matches the CPU reference on a larger image (downsampled fi
   const subset = Object.fromEntries(LARGE_VARIANTS.map((name) => [name, VARIANTS[name]]));
   await runCheck(page, subset, 480, 320);
 });
+
+/** Everything at once: every neighbourhood filter adds to the margin a window needs. */
+const COMBINED = {
+  ...VARIANTS.geometry,
+  retouch: VARIANTS.retouch.retouch,
+  detail: { noiseReduction: { luminance: 50, color: 50 }, sharpening: { amount: 90, radius: 1.2, detail: 30, masking: 20 } },
+  effects: { clarity: 40, texture: 30, dehaze: 40, vignette: { amount: -40 }, grain: { amount: 30, size: 30 } },
+  masks: [...VARIANTS.masks.masks, ...VARIANTS.rangeMasks.masks, ...VARIANTS.aiMask.masks],
+  // Small radii for the wide filters, so the padded windows still leave part of the image out.
+  creative: { glow: { amount: 50, size: 5 }, halation: { amount: 30, size: 5 }, softFocus: { amount: 30, size: 5 }, lightLeak: { amount: 50 }, flare: { amount: 40, x: 60, y: 30 } },
+  background: { mode: "blur", blur: 5 },
+};
+
+test("a render in tiles (windows of the output) equals the render in one piece", async ({ page }) => {
+  const TILE = 80;
+  const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));
+  await page.setContent("<!doctype html><html><body></body></html>");
+  await page.addScriptTag({ content: script });
+  const variants = { ...VARIANTS, combined: COMBINED };
+  const results = await page.evaluate(
+    ([v, TILE]) => (window as unknown as { tileCheck: (v: unknown, w: number, h: number, t: number) => unknown }).tileCheck(v, 480, 320, TILE),
+    [variants, TILE] as const,
+  );
+  if (typeof results === "string") throw new Error(results);
+  console.table(results);
+  for (const r of results as Array<{ name: string; maxDiff: number; meanDiff: number; tiles: number; padding: number; width: number }>) {
+    expect.soft(r.tiles, `${r.name} is rendered in several tiles`).toBeGreaterThan(4);
+    // A padded window must leave out part of the image, or the comparison proves nothing.
+    expect.soft(2 * r.padding + TILE, `${r.name} windows are smaller than the image`).toBeLessThan(r.width);
+    expect.soft(r.maxDiff, `${r.name} max difference`).toBeLessThanOrEqual(1);
+    expect.soft(r.meanDiff, `${r.name} mean difference`).toBeLessThanOrEqual(0.02);
+  }
+});

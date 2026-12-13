@@ -35,6 +35,14 @@ out vec4 outColor;
 `;
 
 const COMMON = `
+// Window renders (GlRenderer.render with a window): the targets hold the output pixels from
+// u_origin on. Passes read their own texels by window position and add u_origin wherever the
+// position in the whole image counts (geometry, masks, vignette, grain, light leak, flare).
+// Downsampled planes are cut into blocks counted from the image's corner, so a window holds
+// the same blocks as the whole image there: away from its edges a window renders exactly what
+// the whole image shows. 0 for whole-image renders.
+uniform ivec2 u_origin;
+
 const vec3 LUMA = vec3(0.2627, 0.678, 0.0593);
 float luma(vec3 c) { return dot(c, LUMA); }
 
@@ -73,7 +81,7 @@ float samplePlane(sampler2D tex, vec2 pos) {
 }
 // Plane that was downsampled by 'factor', read at full-resolution pixel 'px'.
 float sampleDownsampled(sampler2D tex, float factor, vec2 px) {
-  return samplePlane(tex, (px + 0.5) / factor);
+  return samplePlane(tex, (px + vec2(u_origin) + 0.5) / factor - floor(vec2(u_origin) / factor));
 }
 `;
 
@@ -103,7 +111,11 @@ vec2 distortedPosition(vec2 o, vec2 srcSize) {
 `;
 
 export const GEOMETRY_LINEAR_SHADER = `${HEADER}${COMMON}${GEOMETRY}
+// u_src holds the source from u_srcOrigin on (all of it, or the part a window needs);
+// u_srcSize is the size of the whole source.
 uniform sampler2D u_src;
+uniform vec2 u_srcSize;
+uniform vec2 u_srcOrigin;
 uniform float u_caR;
 uniform float u_caB;
 uniform float u_lensVig;
@@ -112,7 +124,7 @@ uniform float u_linear[9];
 float sampleChannel(vec2 pos, int c) {
   ivec2 size = textureSize(u_src, 0);
   vec2 s = vec2(size);
-  vec2 p = clamp(pos - 0.5, vec2(0.0), s - 1.0);
+  vec2 p = clamp(pos - u_srcOrigin - 0.5, vec2(0.0), s - 1.0);
   ivec2 i0 = ivec2(floor(p));
   ivec2 i1 = min(i0 + 1, size - 1);
   vec2 f = p - vec2(i0);
@@ -124,8 +136,8 @@ float sampleChannel(vec2 pos, int c) {
 }
 
 void main() {
-  vec2 o = floor(gl_FragCoord.xy);
-  vec2 srcSize = vec2(textureSize(u_src, 0));
+  vec2 o = floor(gl_FragCoord.xy) + vec2(u_origin);
+  vec2 srcSize = u_srcSize;
   float R = 0.5 * length(srcSize);
   vec2 c = srcSize * 0.5;
   vec2 d = distortedPosition(o, srcSize);
@@ -193,11 +205,13 @@ void main() {
   float m = 1e20;
   for (int y = 0; y < 256; y++) {
     if (y >= u_factor) break;
-    int yy = b.y * u_factor + y;
+    int yy = (b.y + u_origin.y / u_factor) * u_factor + y - u_origin.y;
+    if (yy < 0) continue;
     if (yy >= size.y) break;
     for (int x = 0; x < 256; x++) {
       if (x >= u_factor) break;
-      int xx = b.x * u_factor + x;
+      int xx = (b.x + u_origin.x / u_factor) * u_factor + x - u_origin.x;
+      if (xx < 0) continue;
       if (xx >= size.x) break;
       vec3 v = decode3(texelFetch(u_img, ivec2(xx, yy), 0).rgb) / u_atm;
       m = min(m, min(v.r, min(v.g, v.b)));
@@ -216,11 +230,13 @@ void main() {
   float n = 0.0;
   for (int y = 0; y < 256; y++) {
     if (y >= u_factor) break;
-    int yy = b.y * u_factor + y;
+    int yy = (b.y + u_origin.y / u_factor) * u_factor + y - u_origin.y;
+    if (yy < 0) continue;
     if (yy >= size.y) break;
     for (int x = 0; x < 256; x++) {
       if (x >= u_factor) break;
-      int xx = b.x * u_factor + x;
+      int xx = (b.x + u_origin.x / u_factor) * u_factor + x - u_origin.x;
+      if (xx < 0) continue;
       if (xx >= size.x) break;
       sum += luma(texelFetch(u_img, ivec2(xx, yy), 0).rgb);
       n += 1.0;
@@ -518,7 +534,7 @@ void main() {
   }
 
   if (u_vigAmount != 0.0) {
-    float t = vignetteShape(px);
+    float t = vignetteShape(px + vec2(u_origin));
     float l = luma(rgb);
     if (u_vigAmount < 0.0) {
       float k = 1.0 + u_vigAmount * t;
@@ -532,7 +548,7 @@ void main() {
   if (u_grainAmount > 0.0) {
     float l = luma(rgb);
     float weight = 0.3 + 0.7 * 4.0 * l * (1.0 - l);
-    rgb += grainNoise(px, u_grainSize, u_grainRoughness) * u_grainAmount * 0.09 * weight;
+    rgb += grainNoise(px + vec2(u_origin), u_grainSize, u_grainRoughness) * u_grainAmount * 0.09 * weight;
   }
   outColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }`;
@@ -609,7 +625,7 @@ float componentWeight(vec2 P, vec2 uv, vec3 rgb) {
 
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
-  vec2 d = distortedPosition(floor(gl_FragCoord.xy), u_srcSize);
+  vec2 d = distortedPosition(floor(gl_FragCoord.xy) + vec2(u_origin), u_srcSize);
   vec2 uv = (d * 0.5 * length(u_srcSize) + u_srcSize * 0.5) / u_srcSize;
   float w = componentWeight(uv * u_aspect, uv, texelFetch(u_img, px, 0).rgb);
   float prev = texelFetch(u_prev, px, 0).r;
@@ -690,11 +706,13 @@ void main() {
   float n = 0.0;
   for (int y = 0; y < 256; y++) {
     if (y >= u_factor) break;
-    int yy = b.y * u_factor + y;
+    int yy = (b.y + u_origin.y / u_factor) * u_factor + y - u_origin.y;
+    if (yy < 0) continue;
     if (yy >= size.y) break;
     for (int x = 0; x < 256; x++) {
       if (x >= u_factor) break;
-      int xx = b.x * u_factor + x;
+      int xx = (b.x + u_origin.x / u_factor) * u_factor + x - u_origin.x;
+      if (xx < 0) continue;
       if (xx >= size.x) break;
       sum += spread(decode3(texelFetch(u_img, ivec2(xx, yy), 0).rgb));
       n += 1.0;
@@ -745,7 +763,7 @@ const vec3 FLARE_COLOR = vec3(1.0, 0.92, 0.8);
 // Bilinear RGB read of a downsampled buffer at full-resolution pixel px.
 vec3 sampleLight(sampler2D tex, float factor, vec2 px) {
   ivec2 size = textureSize(tex, 0);
-  vec2 p = clamp((px + 0.5) / factor - 0.5, vec2(0.0), vec2(size - 1));
+  vec2 p = clamp((px + vec2(u_origin) + 0.5) / factor - 0.5 - floor(vec2(u_origin) / factor), vec2(0.0), vec2(size - 1));
   ivec2 i0 = ivec2(floor(p));
   ivec2 i1 = min(i0 + 1, size - 1);
   vec2 f = p - vec2(i0);
@@ -764,7 +782,8 @@ void main() {
     vec3 s = sampleLight(u_soft, u_softFactor, px);
     lin += 0.8 * u_softAmount * (max(lin, s) - lin);
   }
-  vec2 uv = (px + 0.5) / u_outSize - 0.5;
+  vec2 ap = px + vec2(u_origin);
+  vec2 uv = (ap + 0.5) / u_outSize - 0.5;
   if (u_leakAmount > 0.0) {
     float e = dot(uv, u_leakDir) + 0.5;
     float w = u_leakAmount * smoothstep1(0.35, 1.15, e);
@@ -773,7 +792,7 @@ void main() {
   }
   if (u_flareAmount > 0.0) {
     float longSide = max(u_outSize.x, u_outSize.y);
-    vec2 d = (px + 0.5 - u_flareCenter * u_outSize) / longSide;
+    vec2 d = (ap + 0.5 - u_flareCenter * u_outSize) / longSide;
     float r2 = dot(d, d);
     float ring = (sqrt(r2) - 0.22) / 0.012;
     float f = 1.6 * exp(-r2 / (2.0 * 0.015 * 0.015)) + 0.35 * exp(-r2 / (2.0 * 0.12 * 0.12)) + 0.12 * exp(-ring * ring);
@@ -803,11 +822,13 @@ void main() {
   float n = 0.0;
   for (int y = 0; y < 256; y++) {
     if (y >= u_factor) break;
-    int yy = b.y * u_factor + y;
+    int yy = (b.y + u_origin.y / u_factor) * u_factor + y - u_origin.y;
+    if (yy < 0) continue;
     if (yy >= size.y) break;
     for (int x = 0; x < 256; x++) {
       if (x >= u_factor) break;
-      int xx = b.x * u_factor + x;
+      int xx = (b.x + u_origin.x / u_factor) * u_factor + x - u_origin.x;
+      if (xx < 0) continue;
       if (xx >= size.x) break;
       float back = pow(1.0 - texelFetch(u_cover, ivec2(xx, yy), 0).r, 4.0);
       sum += vec4(decode3(texelFetch(u_img, ivec2(xx, yy), 0).rgb) * back, back);
@@ -829,7 +850,7 @@ uniform vec3 u_color;
 // Bilinear RGBA read of a downsampled buffer at full-resolution pixel px (creative.ts sampleBuffer).
 vec4 sampleBuffer(sampler2D tex, float factor, vec2 px) {
   ivec2 size = textureSize(tex, 0);
-  vec2 p = clamp((px + 0.5) / factor - 0.5, vec2(0.0), vec2(size - 1));
+  vec2 p = clamp((px + vec2(u_origin) + 0.5) / factor - 0.5 - floor(vec2(u_origin) / factor), vec2(0.0), vec2(size - 1));
   ivec2 i0 = ivec2(floor(p));
   ivec2 i1 = min(i0 + 1, size - 1);
   vec2 f = p - vec2(i0);
