@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+import type { Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { decodePng } from "../support/decodePng";
@@ -50,13 +51,15 @@ async function exported(page: Page, format: "png" | "jpeg"): Promise<{ file: Buf
   await dialog.getByTestId("start-export").click();
   const file = fs.readFileSync(await (await download).path());
   await expect(dialog).toHaveCount(0);
+  // Playwright defines the function in the page (the page's CSP forbids `new Function` there).
+  const fn = await page.evaluateHandle<typeof measure>(`(${measure.toString()})`);
   const measured = await page.evaluate(
     async ({ b64, type, points, fn }) => {
       const blob = new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type });
       const bitmap = await createImageBitmap(blob, { premultiplyAlpha: "none" });
-      return (new Function(`return ${fn}`)() as typeof measure)(bitmap, points);
+      return fn(bitmap, points);
     },
-    { b64: file.toString("base64"), type: `image/${format}`, points: POINTS, fn: measure.toString() },
+    { b64: file.toString("base64"), type: `image/${format}`, points: POINTS, fn },
   );
   return { file, measured };
 }

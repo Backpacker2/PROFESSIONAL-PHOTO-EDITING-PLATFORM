@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+import type { Page } from "@playwright/test";
 import { importFiles, JPEG_A, openApp } from "./helpers";
 
 /** Mean RGB of a 5×5 block of the develop canvas at a relative position (0..1). */

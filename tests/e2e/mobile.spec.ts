@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
 
 test("mobile: import, edit in a slide-up panel and swipe between photos", async ({ page }) => {

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+import type { Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { FIXTURES, importFiles, JPEG_A, openApp } from "./helpers";

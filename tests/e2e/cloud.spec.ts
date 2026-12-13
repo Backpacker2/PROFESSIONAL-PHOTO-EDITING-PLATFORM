@@ -1,4 +1,5 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, guardCsp, test } from "./fixtures";
+import type { BrowserContext, Page } from "@playwright/test";
 import { available, jwt, startLocalApi, type LocalApi } from "../../supabase/tests/postgrest";
 import { JPEG_A, importFiles, openApp } from "./helpers";
 
@@ -36,6 +37,7 @@ interface Account {
 
 /** Serves the cloud project for one device: sign-in for the accounts, and the database API. */
 async function connect(context: BrowserContext, ...accounts: Account[]): Promise<void> {
+  guardCsp(context);
   await context.route(`${CLOUD}/**`, async (route) => {
     const request = route.request();
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });

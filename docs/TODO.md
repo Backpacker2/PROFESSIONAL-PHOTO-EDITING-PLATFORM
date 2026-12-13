@@ -95,7 +95,9 @@ Only tick a box when the feature works and has a test.
 
 ## Phase 9 — Hardening
 - [ ] Performance pass (workers, tiling, caching)
-- [ ] Security review (upload validation, rate limiting, headers). Note for the CSP: the AI worker loads the vendored MediaPipe loader (/vendor/mediapipe/vision_wasm_internal.js, same origin) with importScripts() and compiles WebAssembly, so script-src needs 'self' and 'wasm-unsafe-eval' (no 'unsafe-eval')
+- [x] Security headers: next.config.ts sends a Content Security Policy (only this origin and the configured Supabase project; scripts 'self' + inline + 'wasm-unsafe-eval', no eval; no plugins; no framing), nosniff, Referrer-Policy, X-Frame-Options DENY and a Permissions-Policy. LibRaw's WebAssembly build generates its bindings with `new Function`, so /vendor/libraw/ alone is served with 'unsafe-eval' (it runs in its own worker, which gets the policy of its script). Every e2e test fails on a CSP violation (tests/e2e/fixtures.ts); tests/e2e/headers.spec.ts checks the headers. Verified in Chromium only: a browser that gave a worker its page's policy instead would refuse to decode RAW files. Scripts keep 'unsafe-inline' (Next.js inlines its bootstrap scripts; nonces would make every page render per request)
+- [x] Upload validation: the storage buckets limit size and type (previews: JPEG up to 3 MiB; originals: 1 GiB a file), storage RLS limits each user to their own folder, and database triggers enforce the plan's photo, preview and original quotas
+- [ ] Rate limiting: the billing routes (src/app/api/billing) have none of their own; a signed-in user can call Checkout repeatedly (each call costs Stripe API requests). Sign-in is rate-limited by Supabase Auth. Needs a shared store (one server instance's memory is not enough on a serverless host) or the host's firewall rules
 - [ ] Confirm the licences of the downloaded AI models (selfie multiclass, DeepLab v3, EfficientDet-Lite0, EfficientNet-Lite0) from their model cards before a commercial release
 - [ ] Colour consistency checks
 - [ ] Full test suite green; acceptance criteria re-verified

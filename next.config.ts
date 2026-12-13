@@ -1,5 +1,45 @@
 import type { NextConfig } from "next";
 
+/**
+ * Security headers for every response. The Content Security Policy allows only this origin and
+ * the configured Supabase project:
+ * - scripts: 'self' and inline (Next.js inlines its bootstrap scripts; nonces would need every
+ *   page rendered per request), 'wasm-unsafe-eval' for the WebAssembly decoders and AI runtime
+ *   (no 'unsafe-eval' outside development);
+ * - images and connections to blob: and data: URLs (previews and decoded photos live in blobs);
+ * - workers from this origin and blob:; no plugins, no framing by other sites.
+ *
+ * One exception: LibRaw's WebAssembly build (public/vendor/libraw, run in its own Web Worker)
+ * generates its JavaScript bindings with `new Function`, so the files there are served with the
+ * same policy plus 'unsafe-eval'. A worker runs under the policy its script was served with, so
+ * this allows eval in the RAW decoder's worker only, never in the page.
+ */
+const isDev = process.env.NODE_ENV === "development";
+const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin : null;
+
+const policy = (evalAllowed: boolean) =>
+  [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${evalAllowed ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' blob: data:",
+    "font-src 'self'",
+    `connect-src 'self' blob: data:${supabase ? ` ${supabase}` : ""}`,
+    "worker-src 'self' blob:",
+    "media-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+
+const securityHeaders = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+];
+
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
@@ -11,6 +51,12 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+  },
+  async headers() {
+    return [
+      { source: "/((?!vendor/libraw/).*)", headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders] },
+      { source: "/vendor/libraw/:file*", headers: [{ key: "Content-Security-Policy", value: policy(true) }, ...securityHeaders] },
+    ];
   },
 };
 

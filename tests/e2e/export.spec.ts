@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+import type { Page } from "@playwright/test";
 import exifr from "exifr";
 import { unzipSync } from "fflate";
 import * as UTIF from "utif";

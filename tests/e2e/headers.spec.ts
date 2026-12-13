@@ -1,0 +1,36 @@
+import { expect, test } from "./fixtures";
+
+/** The security headers next.config.ts sets, as the production server sends them. */
+test("sends a Content Security Policy and the other security headers", async ({ request }) => {
+  const response = await request.get("/");
+  expect(response.ok()).toBe(true);
+  const headers = response.headers();
+  const csp = Object.fromEntries(
+    headers["content-security-policy"].split(";").map((part) => {
+      const [name, ...sources] = part.trim().split(/\s+/);
+      return [name, sources.join(" ")];
+    }),
+  );
+  expect(csp["default-src"]).toBe("'self'");
+  // No eval in production; WebAssembly may compile.
+  expect(csp["script-src"]).toBe("'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+  // The cloud project the build was configured with, and nothing else outside this origin.
+  const cloud = new URL(process.env.E2E_CLOUD_URL ?? "http://cloud.e2e.test").origin;
+  expect(csp["connect-src"]).toBe(`'self' blob: data: ${cloud}`);
+  expect(csp["object-src"]).toBe("'none'");
+  expect(csp["frame-ancestors"]).toBe("'none'");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["x-frame-options"]).toBe("DENY");
+  expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(headers["permissions-policy"]).toContain("camera=()");
+});
+
+test("only the RAW decoder's files may use eval (LibRaw's bindings are generated with new Function)", async ({ request }) => {
+  const scriptSrc = async (url: string) => {
+    const policy = (await request.get(url)).headers()["content-security-policy"];
+    return policy.split(";").find((part) => part.trim().startsWith("script-src"))?.trim();
+  };
+  expect(await scriptSrc("/vendor/libraw/worker.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' 'unsafe-eval'");
+  expect(await scriptSrc("/vendor/mediapipe/vision_wasm_internal.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+  expect(await scriptSrc("/vendor/libraw-evil/x.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+});

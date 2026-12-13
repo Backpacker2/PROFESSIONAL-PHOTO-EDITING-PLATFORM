@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { CR2, FIXTURES, importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
 
 test.beforeEach(async ({ page }) => {

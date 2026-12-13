@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { importFiles, JPEG_A, openApp } from "./helpers";
 
 test.beforeEach(async ({ page }) => {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
 
 test("batch rename gives the selection new names from a template, in library order", async ({ page }) => {
