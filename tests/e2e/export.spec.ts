@@ -312,3 +312,48 @@ test("a photo that cannot be written is listed with its error; the others are st
   });
   expect(written).toEqual(["gradient-a.jpg"]);
 });
+
+test("exports an 8-bit sRGB TIFF whose pixels match the unedited photo", async ({ page }) => {
+  await importFiles(page, [JPEG_A]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+  const tiff = await exportWith(page, async () => {
+    await page.getByRole("button", { name: "Print TIFF 16-bit (Adobe RGB)" }).click();
+    await page.getByRole("radio", { name: "8-bit" }).click();
+    await page.getByLabel("Colour space").selectOption("srgb");
+  });
+  expect(tiff.name).toBe("gradient-a.tif");
+  const meta = await exifr.parse(tiff.bytes, { icc: true, tiff: true });
+  expect(Array.from(meta.BitsPerSample)).toEqual([8, 8, 8]);
+  expect(meta.ProfileDescription).toBe("sRGB");
+  const buffer = tiff.bytes.buffer.slice(tiff.bytes.byteOffset, tiff.bytes.byteOffset + tiff.bytes.byteLength) as ArrayBuffer;
+  const [ifd] = UTIF.decode(buffer);
+  UTIF.decodeImage(buffer, ifd);
+  expect([ifd.width, ifd.height]).toEqual([1200, 800]);
+  const samples = Buffer.from(ifd.data as Uint8Array);
+  expect(samples.length).toBe(1200 * 800 * 3);
+  // Compared with the original JPEG as the browser decodes it (no colour management: both sRGB).
+  const diff = await page.evaluate(
+    async ({ original, rgb }) => {
+      const blob = new Blob([Uint8Array.from(atob(original), (c) => c.charCodeAt(0))], { type: "image/jpeg" });
+      const bitmap = await createImageBitmap(blob, { colorSpaceConversion: "none" });
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      const src = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      const out = Uint8Array.from(atob(rgb), (c) => c.charCodeAt(0));
+      let sum = 0;
+      let max = 0;
+      for (let p = 0; p < src.length / 4; p++) {
+        for (let c = 0; c < 3; c++) {
+          const d = Math.abs(src[p * 4 + c] - out[p * 3 + c]);
+          sum += d;
+          max = Math.max(max, d);
+        }
+      }
+      return { mean: sum / (out.length || 1), max };
+    },
+    { original: readFileSync(JPEG_A).toString("base64"), rgb: samples.toString("base64") },
+  );
+  expect(diff.max).toBeLessThanOrEqual(3);
+  expect(diff.mean).toBeLessThan(0.6);
+});
