@@ -1,18 +1,8 @@
 import type { FloatImage } from "../pipeline/image";
 import type { RenderParams } from "../pipeline/params";
-import { applyRetouch } from "../pipeline/retouchOps";
+import { retouchedRegion } from "../pipeline/retouchOps";
 import { padWindow, tileGrid, windowPadding, windowSourceRect, type PixelRect } from "../pipeline/window";
 import type { GlRenderer } from "./glRenderer";
-
-/** The pixels of `rect` from `image`, as a new image. */
-export function cropImage(image: FloatImage, rect: PixelRect): FloatImage {
-  const data = new Float32Array(rect.width * rect.height * 4);
-  for (let y = 0; y < rect.height; y++) {
-    const start = ((rect.y + y) * image.width + rect.x) * 4;
-    data.set(image.data.subarray(start, start + rect.width * 4), y * rect.width * 4);
-  }
-  return { width: rect.width, height: rect.height, data };
-}
 
 /** What renderWindow needs to upload and render for one window of the output. */
 export interface WindowPlan {
@@ -30,16 +20,35 @@ export function planWindow(p: RenderParams, srcWidth: number, srcHeight: number,
 }
 
 /**
- * Renders the output pixels of `rect` on the GPU: the source part the window reads is uploaded,
- * a padded window rendered and its middle read back. `retouched` is the whole source with the
- * retouch spots applied (retouchOps.applyRetouch), `proxy` a small copy for image statistics.
- * Leaves `renderer` holding that window's source and result.
+ * Renders the padded window of a plan on the GPU: the source part it reads is uploaded (with the
+ * retouch spots applied to it) and the window rendered. `proxy` is a small copy of the whole
+ * image for image statistics. The result stays in `renderer` (read it with windowResultRect).
  */
-export function renderWindow(renderer: GlRenderer, retouched: FloatImage, proxy: FloatImage, p: RenderParams, plan: WindowPlan): FloatImage {
-  const { rect, padded, source } = plan;
-  renderer.setSource(cropImage(retouched, source), proxy, { origin: [source.x, source.y], fullSize: [retouched.width, retouched.height] });
-  renderer.render(p, padded);
-  return renderer.readEncodedWorking({ x: rect.x - padded.x, y: rect.y - padded.y, width: rect.width, height: rect.height });
+export function renderWindow(renderer: GlRenderer, source: FloatImage, proxy: FloatImage, p: RenderParams, plan: WindowPlan): void {
+  const part = retouchedRegion(source, p.retouch, plan.source);
+  renderer.setSource(part, proxy, { origin: [plan.source.x, plan.source.y], fullSize: [source.width, source.height] });
+  renderer.render(p, plan.padded);
+}
+
+/** Where the requested pixels lie in a rendered padded window. */
+export function windowResultRect(plan: WindowPlan): PixelRect {
+  return { x: plan.rect.x - plan.padded.x, y: plan.rect.y - plan.padded.y, width: plan.rect.width, height: plan.rect.height };
+}
+
+/**
+ * Lets the browser handle queued events (a Cancel click, input) before the work goes on. A
+ * message round trip rather than a timer: browsers throttle timers in hidden tabs (down to one
+ * per second or per minute), which would stall an export left running in the background.
+ */
+function yieldToBrowser(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
 }
 
 /** True when a window plan fits the GPU's texture limit (the padded window and its source part). */
@@ -54,12 +63,11 @@ export function fitsGpu(plan: WindowPlan, maxTexture: number): boolean {
  * Between tiles the main thread is given back, so the page stays responsive and Cancel works.
  */
 export async function renderTiled(renderer: GlRenderer, source: FloatImage, proxy: FloatImage, p: RenderParams, tile: number, signal?: AbortSignal): Promise<FloatImage> {
-  const retouched = applyRetouch(source, p.retouch);
   const out: FloatImage = { width: p.outWidth, height: p.outHeight, data: new Float32Array(p.outWidth * p.outHeight * 4) };
   const max = renderer.maxTextureSize;
   const pending = tileGrid(p.outWidth, p.outHeight, tile);
   while (pending.length > 0) {
-    await new Promise((resolve) => setTimeout(resolve));
+    await yieldToBrowser();
     signal?.throwIfAborted();
     const rect = pending.shift()!;
     const plan = planWindow(p, source.width, source.height, rect);
@@ -70,7 +78,8 @@ export async function renderTiled(renderer: GlRenderer, source: FloatImage, prox
       pending.unshift(...tileGrid(rect.width, rect.height, half).map((r) => ({ ...r, x: r.x + rect.x, y: r.y + rect.y })));
       continue;
     }
-    const pixels = renderWindow(renderer, retouched, proxy, p, plan);
+    renderWindow(renderer, source, proxy, p, plan);
+    const pixels = renderer.readEncodedWorking(windowResultRect(plan));
     for (let y = 0; y < rect.height; y++) out.data.set(pixels.data.subarray(y * rect.width * 4, (y + 1) * rect.width * 4), ((rect.y + y) * p.outWidth + rect.x) * 4);
   }
   return out;

@@ -193,9 +193,9 @@ async function tileCheck(variants: Record<string, DeepPartial<DevelopSettings>>,
 }
 
 /**
- * Starts a tiled render and aborts it from a task queued just before: a render that hands the
- * main thread back between tiles sees the abort before its first tile, one that does not
- * finishes anyway. Returns what happened.
+ * Starts a tiled render and aborts it right after the call returns: a render that hands the main
+ * thread back before each tile sees the abort before its first tile, one that runs on without
+ * handing it back finishes anyway. Returns what happened.
  */
 async function tileCancelCheck(): Promise<"aborted" | "finished" | string> {
   if (!isWebGlSupported()) return "WebGL2 with float render targets is not available";
@@ -203,9 +203,10 @@ async function tileCancelCheck(): Promise<"aborted" | "finished" | string> {
   const renderer = new GlRenderer(document.createElement("canvas"));
   const params = buildRenderParams(defaultSettings(), { isRaw: false, srcWidth: img.width, srcHeight: img.height, fullWidth: img.width, fullHeight: img.height });
   const controller = new AbortController();
-  setTimeout(() => controller.abort());
   try {
-    await renderTiled(renderer, img, downscaleImage(img, 64), params, 40, controller.signal);
+    const rendering = renderTiled(renderer, img, downscaleImage(img, 64), params, 40, controller.signal);
+    controller.abort();
+    await rendering;
     return "finished";
   } catch (e) {
     return e instanceof DOMException && e.name === "AbortError" ? "aborted" : String(e);

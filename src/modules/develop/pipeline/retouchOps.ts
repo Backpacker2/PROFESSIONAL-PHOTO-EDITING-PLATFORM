@@ -321,6 +321,21 @@ export function applyRetouch(orig: FloatImage, spots: readonly RetouchSpot[]): F
   return { width: orig.width, height: orig.height, data: out.data };
 }
 
+/**
+ * The pixels of `rect` (x, y, width, height) of `orig` with all spots applied: the same pixels as
+ * that part of applyRetouch(orig, spots), without copying the whole image (window renders).
+ */
+export function retouchedRegion(orig: FloatImage, spots: readonly RetouchSpot[], rect: { x: number; y: number; width: number; height: number }): FloatImage {
+  const clip: Rect = { x0: rect.x, y0: rect.y, x1: rect.x + rect.width, y1: rect.y + rect.height };
+  const patch = copyPatch(orig, clip);
+  const cache: SpotCache = new Map();
+  for (const spot of spots) {
+    const r = spotRect(spot, orig.width, orig.height);
+    if (r.x1 > clip.x0 && r.x0 < clip.x1 && r.y1 > clip.y0 && r.y0 < clip.y1) renderSpot(orig, patch, spot, clip, cache);
+  }
+  return { width: rect.width, height: rect.height, data: patch.data };
+}
+
 const spotKey = (s: RetouchSpot) =>
   `${s.kind}|${s.x}|${s.y}|${s.radius}|${s.feather}|${s.opacity}|${s.sx}|${s.sy}|${s.darken}`;
 

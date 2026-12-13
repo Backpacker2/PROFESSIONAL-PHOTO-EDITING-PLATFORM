@@ -567,10 +567,13 @@ uniform sampler2D u_img;
 uniform float u_toOutput[9];
 uniform bool u_flipY;
 uniform float u_checkerCell;
+// The part of u_img drawn (all of it, or the middle of a padded window).
+uniform ivec2 u_rectOrigin;
+uniform ivec2 u_rectSize;
 void main() {
-  ivec2 size = textureSize(u_img, 0);
   ivec2 p = ivec2(gl_FragCoord.xy);
-  if (u_flipY) p.y = size.y - 1 - p.y;
+  if (u_flipY) p.y = u_rectSize.y - 1 - p.y;
+  p += u_rectOrigin;
   vec4 texel = texelFetch(u_img, p, 0);
   vec3 l = decode3(texel.rgb);
   vec3 o = vec3(

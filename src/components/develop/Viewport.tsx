@@ -17,6 +17,7 @@ import { useMaskEdit } from "@/state/maskEditStore";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
 import { CropOverlay } from "./CropOverlay";
+import { DetailView } from "./DetailView";
 import { MaskOverlay } from "./MaskOverlay";
 import { PickOverlay } from "./PickOverlay";
 import { RetouchOverlay } from "./RetouchOverlay";
@@ -29,6 +30,7 @@ import { addPointColor, usePointColorEdit } from "@/state/pointColorEditStore";
 const HISTOGRAM_DELAY_MS = 120;
 /** Delay after the last committed edit before thumbnails/previews are regenerated. */
 const MIN_ZOOM = 0.05;
+/** Largest zoom: CSS pixels per pixel of the photo itself. */
 const MAX_ZOOM = 8;
 
 /**
@@ -326,6 +328,10 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const height = outSize[1] * scale;
   const left = (box[0] - width) / 2 + (zoom === "fit" ? 0 : pan[0]);
   const top = (box[1] - height) / 2 + (zoom === "fit" ? 0 : pan[1]);
+  /** Preview pixels per pixel of the photo itself (the preview is decoded at most 2560 px). */
+  const previewPerPhoto = source ? Math.max(source.image.width, source.image.height) / Math.max(source.fullWidth, source.fullHeight) : 1;
+  /** Zoom as shown: 100 % is one pixel of the photo per CSS pixel. */
+  const photoScale = scale * previewPerPhoto;
 
   /**
    * The view as last placed. Zoom events (wheel, trackpad, pinch) can arrive faster than the view
@@ -340,14 +346,14 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   /** Shows the image at `next` scale with image point (ix, iy) at viewport point (cx, cy). */
   const placeAt = useCallback(
     (next: number, ix: number, iy: number, cx: number, cy: number) => {
-      const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+      const clamped = Math.min(MAX_ZOOM / previewPerPhoto, Math.max(MIN_ZOOM, next));
       const newLeft = cx - ix * clamped;
       const newTop = cy - iy * clamped;
       view.current = { scale: clamped, left: newLeft, top: newTop };
       setPan([newLeft - (box[0] - outSize[0] * clamped) / 2, newTop - (box[1] - outSize[1] * clamped) / 2]);
       setZoom(clamped);
     },
-    [box, outSize],
+    [box, outSize, previewPerPhoto],
   );
   /** Zooms by `factor`, keeping the image point under (cx, cy) fixed. */
   const zoomAt = useCallback(
@@ -442,7 +448,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         onDoubleClick={(e) => {
           if (zoom === "fit") {
             const rect = container.current!.getBoundingClientRect();
-            zoomAt(1 / scale, e.clientX - rect.left, e.clientY - rect.top);
+            zoomAt(1 / photoScale, e.clientX - rect.left, e.clientY - rect.top); // 100 %
           } else {
             setZoom("fit");
             setPan([0, 0]);
@@ -460,6 +466,15 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             transform: `translate(${left}px, ${top}px)`,
             imageRendering: scale >= 2 ? "pixelated" : "auto",
           }}
+        />
+        <DetailView
+          rect={{ left, top, width, height }}
+          box={box}
+          previewSize={outSize}
+          settings={
+            !showBefore && !splitShown && !cropping && !preview && status === "ready" && !message && rendererKind === "webgl" ? settings : null
+          }
+          overlayMaskId={overlayMaskId}
         />
         <canvas
           ref={beforeCanvasRef}
@@ -556,7 +571,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         <IconButton icon="zoomOut" label="Zoom out" onClick={() => zoomAt(1 / 1.25, box[0] / 2, box[1] / 2)} />
         <IconButton icon="zoomIn" label="Zoom in" onClick={() => zoomAt(1.25, box[0] / 2, box[1] / 2)} />
         <span className="w-12 tabular-nums" data-testid="zoom-level">
-          {zoom === "fit" ? "Fit" : `${Math.round(scale * 100)} %`}
+          {zoom === "fit" ? "Fit" : `${Math.round(photoScale * 100)} %`}
         </span>
         <span className="ml-auto text-faint" title="Rendering engine">
           {rendererKind === "cpu" ? "CPU rendering (no WebGL2 float support)" : rendererKind === "webgl" ? "GPU" : ""}

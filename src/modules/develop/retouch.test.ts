@@ -4,7 +4,7 @@ import { renderCpu } from "./pipeline/cpuRenderer";
 import type { FloatImage } from "./pipeline/image";
 import { buildRenderParams } from "./pipeline/params";
 import { defaultSettings, PHOTO_SPECIFIC_GROUPS, sanitizeSettingsPatch, SETTINGS_GROUPS } from "./settings";
-import { applyRetouch, findSpotSource, PATCH_TILE, RetouchPatcher, retouchStats, type Patch } from "./pipeline/retouchOps";
+import { applyRetouch, findSpotSource, PATCH_TILE, RetouchPatcher, retouchedRegion, retouchStats, type Patch } from "./pipeline/retouchOps";
 import { MAX_RETOUCH_AREA, newSpot, retouchArea, sanitizeRetouch, type RetouchSpot } from "./retouch";
 
 const W = 200;
@@ -37,6 +37,38 @@ const spotAt = (kind: RetouchSpot["kind"], extra: Partial<RetouchSpot> = {}): Re
 });
 
 describe("retouch spots", () => {
+  it("a region of the retouched image equals that part of the whole retouched image", () => {
+    // Overlapping spots of every kind, one reading its source from another's area; the regions
+    // cut through spots and their sources.
+    const spots = [
+      spotAt("heal"),
+      spotAt("clone", { x: 70 / W, sx: 60 / W, sy: 64 / H, feather: 40 }),
+      { ...newSpot("redEye", "r", 150 / W, 30 / H, 12 / W), feather: 20 },
+      spotAt("heal", { x: 30 / W, y: 90 / H, sx: 64 / W, sy: 60 / H, opacity: 60 }),
+    ];
+    const whole = applyRetouch(blemished, spots);
+    for (const rect of [
+      { x: 0, y: 0, width: W, height: H },
+      { x: 55, y: 50, width: 21, height: 17 },
+      { x: 72, y: 40, width: 40, height: 41 },
+      { x: 3, y: 80, width: 50, height: 40 },
+    ]) {
+      const part = retouchedRegion(blemished, spots, rect);
+      expect([part.width, part.height]).toEqual([rect.width, rect.height]);
+      let differs = 0;
+      let changed = 0;
+      for (let y = 0; y < rect.height; y++) {
+        for (let x = 0; x < rect.width * 4; x++) {
+          const i = ((rect.y + y) * W + rect.x) * 4 + x;
+          if (part.data[y * rect.width * 4 + x] !== whole.data[i]) differs++;
+          if (whole.data[i] !== blemished.data[i]) changed++;
+        }
+      }
+      expect(differs, `region ${JSON.stringify(rect)}`).toBe(0);
+      expect(changed, `region ${JSON.stringify(rect)} holds retouched pixels`).toBeGreaterThan(0);
+    }
+  });
+
   it("clone copies the source area unchanged at full strength", () => {
     const out = applyRetouch(blemished, [spotAt("clone", { feather: 0 })]);
     expect(px(out, 60, 60)).toEqual(px(blemished, 110, 60)); // copied from 50 px to the right…

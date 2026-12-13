@@ -303,11 +303,14 @@ export class GlRenderer {
     return this.result ? [this.result.width, this.result.height] : [0, 0];
   }
 
-  /** Draws the last result to the canvas (resizing it to the result) in the given colour space. */
-  present(space: ColorSpaceId = "srgb"): void {
+  /**
+   * Draws the last result (or the part `rect` of it) to the canvas, resizing the canvas to it, in
+   * the given colour space.
+   */
+  present(space: ColorSpaceId = "srgb", rect?: PixelRect): void {
     if (!this.result) return;
     const gl = this.gl;
-    const { width, height } = this.result;
+    const { x, y, width, height } = rect ?? { x: 0, y: 0, width: this.result.width, height: this.result.height };
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
@@ -317,7 +320,9 @@ export class GlRenderer {
     this.runProgram("display", { u_img: this.result.texture }, {
       u_toOutput: conversionMatrix("rec2020", space),
       u_flipY: true,
-      u_checkerCell: checkerCell(width, height),
+      u_checkerCell: checkerCell(this.result.width, this.result.height),
+      u_rectOrigin: [x, y],
+      u_rectSize: [width, height],
     });
   }
 
@@ -346,6 +351,8 @@ export class GlRenderer {
       u_toOutput: conversionMatrix("rec2020", space),
       u_flipY: false,
       u_checkerCell: checkerCell(width, height),
+      u_rectOrigin: [0, 0],
+      u_rectSize: [width, height],
     });
     const out = new Uint8ClampedArray(width * height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
