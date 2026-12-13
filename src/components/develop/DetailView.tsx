@@ -8,10 +8,36 @@ import { decodeForDevelop } from "@/modules/import";
 import { useDevelop } from "@/state/developStore";
 import { loadOriginal } from "@/state/originals";
 
-/** Photos above this many pixels get no full-resolution detail (the decoded source would take too much memory). */
+/** Photos above this many pixels never get full-resolution detail. */
 export const MAX_DETAIL_PIXELS = 50_000_000;
+/** Bytes a decoded source takes per pixel (RGBA, 32-bit float). */
+const BYTES_PER_PIXEL = 16;
+
+/**
+ * The largest photo (in pixels) whose full-resolution source this device may hold: at most an
+ * eighth of its memory where the browser tells (Chromium: navigator.deviceMemory, in GiB, at
+ * most 8); otherwise phones and tablets (coarse pointer) are counted as 2 GiB and others as 8.
+ */
+export function detailPixelLimit(deviceMemoryGiB: number | undefined, coarsePointer: boolean): number {
+  const gib = deviceMemoryGiB ?? (coarsePointer ? 2 : 8);
+  return Math.min(MAX_DETAIL_PIXELS, Math.floor((gib * 2 ** 30) / 8 / BYTES_PER_PIXEL));
+}
+
+function deviceDetailPixelLimit(): number {
+  if (typeof window === "undefined") return 0;
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return detailPixelLimit(memory, window.matchMedia?.("(pointer: coarse)").matches ?? false);
+}
 /** The detail is rendered this long after the view or the settings stop changing. */
 const DETAIL_DELAY_MS = 150;
+
+/** What a detail render was made for: a later change to any of these makes it stale. */
+interface RenderedFor {
+  photoId: string;
+  /** The settings object itself: the store replaces it on every change. */
+  settings: DevelopSettings;
+  overlayMaskId: string | null;
+}
 
 interface Props {
   /** Where the whole output is drawn in the viewport (CSS pixels). */
@@ -41,14 +67,14 @@ export function DetailView({ rect, box, previewSize, settings, overlayMaskId }: 
   const photo = useDevelop((s) => s.photo);
   const previewSource = useDevelop((s) => s.source);
   const [full, setFull] = useState<{ photoId: string; image: FloatImage | null } | null>(null);
-  /** What the canvas shows: the output pixels it holds, of an output of `outSize`, for `key`. */
-  const [shown, setShown] = useState<{ win: PixelRect; outSize: [number, number]; key: string } | null>(null);
+  /** What the canvas shows: the output pixels it holds, of an output of `outSize`, rendered for `of`. */
+  const [shown, setShown] = useState<{ win: PixelRect; outSize: [number, number]; of: RenderedFor } | null>(null);
 
   const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
   const enlarged = previewSize[0] > 0 && (rect.width / previewSize[0]) * dpr > 1.01;
   const wanted = !!settings && !!photo && enlarged;
-  const key = settings ? JSON.stringify([settings, overlayMaskId]) : "";
-  const fullImage = full && photo && full.photoId === photo.id ? full.image : null;
+  const photoId = photo?.id ?? null;
+  const fullImage = full && full.photoId === photoId ? full.image : null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -69,55 +95,60 @@ export function DetailView({ rect, box, previewSize, settings, overlayMaskId }: 
     };
   }, []);
 
-  // Decode the full-resolution original the first time the detail is wanted for a photo; the
-  // previous photo's is let go.
-  const photoId = photo?.id ?? null;
+  // Another photo: let the previous photo's full-resolution source and detail go at once.
+  if (full && full.photoId !== photoId) setFull(null);
+  if (shown && shown.of.photoId !== photoId) setShown(null);
+  const currentPhoto = useRef(photoId);
+  useEffect(() => {
+    currentPhoto.current = photoId;
+    // The fill prefetcher holds on to the last image it was given (the previous photo's).
+    fills.current?.dispose();
+  }, [photoId]);
+
+  // Decode the full-resolution original the first time the detail is wanted for a photo. A
+  // decode that has started is let finish even when the view zooms out meanwhile (zooming in
+  // again would otherwise start another); only another photo makes its result unwanted.
   const loading = useRef<string | null>(null);
   useEffect(() => {
-    if (!wanted || !photo || (full && full.photoId === photo.id) || loading.current === photo.id) return;
+    if (!wanted || !photo || full?.photoId === photo.id || loading.current === photo.id) return;
     loading.current = photo.id;
-    let cancelled = false;
     void (async () => {
       let image: FloatImage | null = null;
       try {
-        if (photo.width * photo.height <= MAX_DETAIL_PIXELS) {
+        if (photo.width * photo.height <= deviceDetailPixelLimit()) {
           const original = await loadOriginal(photo);
-          if (original && !cancelled) image = (await decodeForDevelop(original, photo.kind, Infinity)).image;
+          if (original && currentPhoto.current === photo.id) image = (await decodeForDevelop(original, photo.kind, Infinity)).image;
         }
       } catch (e) {
         console.warn("The full-resolution original could not be decoded:", e);
       }
-      if (cancelled) return;
-      loading.current = null;
+      if (loading.current === photo.id) loading.current = null;
+      if (currentPhoto.current !== photo.id) return;
       // Not larger than the preview: the preview is the photo's full resolution already.
-      const larger = image && previewSource && image.width > previewSource.image.width;
+      const preview = useDevelop.getState().source;
+      const larger = image && preview && image.width > preview.image.width;
       setFull({ photoId: photo.id, image: larger ? image : null });
     })();
-    return () => {
-      cancelled = true;
-      loading.current = null;
-    };
-  }, [wanted, photo, full, previewSource]);
-  // Another photo: let the previous photo's full-resolution source go at once.
-  if (full && full.photoId !== photoId) setFull(null);
+  }, [wanted, photo, full]);
 
   // Image statistics come from the same small copy as the preview's, so both look the same.
   const proxy = useMemo(() => (previewSource ? downscaleImage(previewSource.image, STATS_PROXY_SIZE) : null), [previewSource]);
 
   // Stale settings must not stay visible (the detail would contradict the preview around it).
-  const visible = shown && shown.key === key && wanted && fullImage ? shown : null;
+  const current = shown && shown.of.photoId === photoId && shown.of.settings === settings && shown.of.overlayMaskId === overlayMaskId;
+  const visible = current && wanted && fullImage ? shown : null;
 
   const left = Math.round(rect.left);
   const top = Math.round(rect.top);
   const width = Math.round(rect.width);
   useEffect(() => {
     const r = renderer.current;
-    if (!r || !wanted || !fullImage || !settings || !proxy || !photo) return;
+    if (!r || !wanted || !fullImage || !settings || !proxy || !photoId) return;
     const timer = setTimeout(() => {
       try {
         const ctx = useDevelop.getState().renderContext(fullImage.width, fullImage.height);
         if (!ctx) return;
-        const ai = aiMasks.lookup(photo.id);
+        const ai = aiMasks.lookup(photoId);
         let params = buildRenderParams(settings, overlayMaskId ? { ...ctx, ai, overlayMaskId } : { ...ctx, ai });
         // AI masks still being computed: the preview asks for them and shows when they arrive.
         if (params.aiPending.length > 0) return;
@@ -134,14 +165,14 @@ export function DetailView({ rect, box, previewSize, settings, overlayMaskId }: 
         const y1 = Math.min(params.outHeight, Math.ceil((box[1] - top) / s));
         if (x1 <= x0 || y1 <= y0) return;
         const win = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-        if (r.render(fullImage, proxy, params, win)) setShown({ win, outSize: [params.outWidth, params.outHeight], key });
+        if (r.render(fullImage, proxy, params, win)) setShown({ win, outSize: [params.outWidth, params.outHeight], of: { photoId, settings, overlayMaskId } });
       } catch (e) {
         console.warn("The full-resolution detail could not be rendered:", e);
         setShown(null);
       }
     }, DETAIL_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [wanted, fullImage, settings, overlayMaskId, proxy, photo, key, left, top, width, box, fillsDone]);
+  }, [wanted, fullImage, settings, overlayMaskId, proxy, photoId, left, top, width, box, fillsDone]);
 
   // Placed on whole device pixels: at 100 % each output pixel then lands on one screen pixel,
   // not blurred across two.
@@ -160,7 +191,7 @@ export function DetailView({ rect, box, previewSize, settings, overlayMaskId }: 
               width: snap(visible.win.width * s),
               height: snap(visible.win.height * s),
               transform: `translate(${snap(rect.left + visible.win.x * s)}px, ${snap(rect.top + visible.win.y * s)}px)`,
-              imageRendering: s >= 2 ? "pixelated" : "auto",
+              imageRendering: s * dpr >= 2 ? "pixelated" : "auto",
             }
           : undefined
       }

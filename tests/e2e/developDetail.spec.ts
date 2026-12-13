@@ -22,11 +22,14 @@ const HEIGHT = 2500;
 const photoValue = (x: number, y: number) => 40 + Math.round((140 * x) / WIDTH) + ((x + y) % 2 === 1 ? 60 : 0);
 
 /** The test photo as an 8-bit greyscale PNG. */
-function photoPng(): Buffer {
+/** A second photo: the first one mirrored left to right. */
+const mirroredValue = (x: number, y: number) => photoValue(WIDTH - 1 - x, y);
+
+function photoPng(value: (x: number, y: number) => number): Buffer {
   const raw = Buffer.alloc((WIDTH + 1) * HEIGHT);
   for (let y = 0; y < HEIGHT; y++) {
     raw[y * (WIDTH + 1)] = 0; // filter: none
-    for (let x = 0; x < WIDTH; x++) raw[y * (WIDTH + 1) + 1 + x] = photoValue(x, y);
+    for (let x = 0; x < WIDTH; x++) raw[y * (WIDTH + 1) + 1 + x] = value(x, y);
   }
   const chunk = (type: string, data: Buffer) => {
     const length = Buffer.alloc(4);
@@ -134,10 +137,13 @@ test("zoomed in, Develop shows the photo's own pixels, in place, and follows edi
   test.setTimeout(240_000);
   await openApp(page);
   const file = testInfo.outputPath("detail-photo.png");
+  const mirrored = testInfo.outputPath("detail-mirrored.png");
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, photoPng());
-  await importFiles(page, [file]);
-  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().dblclick();
+  writeFileSync(file, photoPng(photoValue));
+  writeFileSync(mirrored, photoPng(mirroredValue));
+  await importFiles(page, [file, mirrored]);
+  const tile = (name: string) => page.getByTestId("photo-grid").locator("[data-photo-id]").filter({ has: page.locator(`img[alt="${name}"]`) });
+  await tile("detail-photo.png").dblclick();
   await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 120_000 });
   const detail = page.getByTestId("detail-canvas");
 
@@ -208,4 +214,18 @@ test("zoomed in, Develop shows the photo's own pixels, in place, and follows edi
   // Before / after shows the preview only.
   await page.getByRole("button", { name: /^Before \/ after/ }).click();
   await expect(detail).toBeHidden();
+  await page.getByRole("button", { name: /^Before \/ after/ }).click();
+
+  // Another photo: its own detail, never the previous photo's.
+  await page.getByRole("button", { name: "library" }).click();
+  await tile("detail-mirrored.png").dblclick();
+  await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId("zoom-level")).toHaveText("Fit");
+  await expect(detail).toBeHidden();
+  await page.mouse.dblclick(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+  await expect(page.getByTestId("zoom-level")).toHaveText("100 %");
+  await expect(detail).toBeVisible({ timeout: 60_000 });
+  const other = await detailOnScreen(page, detail, async () => mirroredValue);
+  expect(other.meanDiff).toBe(0);
+  expect(other.offset).toBeLessThanOrEqual(1);
 });
