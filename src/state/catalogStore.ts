@@ -125,18 +125,21 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     const db = await getDb();
     await repo.trashPhotos(db, ids);
     const now = Date.now();
-    set((s) => ({ photos: s.photos.map((p) => (ids.includes(p.id) ? { ...p, deletedAt: now } : p)) }));
+    const trashed = new Set(ids);
+    set((s) => ({ photos: s.photos.map((p) => (trashed.has(p.id) ? { ...p, deletedAt: now } : p)) }));
   },
 
   async restore(ids) {
     await repo.restorePhotos(await getDb(), ids);
-    set((s) => ({ photos: s.photos.map((p) => (ids.includes(p.id) ? { ...p, deletedAt: undefined } : p)) }));
+    const restored = new Set(ids);
+    set((s) => ({ photos: s.photos.map((p) => (restored.has(p.id) ? { ...p, deletedAt: undefined } : p)) }));
   },
 
   async deletePermanently(ids) {
     await repo.deletePhotosPermanently(await getDb(), ids);
     ids.forEach(forgetPreviews);
-    set((s) => ({ photos: s.photos.filter((p) => !ids.includes(p.id)) }));
+    const deleted = new Set(ids);
+    set((s) => ({ photos: s.photos.filter((p) => !deleted.has(p.id)) }));
   },
 
   async createVirtualCopy(id) {

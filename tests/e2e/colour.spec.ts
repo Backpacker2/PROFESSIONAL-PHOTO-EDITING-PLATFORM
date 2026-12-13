@@ -22,9 +22,9 @@ type Space = "srgb" | "displayP3" | "adobeRgb";
 const TO_SRGB: Record<Exclude<Space, "srgb">, number[][]> = {
   // Display P3 (D65) → sRGB.
   displayP3: [
-    [1.2249, -0.2247, 0],
-    [-0.042, 1.0419, 0],
-    [-0.0197, -0.0786, 1.0979],
+    [1.2249402, -0.2249402, 0],
+    [-0.042057, 1.042057, 0],
+    [-0.0196376, -0.078636, 1.0982736],
   ],
   // Adobe RGB (1998) → sRGB.
   adobeRgb: [
@@ -202,7 +202,11 @@ test("an edited photo exports with the colours Develop shows (sRGB, Display P3 a
   // This photo is small enough that Develop renders it at full size: only the colour conversion
   // and its rounding can differ.
   expect(srgb.size).toEqual(screen.size);
-  for (const diff of Object.values(diffs)) expect(diff.max).toBeLessThan(1);
+  // sRGB is the screen's own space: identical up to float noise. The wide-gamut files are within
+  // 1/255: the 8-bit screen and the converted export round differently (the 16-bit TIFF least).
+  expect(diffs.srgb.max).toBeLessThan(0.01);
+  expect(diffs.p3.max).toBeLessThan(1);
+  expect(diffs.adobeRgb.max).toBeLessThan(1);
   // Guard: the edit itself changes the picture far more than that.
   expect(difference(screen.blocks, unedited.blocks).mean).toBeGreaterThan(5);
 });

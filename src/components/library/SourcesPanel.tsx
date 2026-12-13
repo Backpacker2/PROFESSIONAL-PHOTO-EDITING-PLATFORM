@@ -53,6 +53,23 @@ export function SourcesPanel() {
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   const folders = useMemo(() => folderTree(photos), [photos]);
+  // Counts in one pass over the catalog (per folder including its subfolders, per album).
+  const counts = useMemo(() => {
+    const folder = new Map<string, number>();
+    const album = new Map<string, number>();
+    let favorites = 0;
+    for (const p of live) {
+      if (p.favorite) favorites++;
+      for (const id of p.albumIds) album.set(id, (album.get(id) ?? 0) + 1);
+      if (!p.folder) continue;
+      const parts = p.folder.split("/");
+      for (let i = 1; i <= parts.length; i++) {
+        const key = parts.slice(0, i).join("/");
+        folder.set(key, (folder.get(key) ?? 0) + 1);
+      }
+    }
+    return { folder, album, favorites };
+  }, [live]);
 
   const createAlbum = async (kind: "album" | "collection") => {
     const name = window.prompt(kind === "album" ? "Album name" : "Collection name");
@@ -87,14 +104,14 @@ export function SourcesPanel() {
           active={sameSource(source, { kind: "recent" })}
           onClick={() => setSource({ kind: "recent" })}
         />
-        <Row icon="heart" label="Favorites" count={live.filter((p) => p.favorite).length} active={sameSource(source, { kind: "favorites" })} onClick={() => setSource({ kind: "favorites" })} />
+        <Row icon="heart" label="Favorites" count={counts.favorites} active={sameSource(source, { kind: "favorites" })} onClick={() => setSource({ kind: "favorites" })} />
         <Row icon="trash" label="Trash" count={photos.length - live.length} active={sameSource(source, { kind: "trash" })} onClick={() => setSource({ kind: "trash" })} />
       </Section>
       <Section title="Folders" id="folders">
         {folders.length === 0 && <p className="px-2 text-xs text-faint">Folders appear after importing.</p>}
         {folders.map((folder) => {
           const depth = folder.split("/").length - 1;
-          const count = live.filter((p) => p.folder === folder || p.folder.startsWith(`${folder}/`)).length;
+          const count = counts.folder.get(folder) ?? 0;
           return (
             <Row
               key={folder}
@@ -125,7 +142,7 @@ export function SourcesPanel() {
             key={album.id}
             icon={album.kind === "smart" ? "smart" : album.kind === "collection" ? "stack" : "album"}
             label={album.name}
-            count={album.kind === "smart" ? undefined : live.filter((p) => p.albumIds.includes(album.id)).length}
+            count={album.kind === "smart" ? undefined : (counts.album.get(album.id) ?? 0)}
             active={sameSource(source, { kind: "album", albumId: album.id })}
             onClick={() => setSource({ kind: "album", albumId: album.id })}
             actions={
