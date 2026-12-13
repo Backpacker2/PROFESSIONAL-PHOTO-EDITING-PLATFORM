@@ -20,7 +20,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
 import { Icon } from "../ui/Icon";
-import { collectFromDataTransfer, collectFromFileList, type CollectedFiles } from "./collectFiles";
+import { collectFromDataTransfer, collectFromFileList, combineSelections, emptySelection, selectionNotes, type CollectedFiles } from "./collectFiles";
 
 /**
  * Import: choose files or folders (picker or drag-and-drop), set import options, run the
@@ -37,7 +37,7 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
   const report = useCatalog((s) => s.lastImport);
   const dismiss = useCatalog((s) => s.dismissImportReport);
 
-  const [selection, setSelection] = useState<CollectedFiles>(initial ?? { files: [], skipped: [] });
+  const [selection, setSelection] = useState<CollectedFiles>(initial ?? emptySelection());
   const [settings, setSettings] = useState<ImportSettings>(DEFAULT_IMPORT_SETTINGS);
   const [importPresets, setImportPresets] = useState<ImportPreset[]>([]);
   /** The import preset the options come from; "" once they are changed by hand. */
@@ -68,9 +68,11 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
 
   // Import presets sync between devices: change the stored list (a sync in another tab may
   // have added to it since this dialog read it) instead of writing this dialog's copy back.
-  const changePresets = async (change: (stored: ImportPreset[]) => ImportPreset[]) => {
-    const stored = await updateValue<ImportPreset[]>(await getDb(), IMPORT_PRESETS_KEY, (current) => change(normalizeImportPresets(current)));
-    setImportPresets(stored);
+  // The stored entries are kept as they are (one saved by a newer app version may have options
+  // this version does not know); they are only normalised for this dialog.
+  const changePresets = async (change: (stored: unknown[]) => unknown[]) => {
+    const stored = await updateValue<unknown[]>(await getDb(), IMPORT_PRESETS_KEY, (current) => change(Array.isArray(current) ? current : []));
+    setImportPresets(normalizeImportPresets(stored));
   };
   const chooseImportPreset = (id: string) => {
     const preset = importPresets.find((p) => p.id === id);
@@ -94,7 +96,7 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
   const deleteImportPreset = async () => {
     const preset = importPresets.find((p) => p.id === importPresetId);
     if (!preset || !window.confirm(`Delete import preset "${preset.name}"?`)) return;
-    await changePresets((stored) => stored.filter((p) => p.id !== preset.id));
+    await changePresets((stored) => stored.filter((p) => (p as { id?: unknown } | null)?.id !== preset.id));
     setImportPresetId("");
   };
   const [dragging, setDragging] = useState(false);
@@ -102,8 +104,7 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
   const folderInput = useRef<HTMLInputElement>(null);
   const running = progress !== null;
 
-  const add = (more: CollectedFiles) =>
-    setSelection((s) => ({ files: [...s.files, ...more.files], skipped: [...s.skipped, ...more.skipped] }));
+  const add = (more: CollectedFiles) => setSelection((s) => combineSelections(s, more));
 
   const onDrop = async (e: DragEvent) => {
     e.preventDefault();
@@ -129,7 +130,7 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
       .then((db) => setValue(db, LAST_IMPORT_SETTINGS_KEY, settings))
       .catch(() => undefined);
     await importFiles(selection.files, options);
-    setSelection({ files: [], skipped: [] });
+    setSelection(emptySelection());
   };
 
   const close = () => {
@@ -218,11 +219,16 @@ export function ImportDialog({ onClose, initial }: { onClose(): void; initial?: 
               webkitdirectory=""
               onChange={(e) => e.target.files && add(collectFromFileList(e.target.files))}
             />
-            {selection.files.length > 0 && (
+            {(selection.files.length > 0 || selectionNotes(selection).length > 0) && (
               <p className="text-xs" data-testid="import-selection">
                 {selection.files.length} photo{selection.files.length === 1 ? "" : "s"} selected
-                {selection.skipped.length > 0 && <span className="text-dim"> · {selection.skipped.length} other files ignored</span>}
-                <button type="button" className="ml-2 text-accent hover:underline" onClick={() => setSelection({ files: [], skipped: [] })}>
+                {selectionNotes(selection).map((note) => (
+                  <span key={note} className="text-dim">
+                    {" "}
+                    · {note}
+                  </span>
+                ))}
+                <button type="button" className="ml-2 text-accent hover:underline" onClick={() => setSelection(emptySelection())}>
                   Clear
                 </button>
               </p>

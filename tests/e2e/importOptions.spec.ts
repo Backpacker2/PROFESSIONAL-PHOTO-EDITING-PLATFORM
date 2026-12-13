@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import exifr from "exifr";
 import { expect, test } from "./fixtures";
+import type { Page } from "@playwright/test";
 import { FIXTURES, importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
 
 /**
@@ -115,16 +116,61 @@ test("import options file, name, edit and describe the imported photos; a second
   await page.getByRole("complementary").first().getByRole("button", { name: /^All Photos/ }).click();
   await expect(tiles).toHaveCount(2);
 
-  // Deleting the import preset.
+  // Deleting the import preset. While the dialog is open, a sync in another tab stores a preset
+  // saved by a newer app version (with an option this version does not know): the delete keeps
+  // it, unchanged, instead of writing back the list the dialog read when it opened.
   await page.getByTestId("open-import").click();
   await dialog.getByLabel("Import preset").selectOption({ label: "Beach shoot" });
+  const future = { id: "future", name: "Future", settings: { folder: "Future/{date:YYYY}", skipDuplicates: true, watermark: "corner" } };
+  await importPresetsStored(page, (stored) => [...stored, future]);
   page.once("dialog", (d) => {
     expect(d.message()).toBe('Delete import preset "Beach shoot"?');
     void d.accept();
   });
+  await dialog.getByRole("button", { name: "Delete preset" }).click();
+  await expect(dialog.getByLabel("Import preset").locator("option")).toHaveText(["Custom", "Future"]);
+  expect(await importPresetsStored(page)).toEqual([future]);
+  // Deleting that one too.
+  await dialog.getByLabel("Import preset").selectOption({ label: "Future" });
+  page.once("dialog", (d) => void d.accept());
   await dialog.getByRole("button", { name: "Delete preset" }).click();
   await expect(dialog.getByLabel("Import preset").locator("option")).toHaveText(["None saved"]);
   await page.reload();
   await page.getByTestId("open-import").click();
   await expect(dialog.getByLabel("Import preset").locator("option")).toHaveText(["None saved"]);
 });
+
+/** Reads the stored import presets, after replacing them with `change(stored)` when given (as a sync would). */
+async function importPresetsStored(page: Page, change?: (stored: unknown[]) => unknown[]): Promise<unknown[]> {
+  const stored = await page.evaluate(async () => {
+    const db: IDBDatabase = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("photo-editing-platform");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const record = await new Promise<{ value?: unknown } | undefined>((resolve, reject) => {
+      const request = db.transaction("kv").objectStore("kv").get("import.presets");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return Array.isArray(record?.value) ? (record.value as unknown[]) : [];
+  });
+  if (!change) return stored;
+  const next = change(stored);
+  await page.evaluate(async (value) => {
+    const db: IDBDatabase = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("photo-editing-platform");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put({ key: "import.presets", value, updatedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }, next);
+  return next;
+}

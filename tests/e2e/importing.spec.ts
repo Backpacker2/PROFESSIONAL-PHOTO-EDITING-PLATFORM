@@ -43,7 +43,7 @@ test("dropping files on the app opens the import dialog with them selected", asy
   await expect(page.getByText("Drop photos or folders to import")).toHaveCount(0);
 
   const dialog = page.getByRole("dialog", { name: "Import photos" });
-  await expect(dialog.getByTestId("import-selection")).toContainText("1 photo selected · 1 other files ignored");
+  await expect(dialog.getByTestId("import-selection")).toContainText("1 photo selected · 1 other file ignored");
   await dialog.getByTestId("start-import").click();
   await expect(page.getByTestId("import-report")).toContainText("1 imported", { timeout: 60_000 });
   await page.getByRole("button", { name: "Done" }).click();
@@ -61,7 +61,7 @@ test("choosing a folder imports the photos in it and its subfolders and ignores 
 
     await page.getByTestId("open-import").click();
     await page.locator("input[type=file][webkitdirectory]").setInputFiles(shoot);
-    await expect(page.getByTestId("import-selection")).toContainText("2 photos selected · 1 other files ignored");
+    await expect(page.getByTestId("import-selection")).toContainText("2 photos selected · 1 other file ignored");
     await page.getByTestId("start-import").click();
     await expect(page.getByTestId("import-report")).toContainText("2 imported", { timeout: 60_000 });
     await page.getByRole("button", { name: "Done" }).click();

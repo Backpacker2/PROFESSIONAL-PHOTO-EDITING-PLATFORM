@@ -65,3 +65,35 @@ test("mobile: two fingers pinch-zoom the photo around the point between them", a
   expect((cx - after.x) / after.width).toBeCloseTo((cx - before.x) / before.width, 2);
   expect((cy - after.y) / after.height).toBeCloseTo((cy - before.y) / before.height, 2);
 });
+
+test("mobile: a workflow is opened from the library and run, its manual step done through the Info panel", async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, [JPEG_A, JPEG_B], page.getByTestId("tab-import"));
+  await page.getByRole("button", { name: "Workflows" }).tap();
+  const dialog = page.getByRole("dialog", { name: "Workflows" });
+  await expect(dialog).toBeVisible();
+  // The dialog fits the phone's screen.
+  const width = page.viewportSize()!.width;
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  await dialog.getByRole("button", { name: "Quick cull" }).tap();
+  await dialog.getByTestId("run-workflow").tap();
+  await expect(dialog).toHaveCount(0);
+
+  // The manual cull step waits; the photo is picked in the Info panel, then the run continues.
+  const runner = page.getByTestId("workflow-runner");
+  await expect(runner).toHaveAttribute("data-status", "waiting");
+  await expect(page.locator("[data-photo-id]")).toHaveCount(2);
+  await page.locator("[data-photo-id]").first().tap();
+  await page.getByTestId("tab-info").tap();
+  await page.getByTestId("mobile-sheet").getByRole("button", { name: "Pick (P)" }).tap();
+  await expect(page.getByTestId("mobile-sheet").getByRole("button", { name: "Pick (P)" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("tab-info").tap();
+  await runner.getByTestId("workflow-continue").tap();
+  await expect(runner).toHaveAttribute("data-status", "done");
+  await expect(runner.getByTestId("workflow-log")).toContainText("1 photo of 2 kept");
+  await expect(runner.getByTestId("workflow-log")).toContainText("1 photo added to “Selects”");
+  await runner.getByRole("button", { name: "Close" }).tap();
+  await expect(runner).toHaveCount(0);
+});

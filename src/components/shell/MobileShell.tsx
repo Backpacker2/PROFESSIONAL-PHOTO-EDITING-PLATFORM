@@ -5,6 +5,7 @@ import { canRedo, canUndo } from "@/modules/develop";
 import { useCatalog } from "@/state/catalogStore";
 import { useDevelop } from "@/state/developStore";
 import { useView } from "@/state/viewStore";
+import { useWorkflows } from "@/state/workflowStore";
 import { DevelopPanel } from "../develop/DevelopPanel";
 import { HistoryPanel } from "../develop/HistoryPanel";
 import { Viewport } from "../develop/Viewport";
@@ -72,6 +73,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
                 {photos.length} photo{photos.length === 1 ? "" : "s"}
               </span>
               <IconButton icon="export" label="Export" disabled={!activeId} onClick={exportSelection} />
+              <IconButton icon="wand" label="Workflows" onClick={() => useWorkflows.getState().openDialog()} />
               <CloudButton />
             </>
           )}
