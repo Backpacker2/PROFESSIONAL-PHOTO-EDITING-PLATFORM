@@ -13,18 +13,18 @@ Only tick a box when the feature works and has a test.
 - [x] Dark design system (colours, typography, slider, panel, buttons, icons)
 - [x] Desktop shell: top bar, left panel, centre view, right panel, filmstrip, collapsible + resizable panels (e2e)
 - [~] Mobile shell: full-screen preview, bottom nav, slide-up panels, swipe — e2e tested on Pixel 7; pinch-zoom implemented but not covered by a test
-- [~] Catalog in IndexedDB (photos, albums, folders, collections, smart collections) — data layer tested; folders/trash UI e2e tested; album and smart-collection UI built but not covered by e2e
-- [~] Ratings, colour labels, pick/reject, favourites, stacks — all in the UI; ratings/flags/labels e2e tested, stacks (context menu) not yet
+- [x] Catalog in IndexedDB (photos, albums, folders, collections, smart collections) — data layer tested; folders/trash UI, albums (create, add, rename, delete) and smart collections (create, edit rules, any/all) e2e tested
+- [x] Ratings, colour labels, pick/reject, favourites, stacks — all in the UI; ratings/flags/labels and stack/unstack (context menu, kept after reload) e2e tested
 - [~] Grid, list, loupe, compare views (e2e); browser full-screen (F) built but not covered by a test
 - [~] Search/sort/filter — text search (name, camera, lens, keywords), rating, flag, label and type filters in the filter bar (search + rating e2e tested); camera, lens, ISO, aperture and focal length through smart collections (unit tested, not e2e); capture date and shutter filters not in the UI yet
 
 ## Phase 2 — Import & RAW
-- [~] Import via file picker, drag-and-drop, folders, multiple files — picker e2e tested; drag-and-drop and folder walk built but not covered by e2e
+- [~] Import via file picker, drag-and-drop, folders, multiple files — picker, folder picker (subfolders, other files ignored) and dropping files on the app e2e tested; dropping a whole folder walks it through FileSystemEntry, which a synthetic drop in the test cannot provide, so that walk is not covered
 - [x] File type validation (magic bytes)
 - [x] Duplicate detection (content hash) — unit + e2e tested
 - [x] Metadata extraction (EXIF) for JPEG/PNG/TIFF/WebP/RAW — every value is type-checked; tested on real CR2, CR3, NEF, ARW and a JPEG with non-standard rationals
 - [x] RAW decoding in a Web Worker (LibRaw WASM, served from /vendor/libraw) — CR2 imported and developed in the e2e suite (needs `npm run fixtures`)
-- [~] Preview + thumbnail generation, progress, recoverable errors — thumbnails generated at import and re-rendered after edits (e2e); progress display and the failed-file path have no tests yet
+- [~] Preview + thumbnail generation, progress, recoverable errors — thumbnails generated at import and re-rendered after edits (e2e); progress display (current file) and the failed-file report e2e tested
 - [~] Import presets (auto rename, auto album, metadata, develop preset) — naming templates tested
 - [~] Real-file tests: CR2, NEF, CR3, ARW — metadata for all four; decoding through the UI tested for CR2 only (needs `npm run fixtures`, files are not committed)
 

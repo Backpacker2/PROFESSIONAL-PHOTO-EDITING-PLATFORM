@@ -84,7 +84,7 @@ export function SmartCollectionDialog({
         <input className="input" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Collection name" />
         <p className="flex items-center gap-2">
           Match
-          <select className="input w-20" value={match} onChange={(e) => setMatch(e.target.value as "all" | "any")}>
+          <select className="input w-20" aria-label="Match" value={match} onChange={(e) => setMatch(e.target.value as "all" | "any")}>
             <option value="all">all</option>
             <option value="any">any</option>
           </select>
@@ -94,14 +94,14 @@ export function SmartCollectionDialog({
           const def = FIELDS.find((f) => f.id === rule.field)!;
           return (
             <div key={i} className="flex items-center gap-2">
-              <select className="input w-36" value={rule.field} onChange={(e) => update(i, defaultRule(e.target.value as SmartField))}>
+              <select className="input w-36" aria-label={`Rule ${i + 1} field`} value={rule.field} onChange={(e) => update(i, defaultRule(e.target.value as SmartField))}>
                 {FIELDS.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.label}
                   </option>
                 ))}
               </select>
-              <select className="input w-32" value={rule.op} onChange={(e) => update(i, { ...rule, op: e.target.value as Op })}>
+              <select className="input w-32" aria-label={`Rule ${i + 1} condition`} value={rule.op} onChange={(e) => update(i, { ...rule, op: e.target.value as Op })}>
                 {OPS[def.type].map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.label}
@@ -109,12 +109,12 @@ export function SmartCollectionDialog({
                 ))}
               </select>
               {def.type === "boolean" ? (
-                <select className="input" value={String(rule.value)} onChange={(e) => update(i, { ...rule, value: e.target.value === "true" })}>
+                <select className="input" aria-label={`Rule ${i + 1} value`} value={String(rule.value)} onChange={(e) => update(i, { ...rule, value: e.target.value === "true" })}>
                   <option value="true">yes</option>
                   <option value="false">no</option>
                 </select>
               ) : def.type === "choice" ? (
-                <select className="input" value={String(rule.value)} onChange={(e) => update(i, { ...rule, value: e.target.value })}>
+                <select className="input" aria-label={`Rule ${i + 1} value`} value={String(rule.value)} onChange={(e) => update(i, { ...rule, value: e.target.value })}>
                   {def.choices!.map((c) => (
                     <option key={c} value={c}>
                       {c}
@@ -124,6 +124,7 @@ export function SmartCollectionDialog({
               ) : (
                 <input
                   className="input"
+                  aria-label={`Rule ${i + 1} value`}
                   type={def.type === "number" ? "number" : "text"}
                   value={String(rule.value)}
                   onChange={(e) => update(i, { ...rule, value: def.type === "number" ? Number(e.target.value) : e.target.value })}

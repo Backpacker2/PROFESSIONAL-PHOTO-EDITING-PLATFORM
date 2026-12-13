@@ -31,7 +31,8 @@ function Row({ icon, label, count, active, onClick, depth = 0, actions }: {
         <span className="truncate">{label}</span>
         {count !== undefined && <span className="ml-auto text-[10px] text-faint">{count}</span>}
       </button>
-      {actions && <span className="hidden pr-1 group-hover:flex">{actions}</span>}
+      {/* Shown on hover, for the open source, and while focus is in the row, so keyboard and touch users reach them too. */}
+      {actions && <span className={`${active ? "flex" : "hidden"} pr-1 group-focus-within:flex group-hover:flex`}>{actions}</span>}
     </div>
   );
 }

@@ -11,7 +11,7 @@ const eslintConfig = defineConfig([
     rules: {
       "no-restricted-imports": [
         "error",
-        { patterns: [{ group: ["@/modules/*/*"], message: "Import from the module's index (\"@/modules/<name>\") instead of its files." }] },
+        { patterns: [{ group: ["@/modules/*/*", "**/modules/*/*"], message: "Import from the module's index (\"@/modules/<name>\") instead of its files." }] },
       ],
     },
   },
