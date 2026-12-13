@@ -137,6 +137,10 @@ describe("creative looks", () => {
     const turned = render({ creative: { tiltShift: { amount: 60, position: 50, angle: 90, width: 10 } } }, stripes);
     for (const y of [5, 50, 95]) expect(px(turned, 80, y)).toEqual(px(plainStripes, 80, y));
     expect(contrast(turned, 50, 2, 20)).toBeLessThan(0.3 * contrast(plainStripes, 50, 2, 20));
+    // The position moves a vertical band too (across itself: % of the width).
+    const left = render({ creative: { tiltShift: { amount: 60, position: 20, angle: 90, width: 10 } } }, stripes);
+    for (const y of [5, 50, 95]) expect(px(left, 32, y)).toEqual(px(plainStripes, 32, y));
+    expect(contrast(left, 50, 100, 140)).toBeLessThan(0.3 * contrast(plainStripes, 50, 100, 140));
     // The band moves with the position.
     const high = render({ creative: { tiltShift: { amount: 60, position: 10, angle: 0, width: 10 } } }, stripes);
     expect(px(high, 60, 10)).toEqual(px(plainStripes, 60, 10));

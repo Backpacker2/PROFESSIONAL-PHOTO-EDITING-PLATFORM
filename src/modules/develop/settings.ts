@@ -158,9 +158,10 @@ export interface DevelopSettings {
     /** Two-colour toning: shadows toward one hue, highlights toward another. Hues 0..360°. */
     duotone: { amount: number; shadowHue: number; highlightHue: number };
     /**
-     * Tilt-shift (miniature look): a sharp band through the point (50 %, position % of the height)
-     * at `angle`° (0: horizontal), blurring more with distance from it. Amount: the strongest blur;
-     * width: the sharp band's thickness. 0..100, angle 0..180°.
+     * Tilt-shift (miniature look): a sharp band at `angle`° (0: horizontal), blurring more with
+     * distance from it. Position: where the band crosses the frame, across the band (at 0°: % of
+     * the height; at 90°: % of the width). Amount: the strongest blur; width: the sharp band's
+     * thickness. 0..100, angle 0..180°.
      */
     tiltShift: { amount: number; position: number; angle: number; width: number };
   };

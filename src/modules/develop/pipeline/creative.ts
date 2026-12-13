@@ -11,7 +11,8 @@ import type { RenderParams } from "./params";
  * light added by position; duotone maps brightness to a two-colour gradient. Tilt-shift blends
  * the image towards two blurred copies (TILT_NEAR of the strongest blur, and the strongest) by
  * distance from a sharp band. All of them work on the colour-stage image (after local
- * adjustments), before sharpening, vignette and grain.
+ * adjustments), before sharpening, vignette and grain. Tilt-shift is applied first, but the glow,
+ * halation and soft-focus buffers are made from the image before it (their own blur hides this).
  */
 
 /** Colour of halation (the red layer of film glows first). */
@@ -156,6 +157,19 @@ export function sampleBuffer(buffer: LightBuffer, x: number, y: number): [number
 /** True when any creative look is on. */
 export function creativeActive(p: RenderParams): boolean {
   return p.glowAmount > 0 || p.halationAmount > 0 || p.softAmount > 0 || p.leakAmount > 0 || p.flareAmount > 0 || p.duoAmount > 0 || p.tiltSigma > 0;
+}
+
+/**
+ * The tilt-shift band's normal and a point on its centre line (fraction of a width × height
+ * frame). The band turns about the frame's centre; `position` (0..100) moves it across itself,
+ * over the frame's whole extent in that direction (at 0°: the height, top to bottom; at 90°:
+ * the width, left to right), so the slider moves the band at every angle.
+ */
+export function tiltBand(angle: number, position: number, width: number, height: number): { tiltCenter: [number, number]; tiltNormal: [number, number] } {
+  const n: [number, number] = [Math.sin((angle * Math.PI) / 180), Math.cos((angle * Math.PI) / 180)];
+  const extent = Math.abs(n[0]) * width + Math.abs(n[1]) * height;
+  const t = ((position - 50) / 100) * extent;
+  return { tiltCenter: [0.5 + (t * n[0]) / width, 0.5 + (t * n[1]) / height], tiltNormal: n };
 }
 
 /**

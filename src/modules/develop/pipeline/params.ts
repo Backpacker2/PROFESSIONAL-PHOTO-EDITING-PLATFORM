@@ -19,7 +19,7 @@ import { buildToneLut } from "../toneLut";
 import type { RetouchSpot } from "../retouch";
 import { MAX_POINT_COLORS, pointColorActive, type PointColor } from "../pointColor";
 import { BACKGROUND_MODE_IDS } from "./background";
-import { hueChroma, hueColor } from "./creative";
+import { hueChroma, hueColor, tiltBand } from "./creative";
 import { aiComponentParams, buildMaskParams, type ComponentParams, type MaskRenderParams } from "./maskOps";
 
 /**
@@ -409,8 +409,7 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     duoShadow: hueChroma(cr.duotone.shadowHue),
     duoHighlight: hueChroma(cr.duotone.highlightHue),
     tiltSigma: cr.tiltShift.amount > 0 ? Math.max(1, longSide * scale * (cr.tiltShift.amount / 100) * 0.015) : 0,
-    tiltCenter: [0.5, cr.tiltShift.position / 100],
-    tiltNormal: [Math.sin((cr.tiltShift.angle * Math.PI) / 180), Math.cos((cr.tiltShift.angle * Math.PI) / 180)],
+    ...tiltBand(cr.tiltShift.angle, cr.tiltShift.position, crop.size[0], crop.size[1]),
     tiltHalf: (cr.tiltShift.width / 100) * 0.3,
 
     masks: maskParams.masks,
