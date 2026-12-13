@@ -189,3 +189,44 @@ test("a preset made from the current settings goes into the chosen folder and br
   await expect(exposure).toHaveText(edited!);
   await expect(page.getByTestId("history-list").locator('[aria-current="step"]')).toContainText("Preset: Bright");
 });
+
+test("the category filter and the newest-first sort", async ({ page }) => {
+  const panel = page.getByTestId("preset-panel");
+  const items = panel.getByTestId("preset-item");
+  const create = async (name: string, category: string) => {
+    await panel.getByRole("button", { name: "Create preset from current settings" }).click();
+    const dialog = page.getByRole("dialog", { name: "New preset" });
+    await dialog.getByLabel("Preset name").fill(name);
+    await dialog.getByLabel("Folder").fill("Mine");
+    await dialog.getByLabel("Category").selectOption(category);
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  // Made in this order, so newest first is the reverse of by name.
+  await create("Alpha", "Portrait");
+  await create("Zeta", "User");
+
+  const search = panel.getByLabel("Search presets");
+  await search.fill("mine");
+  await expect(items).toHaveText(["Alpha", "Zeta"]);
+  await panel.getByLabel("Sort presets").selectOption({ label: "Newest" });
+  await expect(items).toHaveText(["Zeta", "Alpha"]);
+  await panel.getByLabel("Sort presets").selectOption({ label: "Name" });
+  await expect(items).toHaveText(["Alpha", "Zeta"]);
+  await search.fill("");
+
+  const category = panel.getByLabel("Preset category");
+  await expect(items).toHaveCount(4);
+  await category.selectOption("Portrait");
+  await expect(items).toHaveText(["Alpha"]);
+  await category.selectOption("User");
+  await expect(items).toHaveText(["Zeta"]);
+  await category.selectOption("Imported");
+  await expect(items).toHaveCount(2);
+  await expect(items.filter({ hasText: "Warm Film 01" })).toHaveCount(1);
+  await expect(items.filter({ hasText: "Matte Blue" })).toHaveCount(1);
+  await category.selectOption("Wedding");
+  await expect(items).toHaveCount(0);
+  await category.selectOption({ label: "All categories" });
+  await expect(items).toHaveCount(4);
+});
