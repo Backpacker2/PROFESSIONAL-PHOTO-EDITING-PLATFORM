@@ -7,6 +7,7 @@ import { isEdited } from "@/modules/develop/editDocument";
 import { importPhotos, type ImportFile, type ImportOptions, type ImportProgress, type ImportReport } from "@/modules/import/importPhotos";
 import type { Preset } from "@/modules/presets/types";
 import { getDb } from "./db";
+import { loadOriginal } from "./originals";
 import { forgetPreviews } from "./thumbnails";
 
 /**
@@ -146,6 +147,9 @@ export const useCatalog = create<CatalogState>((set, get) => ({
   },
 
   async duplicate(id) {
+    // A photo synced from another device may have its original in the cloud only.
+    const source = get().photos.find((p) => p.id === id);
+    if (source) await loadOriginal(source);
     const copy = await repo.duplicatePhoto(await getDb(), id);
     set((s) => ({ photos: [...s.photos, copy] }));
     get().markEdited(copy.id, get().editedIds.has(id));

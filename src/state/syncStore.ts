@@ -99,9 +99,11 @@ export const useSync = create<SyncState>((set, get) => ({
     // Originals this device lacks come from the cloud of the account this catalog syncs with.
     setOriginalSource(async (photo) => {
       const user = get().user;
-      if (!user) return null;
       const bound = await idbLocal(await getDb()).account();
-      if (bound?.id !== user.id) return null;
+      if (!bound) return null; // never synced: nothing of this catalog is in a cloud
+      if (bound.id !== user?.id) {
+        throw new Error(`The original file of ${photo.fileName} is not on this device. If it is in the cloud, sign in with ${bound.email} to download it.`);
+      }
       return supabaseOriginals(client, user.id).download(photo.virtualCopyOf ?? photo.id);
     });
     void client.auth.getSession().then(({ data }) => set({ user: userOf(data.session) }));

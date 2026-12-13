@@ -409,6 +409,18 @@ describe("original transfer", () => {
     expect((await t.asUser(bob, "select * from public.orphaned_originals()")).rows).toEqual([]);
     expect((await t.asUser(alice, "delete from storage.objects where name = $1", [`${alice}/p1`])).affectedRows).toBe(1);
     expect((await t.asUser(alice, "select used_bytes::int as u from public.original_storage()")).rows).toEqual([{ u: 0 }]);
+    // A virtual copy keeps its master's file when the master's row is deleted.
+    await addPhoto(alice, "p2-copy");
+    await t.asUser(alice, "update public.photos set record = $1 where id = 'p2-copy'", [{ id: "p2-copy", virtualCopyOf: "p2" }]);
+    await upload(alice, `${alice}/p2`, MB);
+    await t.asUser(alice, "delete from public.photos where id = 'p2'");
+    expect((await t.asUser(alice, "select * from public.orphaned_originals()")).rows).toEqual([]);
+    await t.asUser(alice, "delete from public.photos where id = 'p2-copy'");
+    expect((await t.asUser(alice, "select * from public.orphaned_originals()")).rows).toEqual([{ name: `${alice}/p2` }]);
+    // Bob's copy naming Alice's photo id keeps nothing of hers.
+    await addPhoto(bob, "c");
+    await t.asUser(bob, "update public.photos set record = $1 where id = 'c'", [{ id: "c", virtualCopyOf: "p2" }]);
+    expect((await t.asUser(alice, "select * from public.orphaned_originals()")).rows).toEqual([{ name: `${alice}/p2` }]);
     // Unlimited plans report no limit; anonymous callers may not ask.
     await t.asService("update public.plans set storage_bytes = null where id = 'professional'");
     expect((await t.asUser(alice, "select limit_bytes from public.original_storage()")).rows).toEqual([{ limit_bytes: null }]);

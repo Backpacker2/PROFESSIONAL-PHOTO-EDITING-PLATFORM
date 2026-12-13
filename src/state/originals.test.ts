@@ -1,7 +1,8 @@
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it } from "vitest";
-import { getOriginal } from "@/modules/catalog/repository";
+import { getOriginal, putPreviews } from "@/modules/catalog/repository";
 import type { Photo } from "@/modules/catalog/types";
+import { useCatalog } from "./catalogStore";
 import { getDb } from "./db";
 import { loadOriginal, setOriginalSource } from "./originals";
 
@@ -57,5 +58,16 @@ describe("loading an original", () => {
     await expect(loadOriginal(p)).rejects.toThrow("offline");
     setOriginalSource(async () => new Blob(["now"]));
     expect(await (await loadOriginal(p))!.text()).toBe("now");
+  });
+
+  it("a photo whose original is in the cloud only can be duplicated", async () => {
+    const p = photo(`o${++n}`);
+    const db = await getDb();
+    await db.put("photos", p);
+    await putPreviews(db, { photoId: p.id, thumbnail: new Blob(["t"]), preview: new Blob(["p"]) });
+    useCatalog.setState({ photos: [p] });
+    setOriginalSource(async () => new Blob(["cloud original"]));
+    const copy = await useCatalog.getState().duplicate(p.id);
+    expect(await (await getOriginal(db, copy))!.text()).toBe("cloud original");
   });
 });

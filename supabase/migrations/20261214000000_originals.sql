@@ -69,8 +69,10 @@ as $$
       where o.bucket_id = 'originals' and (storage.foldername(o.name))[1] = (select auth.uid())::text)
 $$;
 
--- Original files of the signed-in user that no photo row names any more (the photo was deleted
--- in the cloud), to be deleted by the app: they count towards the storage limit until then.
+-- Original files of the signed-in user that no photo row uses any more (the photo was deleted
+-- in the cloud), to be deleted by the app: they count towards the storage limit until then. A
+-- virtual copy uses its master's file (its record's virtualCopyOf), so a master deleted while a
+-- copy is kept leaves the file in place, as the app does on the device.
 create function public.orphaned_originals()
 returns table (name text)
 language sql
@@ -83,7 +85,8 @@ as $$
     and (storage.foldername(o.name))[1] = (select auth.uid())::text
     and not exists (
       select 1 from public.photos p
-      where p.user_id = (select auth.uid()) and p.original_path = o.name
+      where p.user_id = (select auth.uid())
+        and (p.original_path = o.name or p.user_id::text || '/' || (p.record ->> 'virtualCopyOf') = o.name)
     )
 $$;
 
