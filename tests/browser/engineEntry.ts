@@ -149,7 +149,7 @@ export interface TileCheckResult {
 }
 
 /** Renders every variant on the GPU in one piece and in `tile` × `tile` windows, and compares them. */
-function tileCheck(variants: Record<string, DeepPartial<DevelopSettings>>, width: number, height: number, tile: number): TileCheckResult[] | string {
+async function tileCheck(variants: Record<string, DeepPartial<DevelopSettings>>, width: number, height: number, tile: number): Promise<TileCheckResult[] | string> {
   if (!isWebGlSupported()) return "WebGL2 with float render targets is not available";
   const img = testImage(width, height);
   const proxy = downscaleImage(img, 64);
@@ -163,7 +163,7 @@ function tileCheck(variants: Record<string, DeepPartial<DevelopSettings>>, width
     const params = buildRenderParams(settings, { isRaw: false, srcWidth: img.width, srcHeight: img.height, fullWidth: img.width, fullHeight: img.height, ai });
     whole.render(params);
     const a = whole.readEncodedWorking().data;
-    const b = renderTiled(tiled, img, proxy, params, tile).data;
+    const b = (await renderTiled(tiled, img, proxy, params, tile)).data;
     let max = 0;
     let maxAt = 0;
     let sum = 0;
@@ -192,5 +192,29 @@ function tileCheck(variants: Record<string, DeepPartial<DevelopSettings>>, width
   return results;
 }
 
-(window as unknown as { engineCheck: typeof check; tileCheck: typeof tileCheck }).engineCheck = check;
-(window as unknown as { tileCheck: typeof tileCheck }).tileCheck = tileCheck;
+/**
+ * Starts a tiled render and aborts it from a task queued just before: a render that hands the
+ * main thread back between tiles sees the abort before its first tile, one that does not
+ * finishes anyway. Returns what happened.
+ */
+async function tileCancelCheck(): Promise<"aborted" | "finished" | string> {
+  if (!isWebGlSupported()) return "WebGL2 with float render targets is not available";
+  const img = testImage(160, 120);
+  const renderer = new GlRenderer(document.createElement("canvas"));
+  const params = buildRenderParams(defaultSettings(), { isRaw: false, srcWidth: img.width, srcHeight: img.height, fullWidth: img.width, fullHeight: img.height });
+  const controller = new AbortController();
+  setTimeout(() => controller.abort());
+  try {
+    await renderTiled(renderer, img, downscaleImage(img, 64), params, 40, controller.signal);
+    return "finished";
+  } catch (e) {
+    return e instanceof DOMException && e.name === "AbortError" ? "aborted" : String(e);
+  } finally {
+    renderer.dispose();
+  }
+}
+
+const globals = window as unknown as { engineCheck: typeof check; tileCheck: typeof tileCheck; tileCancelCheck: typeof tileCancelCheck };
+globals.engineCheck = check;
+globals.tileCheck = tileCheck;
+globals.tileCancelCheck = tileCancelCheck;

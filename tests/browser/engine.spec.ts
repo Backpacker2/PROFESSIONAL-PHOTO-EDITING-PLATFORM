@@ -196,3 +196,11 @@ test("a render in tiles (windows of the output) equals the render in one piece",
     expect.soft(r.meanDiff, `${r.name} mean difference`).toBeLessThanOrEqual(0.02);
   }
 });
+
+test("a render in tiles gives the page back between tiles, so it can be cancelled", async ({ page }) => {
+  const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));
+  await page.setContent("<!doctype html><html><body></body></html>");
+  await page.addScriptTag({ content: script });
+  const result = await page.evaluate(() => (window as unknown as { tileCancelCheck: () => Promise<string> }).tileCancelCheck());
+  expect(result).toBe("aborted");
+});

@@ -53,11 +53,11 @@ export function gpuRenderPlan(outWidth: number, outHeight: number, srcWidth: num
   return fits && outWidth * outHeight <= ONE_PIECE_PIXELS ? "one piece" : "tiles";
 }
 
-function renderOnGpu(source: FloatImage, proxy: FloatImage, params: ReturnType<typeof buildRenderParams>, signal?: AbortSignal): FloatImage {
+async function renderOnGpu(source: FloatImage, proxy: FloatImage, params: ReturnType<typeof buildRenderParams>, signal?: AbortSignal): Promise<FloatImage> {
   const renderer = new GlRenderer(new OffscreenCanvas(1, 1));
   try {
     if (gpuRenderPlan(params.outWidth, params.outHeight, source.width, source.height, renderer.maxTextureSize) === "tiles") {
-      return renderTiled(renderer, source, proxy, params, Math.min(EXPORT_TILE, Math.floor(renderer.maxTextureSize / 2)), signal);
+      return await renderTiled(renderer, source, proxy, params, Math.min(EXPORT_TILE, Math.floor(renderer.maxTextureSize / 2)), signal);
     }
     renderer.setSource(source, proxy);
     renderer.render(params);
@@ -154,7 +154,7 @@ export async function renderForExport(
   let renderer: RenderedForExport["renderer"] = "cpu";
   if (options.allowGpu !== false && typeof OffscreenCanvas !== "undefined") {
     try {
-      encoded = renderOnGpu(source, proxy, params, options.signal);
+      encoded = await renderOnGpu(source, proxy, params, options.signal);
       renderer = "webgl";
     } catch (error) {
       options.signal?.throwIfAborted(); // a cancelled export stays a cancellation

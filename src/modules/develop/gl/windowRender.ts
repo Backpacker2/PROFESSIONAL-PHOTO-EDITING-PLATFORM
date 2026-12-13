@@ -51,13 +51,15 @@ export function fitsGpu(plan: WindowPlan, maxTexture: number): boolean {
  * Renders the whole output on the GPU in tiles of at most `tile` × `tile` pixels (smaller where
  * a tile's padded window or source part would exceed the texture limit), so images larger than
  * one GPU render can hold are rendered on the GPU too. The result equals a render in one piece.
+ * Between tiles the main thread is given back, so the page stays responsive and Cancel works.
  */
-export function renderTiled(renderer: GlRenderer, source: FloatImage, proxy: FloatImage, p: RenderParams, tile: number, signal?: AbortSignal): FloatImage {
+export async function renderTiled(renderer: GlRenderer, source: FloatImage, proxy: FloatImage, p: RenderParams, tile: number, signal?: AbortSignal): Promise<FloatImage> {
   const retouched = applyRetouch(source, p.retouch);
   const out: FloatImage = { width: p.outWidth, height: p.outHeight, data: new Float32Array(p.outWidth * p.outHeight * 4) };
   const max = renderer.maxTextureSize;
   const pending = tileGrid(p.outWidth, p.outHeight, tile);
   while (pending.length > 0) {
+    await new Promise((resolve) => setTimeout(resolve));
     signal?.throwIfAborted();
     const rect = pending.shift()!;
     const plan = planWindow(p, source.width, source.height, rect);

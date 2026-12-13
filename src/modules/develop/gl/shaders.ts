@@ -79,9 +79,14 @@ float samplePlane(sampler2D tex, vec2 pos) {
   float d = texelFetch(tex, i1, 0).r;
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
+// First block of a plane downsampled by 'factor' that the window holds. Integer division, as in
+// the downsample shaders: float division may be off by an ulp on some GPUs and floor one block low.
+vec2 firstBlock(float factor) {
+  return vec2(u_origin / int(factor + 0.5));
+}
 // Plane that was downsampled by 'factor', read at full-resolution pixel 'px'.
 float sampleDownsampled(sampler2D tex, float factor, vec2 px) {
-  return samplePlane(tex, (px + vec2(u_origin) + 0.5) / factor - floor(vec2(u_origin) / factor));
+  return samplePlane(tex, (px + vec2(u_origin) + 0.5) / factor - firstBlock(factor));
 }
 `;
 
@@ -763,7 +768,7 @@ const vec3 FLARE_COLOR = vec3(1.0, 0.92, 0.8);
 // Bilinear RGB read of a downsampled buffer at full-resolution pixel px.
 vec3 sampleLight(sampler2D tex, float factor, vec2 px) {
   ivec2 size = textureSize(tex, 0);
-  vec2 p = clamp((px + vec2(u_origin) + 0.5) / factor - 0.5 - floor(vec2(u_origin) / factor), vec2(0.0), vec2(size - 1));
+  vec2 p = clamp((px + vec2(u_origin) + 0.5) / factor - 0.5 - firstBlock(factor), vec2(0.0), vec2(size - 1));
   ivec2 i0 = ivec2(floor(p));
   ivec2 i1 = min(i0 + 1, size - 1);
   vec2 f = p - vec2(i0);
@@ -850,7 +855,7 @@ uniform vec3 u_color;
 // Bilinear RGBA read of a downsampled buffer at full-resolution pixel px (creative.ts sampleBuffer).
 vec4 sampleBuffer(sampler2D tex, float factor, vec2 px) {
   ivec2 size = textureSize(tex, 0);
-  vec2 p = clamp((px + vec2(u_origin) + 0.5) / factor - 0.5 - floor(vec2(u_origin) / factor), vec2(0.0), vec2(size - 1));
+  vec2 p = clamp((px + vec2(u_origin) + 0.5) / factor - 0.5 - firstBlock(factor), vec2(0.0), vec2(size - 1));
   ivec2 i0 = ivec2(floor(p));
   ivec2 i1 = min(i0 + 1, size - 1);
   vec2 f = p - vec2(i0);
