@@ -24,10 +24,10 @@ const EXPOSURE_FILTERS = [["lens"], ["isoMin", "isoMax"], ["apertureMin", "apert
 >;
 
 /**
- * Search box, attribute filters, sort order and thumbnail size for the library. `count`: the
- * number of photos shown, or null where the layout shows it elsewhere (the phone's header).
+ * Search box, attribute filters, sort order and thumbnail size for the library. On a phone
+ * (`phone`) it sits in a panel: the header shows the photo count, and the grid has no size slider.
  */
-export function FilterBar({ count }: { count: number | null }) {
+export function FilterBar({ count, phone = false }: { count: number; phone?: boolean }) {
   const filter = useView((s) => s.filter);
   const setFilter = useView((s) => s.setFilter);
   const clearFilter = useView((s) => s.clearFilter);
@@ -161,7 +161,7 @@ export function FilterBar({ count }: { count: number | null }) {
           </span>
         )
       )}
-      {count !== null && (
+      {!phone && (
         <span className={`whitespace-nowrap text-dim ${labelling.error || labelling.remaining > 0 ? "" : "ml-auto"}`} data-testid="photo-count">
           {count} photo{count === 1 ? "" : "s"}
         </span>
@@ -178,15 +178,17 @@ export function FilterBar({ count }: { count: number | null }) {
         label={descending ? "Descending" : "Ascending"}
         onClick={() => setSort(sort, !descending)}
       />
-      <input
-        type="range"
-        className="pro-slider w-24"
-        min={80}
-        max={400}
-        value={gridSize}
-        onChange={(e) => setGridSize(Number(e.target.value))}
-        aria-label="Thumbnail size"
-      />
+      {!phone && (
+        <input
+          type="range"
+          className="pro-slider w-24"
+          min={80}
+          max={400}
+          value={gridSize}
+          onChange={(e) => setGridSize(Number(e.target.value))}
+          aria-label="Thumbnail size"
+        />
+      )}
       {more && (
         <div id="exposure-filters" className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1.5" role="group" aria-label="Lens and exposure filters">
           <select className="input w-48 shrink-0" aria-label="Lens" value={filter.lens ?? ""} onChange={(e) => setFilter({ lens: e.target.value || undefined })}>

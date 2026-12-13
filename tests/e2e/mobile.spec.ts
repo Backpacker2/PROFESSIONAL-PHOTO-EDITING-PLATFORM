@@ -10,6 +10,7 @@ test("mobile: import, edit in a slide-up panel and swipe between photos", async 
   // Search and filters open in a panel of their own; the header shows the count and that filters are on.
   await page.getByRole("button", { name: "Search and filter" }).tap();
   const sheet = page.getByTestId("mobile-sheet");
+  await expect(sheet.getByLabel("Thumbnail size")).toHaveCount(0); // the phone grid has its own size
   await sheet.getByTestId("search").fill("gradient-b");
   await expect(page.getByTestId("photo-count")).toHaveText("1 photo");
   await expect(page.locator("[data-photo-id]")).toHaveCount(1);

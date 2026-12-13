@@ -279,19 +279,32 @@ test("exports into a chosen folder: one file per photo, no download, existing na
   expect(downloads).toBe(0);
 });
 
-test("a photo that cannot be written is listed with its error; the others are still exported", async ({ page }) => {
+test("a photo that cannot be written is listed with its error, leaves no file behind, and the others are still exported", async ({ page }) => {
   await importFiles(page, [JPEG_A, JPEG_B]);
   await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
   await page.keyboard.press("Control+a");
-  // A folder that refuses to create one of the files (as a read-only or full disk would).
+  // A folder whose disk fills up while one of the files is written: the file is created, then
+  // finishing it fails (as a full disk does).
   await page.evaluate(() => {
     (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => {
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("export-e2e-errors", { create: true });
       return {
         name: dir.name,
-        getFileHandle: (name: string, options?: { create?: boolean }) => {
-          if (options?.create && name.startsWith("gradient-b")) return Promise.reject(new DOMException("The disk is full.", "QuotaExceededError"));
-          return dir.getFileHandle(name, options);
+        removeEntry: (name: string) => dir.removeEntry(name),
+        getFileHandle: async (name: string, options?: { create?: boolean }) => {
+          const handle = await dir.getFileHandle(name, options);
+          if (!options?.create || !name.startsWith("gradient-b")) return handle;
+          return {
+            name: handle.name,
+            createWritable: async () => {
+              const writable = await handle.createWritable();
+              return {
+                write: (data: Blob) => writable.write(data),
+                abort: () => writable.abort(),
+                close: () => Promise.reject(new DOMException("The disk is full.", "QuotaExceededError")),
+              };
+            },
+          };
         },
       };
     };

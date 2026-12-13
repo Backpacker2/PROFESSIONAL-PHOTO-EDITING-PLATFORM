@@ -39,6 +39,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
   const redo = useDevelop((s) => s.redo);
   const [sheet, setSheet] = useState<Sheet>(null);
   const filtered = useView((s) => filterActive(s.filter));
+  const catalogEmpty = useCatalog((s) => s.photos.length === 0);
   const develop = activeModule === "develop";
 
   const tabs: Array<{ id: string; icon: IconName; label: string; onClick(): void; active: boolean; disabled?: boolean }> = develop
@@ -92,7 +93,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
             <Viewport onSwipe={onStep} />
           ) : photos.length === 0 ? (
             <div className="flex h-full items-center justify-center p-6 text-center text-sm text-dim">
-              {filtered ? "No photos match the filters." : "No photos here yet. Tap Import to add photos."}
+              {!catalogEmpty && filtered ? "No photos match the filters." : "No photos here yet. Tap Import to add photos."}
             </div>
           ) : (
             <PhotoGrid photos={photos} stackSizes={stackSizes} onOpen={onOpen} />
@@ -109,7 +110,7 @@ export function MobileShell({ photos, stackSizes, onOpen, onImport, onStep }: Sh
                   <span className="h-1 w-10 rounded-full bg-line-strong" />
                 </div>
                 {sheet === "sources" && <SourcesPanel />}
-                {sheet === "filter" && <FilterBar count={null} />}
+                {sheet === "filter" && <FilterBar count={photos.length} phone />}
                 {sheet === "info" && <InfoPanel photo={active} selection={selection} />}
                 {sheet === "adjust" && <DevelopPanel />}
                 {sheet === "presets" && <PresetPanel />}
