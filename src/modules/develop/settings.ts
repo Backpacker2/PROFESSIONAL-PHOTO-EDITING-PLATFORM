@@ -157,6 +157,12 @@ export interface DevelopSettings {
     flare: { amount: number; x: number; y: number };
     /** Two-colour toning: shadows toward one hue, highlights toward another. Hues 0..360°. */
     duotone: { amount: number; shadowHue: number; highlightHue: number };
+    /**
+     * Tilt-shift (miniature look): a sharp band through the point (50 %, position % of the height)
+     * at `angle`° (0: horizontal), blurring more with distance from it. Amount: the strongest blur;
+     * width: the sharp band's thickness. 0..100, angle 0..180°.
+     */
+    tiltShift: { amount: number; position: number; angle: number; width: number };
   };
 
   detail: {
@@ -309,6 +315,7 @@ export function defaultSettings(): DevelopSettings {
       lightLeak: { amount: 0, hue: 25, angle: 0 },
       flare: { amount: 0, x: 75, y: 25 },
       duotone: { amount: 0, shadowHue: 220, highlightHue: 40 },
+      tiltShift: { amount: 0, position: 55, angle: 0, width: 20 },
     },
     detail: {
       sharpening: { amount: 0, radius: 1.0, detail: 25, masking: 0 },
@@ -424,6 +431,10 @@ export const RANGES: Record<string, Range> = {
   "creative.duotone.amount": { min: 0, max: 100, step: 1 },
   "creative.duotone.shadowHue": { min: 0, max: 360, step: 1 },
   "creative.duotone.highlightHue": { min: 0, max: 360, step: 1 },
+  "creative.tiltShift.amount": { min: 0, max: 100, step: 1 },
+  "creative.tiltShift.position": { min: 0, max: 100, step: 1 },
+  "creative.tiltShift.angle": { min: 0, max: 180, step: 1 },
+  "creative.tiltShift.width": { min: 0, max: 100, step: 1 },
   "effects.texture": { min: -100, max: 100, step: 1 },
   "effects.clarity": { min: -100, max: 100, step: 1 },
   "effects.dehaze": { min: -100, max: 100, step: 1 },

@@ -8,14 +8,21 @@ import type { RenderParams } from "./params";
  *
  * Glow, halation and soft focus spread light: each takes the image (or only its bright parts)
  * in linear light, blurs it at reduced resolution and adds it back. Light leak and flare are
- * light added by position; duotone maps brightness to a two-colour gradient. All of them work on
- * the colour-stage image (after local adjustments), before sharpening, vignette and grain.
+ * light added by position; duotone maps brightness to a two-colour gradient. Tilt-shift blends
+ * the image towards two blurred copies (TILT_NEAR of the strongest blur, and the strongest) by
+ * distance from a sharp band. All of them work on the colour-stage image (after local
+ * adjustments), before sharpening, vignette and grain.
  */
 
 /** Colour of halation (the red layer of film glows first). */
 export const HALATION_COLOR: Vec3 = [1, 0.35, 0.12];
 /** Colour of the flare light (warm white). */
 export const FLARE_COLOR: Vec3 = [1, 0.92, 0.8];
+
+/** The weaker tilt-shift blur, as a fraction of the strongest. */
+export const TILT_NEAR = 1 / 3;
+/** Distance (fraction of the long side) over which tilt-shift goes from sharp to the strongest blur. */
+export const TILT_RAMP = 0.25;
 
 /** Which part of the image a light buffer spreads. */
 export enum Spread {
@@ -148,13 +155,27 @@ export function sampleBuffer(buffer: LightBuffer, x: number, y: number): [number
 
 /** True when any creative look is on. */
 export function creativeActive(p: RenderParams): boolean {
-  return p.glowAmount > 0 || p.halationAmount > 0 || p.softAmount > 0 || p.leakAmount > 0 || p.flareAmount > 0 || p.duoAmount > 0;
+  return p.glowAmount > 0 || p.halationAmount > 0 || p.softAmount > 0 || p.leakAmount > 0 || p.flareAmount > 0 || p.duoAmount > 0 || p.tiltSigma > 0;
+}
+
+/**
+ * How blurred tilt-shift makes output pixel (x, y): 0 inside the sharp band, rising smoothly to 1
+ * at TILT_RAMP beyond its edge (distances in fractions of the long side).
+ */
+export function tiltWeight(x: number, y: number, p: RenderParams): number {
+  const long = Math.max(p.outWidth, p.outHeight);
+  const dx = (x + 0.5 - p.tiltCenter[0] * p.outWidth) / long;
+  const dy = (y + 0.5 - p.tiltCenter[1] * p.outHeight) / long;
+  const d = Math.abs(dx * p.tiltNormal[0] + dy * p.tiltNormal[1]);
+  return smoothstep(p.tiltHalf, p.tiltHalf + TILT_RAMP, d);
 }
 
 export interface LightBuffers {
   glow: LightBuffer | null;
   halation: LightBuffer | null;
   soft: LightBuffer | null;
+  tiltNear: LightBuffer | null;
+  tiltFar: LightBuffer | null;
 }
 
 export function lightBuffers(img: FloatImage, p: RenderParams): LightBuffers {
@@ -162,12 +183,26 @@ export function lightBuffers(img: FloatImage, p: RenderParams): LightBuffers {
     glow: p.glowAmount > 0 ? lightBuffer(img, Spread.Glow, p.glowSigma, p.glowThreshold) : null,
     halation: p.halationAmount > 0 ? lightBuffer(img, Spread.Halation, p.halationSigma, 0) : null,
     soft: p.softAmount > 0 ? lightBuffer(img, Spread.All, p.softSigma, 0) : null,
+    tiltNear: p.tiltSigma > 0 ? lightBuffer(img, Spread.All, tiltNearSigma(p.tiltSigma), 0) : null,
+    tiltFar: p.tiltSigma > 0 ? lightBuffer(img, Spread.All, p.tiltSigma, 0) : null,
   };
+}
+
+/** The weaker tilt-shift blur (at least one pixel). */
+export function tiltNearSigma(sigma: number): number {
+  return Math.max(1, sigma * TILT_NEAR);
 }
 
 /** The creative stage for one pixel: encoded working values in and out. */
 export function creativeStage(input: Vec3, x: number, y: number, buffers: LightBuffers, p: RenderParams): Vec3 {
-  const lin: Vec3 = [decode(input[0]), decode(input[1]), decode(input[2])];
+  let lin: Vec3 = [decode(input[0]), decode(input[1]), decode(input[2])];
+  if (buffers.tiltNear && buffers.tiltFar) {
+    // Sharp → weaker blur over the first half of the ramp, weaker → strongest over the second.
+    const w = tiltWeight(x, y, p);
+    const near = sampleLight(buffers.tiltNear, x, y);
+    const far = sampleLight(buffers.tiltFar, x, y);
+    lin = w < 0.5 ? mix3(lin, near, 2 * w) : mix3(near, far, 2 * w - 1);
+  }
   if (buffers.glow) {
     const g = sampleLight(buffers.glow, x, y);
     for (let c = 0; c < 3; c++) lin[c] += 2 * p.glowAmount * g[c];
@@ -209,3 +244,5 @@ export function creativeStage(input: Vec3, x: number, y: number, buffers: LightB
   }
   return out;
 }
+
+const mix3 = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];

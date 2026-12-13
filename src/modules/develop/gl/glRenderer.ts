@@ -2,7 +2,7 @@ import { conversionMatrix, type ColorSpaceId, type Mat3, type Vec3 } from "../co
 import { BACKGROUND_MODE_IDS } from "../pipeline/background";
 import { checkerCell } from "../pipeline/convert";
 import { darkChannelFactor, estimateAtmosphere } from "../pipeline/cpuRenderer";
-import { creativeActive, Spread } from "../pipeline/creative";
+import { creativeActive, Spread, TILT_RAMP, tiltNearSigma } from "../pipeline/creative";
 import { blurPlan, gaussianKernel } from "../pipeline/filters";
 import type { FloatImage, Plane } from "../pipeline/image";
 import { OVERLAY_COLOR, OVERLAY_STRENGTH } from "../pipeline/maskOps";
@@ -516,15 +516,31 @@ export class GlRenderer {
     const glow = p.glowAmount > 0 ? buffer(Spread.Glow, p.glowSigma, p.glowThreshold) : null;
     const hal = p.halationAmount > 0 ? buffer(Spread.Halation, p.halationSigma, 0) : null;
     const soft = p.softAmount > 0 ? buffer(Spread.All, p.softSigma, 0) : null;
+    const tiltNear = p.tiltSigma > 0 ? buffer(Spread.All, tiltNearSigma(p.tiltSigma), 0) : null;
+    const tiltFar = p.tiltSigma > 0 ? buffer(Spread.All, p.tiltSigma, 0) : null;
     const out = this.acquire(img.width, img.height);
     this.draw(
       "creative",
       out,
-      { u_img: img.texture, u_glow: (glow?.target ?? img).texture, u_hal: (hal?.target ?? img).texture, u_soft: (soft?.target ?? img).texture },
+      {
+        u_img: img.texture,
+        u_glow: (glow?.target ?? img).texture,
+        u_hal: (hal?.target ?? img).texture,
+        u_soft: (soft?.target ?? img).texture,
+        u_tiltNear: (tiltNear?.target ?? img).texture,
+        u_tiltFar: (tiltFar?.target ?? img).texture,
+      },
       {
         u_glowFactor: glow?.factor ?? 1,
         u_halFactor: hal?.factor ?? 1,
         u_softFactor: soft?.factor ?? 1,
+        u_tiltNearFactor: tiltNear?.factor ?? 1,
+        u_tiltFarFactor: tiltFar?.factor ?? 1,
+        u_tiltOn: p.tiltSigma > 0 ? 1 : 0,
+        u_tiltCenter: p.tiltCenter,
+        u_tiltNormal: p.tiltNormal,
+        u_tiltHalf: p.tiltHalf,
+        u_tiltRamp: TILT_RAMP,
         u_outSize: [p.outWidth, p.outHeight],
         u_glowAmount: p.glowAmount,
         u_halAmount: p.halationAmount,

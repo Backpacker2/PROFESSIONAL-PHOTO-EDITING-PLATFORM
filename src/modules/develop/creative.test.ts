@@ -109,13 +109,56 @@ describe("creative looks", () => {
     for (const x of [30, 80, 130]) expect(Math.abs(luma(duo, x) - luma(plainRamp, x))).toBeLessThan(0.01);
   });
 
+  it("tilt-shift keeps the band sharp and blurs more with distance from it, along the chosen angle", () => {
+    // Vertical stripes 2 px wide: their contrast shows how blurred a row is.
+    const stripes = image(W, H, (x) => (Math.floor(x / 2) % 2 ? 0.5 : 0.02));
+    const contrast = (img: FloatImage, y: number, x0 = 40, x1 = 120) => {
+      let sum = 0;
+      for (let x = x0; x < x1; x++) sum += Math.abs(grey(img, x, y) - grey(img, x + 1, y));
+      return sum / (x1 - x0);
+    };
+    const plainStripes = render({}, stripes);
+    const tilt = render({ creative: { tiltShift: { amount: 60, position: 50, angle: 0, width: 10 } } }, stripes);
+    // Band: rows within 3 % of the long side (4.8 px) of the middle stay exactly as they were.
+    for (const y of [48, 50, 52]) expect(px(tilt, 60, y)).toEqual(px(plainStripes, 60, y));
+    const near = contrast(tilt, 50 + 12);
+    const mid = contrast(tilt, 50 + 25);
+    const far = contrast(tilt, 99);
+    expect(near).toBeLessThan(contrast(plainStripes, 62));
+    expect(mid).toBeLessThan(near);
+    expect(far).toBeLessThan(mid);
+    expect(far).toBeLessThan(0.1 * contrast(plainStripes, 99));
+    // Halfway along the ramp (row 75) the stripes are blurred, not a faded mix of sharp and
+    // blurred stripes (blur of σ 1 px leaves about 0.3 of their contrast; a 50 % mix over 0.5).
+    expect(mid).toBeLessThan(0.4 * contrast(plainStripes, 75));
+    // Symmetric about the band.
+    expect(Math.abs(contrast(tilt, 50 - 25) - mid)).toBeLessThan(0.15 * mid + 1e-4);
+    // Turned 90°, the band is vertical: the middle column's rows all stay sharp, the left edge is blurred.
+    const turned = render({ creative: { tiltShift: { amount: 60, position: 50, angle: 90, width: 10 } } }, stripes);
+    for (const y of [5, 50, 95]) expect(px(turned, 80, y)).toEqual(px(plainStripes, 80, y));
+    expect(contrast(turned, 50, 2, 20)).toBeLessThan(0.3 * contrast(plainStripes, 50, 2, 20));
+    // The band moves with the position.
+    const high = render({ creative: { tiltShift: { amount: 60, position: 10, angle: 0, width: 10 } } }, stripes);
+    expect(px(high, 60, 10)).toEqual(px(plainStripes, 60, 10));
+    expect(contrast(high, 50)).toBeLessThan(contrast(tilt, 50) * 0.5);
+  });
+
   it("look the same in a preview and at full size (sizes scale with the image)", () => {
     const big = image(W * 4, H * 4, (x, y) => (Math.hypot(x + 0.5 - 240, y + 0.5 - 200) < 20 ? 4 : 0.03));
-    const s = mergeSettings(defaultSettings(), { creative: { glow: { amount: 80, threshold: 70, size: 40 }, halation: { amount: 50, size: 50 } } });
+    const s = mergeSettings(defaultSettings(), {
+      creative: { glow: { amount: 80, threshold: 70, size: 40 }, halation: { amount: 50, size: 50 }, tiltShift: { amount: 50, position: 30, angle: 20, width: 5 } },
+    });
     const full = renderCpu({ source: big, params: buildRenderParams(s, { isRaw: false, srcWidth: W * 4, srcHeight: H * 4, fullWidth: W * 4, fullHeight: H * 4 }) });
     const preview = renderCpu({ source: scene, params: buildRenderParams(s, { isRaw: false, srcWidth: W, srcHeight: H, fullWidth: W * 4, fullHeight: H * 4 }) });
     for (const [x, y] of [[70, 50], [80, 50], [60, 65], [100, 30]]) {
       expect(Math.abs(grey(preview, x, y) - grey(full, x * 4 + 2, y * 4 + 2))).toBeLessThan(0.03);
+    }
+    // Tilt-shift alone, the disc fully in the blurred part: it spreads as far in both.
+    const tilt = mergeSettings(defaultSettings(), { creative: { tiltShift: { amount: 80, position: 0, angle: 0, width: 0 } } });
+    const tiltFull = renderCpu({ source: big, params: buildRenderParams(tilt, { isRaw: false, srcWidth: W * 4, srcHeight: H * 4, fullWidth: W * 4, fullHeight: H * 4 }) });
+    const tiltPreview = renderCpu({ source: scene, params: buildRenderParams(tilt, { isRaw: false, srcWidth: W, srcHeight: H, fullWidth: W * 4, fullHeight: H * 4 }) });
+    for (const [x, y] of [[60, 50], [64, 50], [67, 50], [60, 58], [72, 50]]) {
+      expect(Math.abs(grey(tiltPreview, x, y) - grey(tiltFull, x * 4 + 2, y * 4 + 2))).toBeLessThan(0.03);
     }
   });
 

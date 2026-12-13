@@ -42,6 +42,7 @@ export function windowPadding(p: RenderParams): number {
     p.glowAmount > 0 ? blurReach(p.glowSigma) : 0,
     p.halationAmount > 0 ? blurReach(p.halationSigma) : 0,
     p.softAmount > 0 ? blurReach(p.softSigma) : 0,
+    p.tiltSigma > 0 ? blurReach(p.tiltSigma) : 0,
   );
   if (p.sharpenAmount > 0) pad += blurReach(p.sharpenSigma) + 1; // +1: the masking gradient
   if (p.bgMode !== 0) pad += Math.max(blurReach(p.bgEdgeSigma), p.bgMode === 3 ? blurReach(p.bgBlurSigma) : 0);

@@ -751,9 +751,18 @@ uniform sampler2D u_img;
 uniform sampler2D u_glow;
 uniform sampler2D u_hal;
 uniform sampler2D u_soft;
+uniform sampler2D u_tiltNear;
+uniform sampler2D u_tiltFar;
 uniform float u_glowFactor;
 uniform float u_halFactor;
 uniform float u_softFactor;
+uniform float u_tiltNearFactor;
+uniform float u_tiltFarFactor;
+uniform float u_tiltOn;
+uniform vec2 u_tiltCenter;
+uniform vec2 u_tiltNormal;
+uniform float u_tiltHalf;
+uniform float u_tiltRamp;
 uniform vec2 u_outSize;
 uniform float u_glowAmount;
 uniform float u_halAmount;
@@ -784,6 +793,15 @@ vec3 sampleLight(sampler2D tex, float factor, vec2 px) {
 void main() {
   vec2 px = floor(gl_FragCoord.xy);
   vec3 lin = decode3(texelFetch(u_img, ivec2(px), 0).rgb);
+  if (u_tiltOn > 0.0) {
+    // creative.ts tiltWeight: sharp → weaker blur → strongest blur with distance from the band.
+    float longSide = max(u_outSize.x, u_outSize.y);
+    vec2 d = (px + vec2(u_origin) + 0.5 - u_tiltCenter * u_outSize) / longSide;
+    float w = smoothstep1(u_tiltHalf, u_tiltHalf + u_tiltRamp, abs(dot(d, u_tiltNormal)));
+    vec3 near = sampleLight(u_tiltNear, u_tiltNearFactor, px);
+    vec3 far = sampleLight(u_tiltFar, u_tiltFarFactor, px);
+    lin = w < 0.5 ? mix(lin, near, 2.0 * w) : mix(near, far, 2.0 * w - 1.0);
+  }
   if (u_glowAmount > 0.0) lin += 2.0 * u_glowAmount * sampleLight(u_glow, u_glowFactor, px);
   if (u_halAmount > 0.0) lin += 2.0 * u_halAmount * luma(sampleLight(u_hal, u_halFactor, px)) * HALATION_COLOR;
   if (u_softAmount > 0.0) {

@@ -39,8 +39,15 @@ const VARIANTS = {
   },
   creativeLight: {
     light: { exposure: 0.8 },
-    creative: { glow: { amount: 60, threshold: 50, size: 60 }, halation: { amount: 50, size: 30 }, softFocus: { amount: 40, size: 70 } },
+    creative: {
+      glow: { amount: 60, threshold: 50, size: 60 },
+      halation: { amount: 50, size: 30 },
+      softFocus: { amount: 40, size: 70 },
+      tiltShift: { amount: 80, position: 40, angle: 30, width: 10 },
+    },
   },
+  // Alone, so a window's margin is set by the tilt-shift blur only.
+  tiltShift: { creative: { tiltShift: { amount: 100, position: 65, angle: 120, width: 0 } } },
   creativeColor: {
     creative: {
       lightLeak: { amount: 70, hue: 20, angle: 135 },
@@ -136,7 +143,7 @@ const VARIANTS = {
 };
 
 /** Variants whose filters downsample at larger sizes (blur pyramid, dark channel). */
-const LARGE_VARIANTS = ["backgroundBlur", "backgroundColor", "creativeLight", "retouch", "retouchMoved", "rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
+const LARGE_VARIANTS = ["backgroundBlur", "backgroundColor", "creativeLight", "tiltShift", "retouch", "retouchMoved", "rangeMasks", "localContrast", "dehaze", "negativeDehaze", "noiseReduction", "colorSmoothness", "sharpening", "geometry"] as const;
 
 async function runCheck(page: import("@playwright/test").Page, variants: object, width: number, height: number) {
   const script = await bundleEntry(path.resolve(__dirname, "engineEntry.ts"));
@@ -172,7 +179,14 @@ const COMBINED = {
   effects: { clarity: 40, texture: 30, dehaze: 40, vignette: { amount: -40 }, grain: { amount: 30, size: 30 } },
   masks: [...VARIANTS.masks.masks, ...VARIANTS.rangeMasks.masks, ...VARIANTS.aiMask.masks],
   // Small radii for the wide filters, so the padded windows still leave part of the image out.
-  creative: { glow: { amount: 50, size: 5 }, halation: { amount: 30, size: 5 }, softFocus: { amount: 30, size: 5 }, lightLeak: { amount: 50 }, flare: { amount: 40, x: 60, y: 30 } },
+  creative: {
+    glow: { amount: 50, size: 5 },
+    halation: { amount: 30, size: 5 },
+    softFocus: { amount: 30, size: 5 },
+    lightLeak: { amount: 50 },
+    flare: { amount: 40, x: 60, y: 30 },
+    tiltShift: { amount: 15, position: 60, angle: 160, width: 5 },
+  },
   background: { mode: "blur", blur: 5 },
 };
 

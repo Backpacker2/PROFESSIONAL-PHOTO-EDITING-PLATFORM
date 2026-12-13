@@ -156,6 +156,14 @@ export interface RenderParams {
   /** Encoded chroma of the shadow and highlight hues. */
   duoShadow: Vec3;
   duoHighlight: Vec3;
+  /** Tilt-shift: the strongest blur (output pixels; 0: off), see tiltWeight in creative.ts. */
+  tiltSigma: number;
+  /** A point on the sharp band's centre line, as a fraction of the output frame. */
+  tiltCenter: [number, number];
+  /** Unit normal of the band (image axes, y down). */
+  tiltNormal: [number, number];
+  /** Half the band's thickness, as a fraction of the output's long side. */
+  tiltHalf: number;
 
   // Masks (local adjustments), see maskOps.ts
   masks: MaskRenderParams[];
@@ -400,6 +408,10 @@ export function buildRenderParams(settings: DevelopSettings, ctx: RenderContext)
     duoAmount: cr.duotone.amount / 100,
     duoShadow: hueChroma(cr.duotone.shadowHue),
     duoHighlight: hueChroma(cr.duotone.highlightHue),
+    tiltSigma: cr.tiltShift.amount > 0 ? Math.max(1, longSide * scale * (cr.tiltShift.amount / 100) * 0.015) : 0,
+    tiltCenter: [0.5, cr.tiltShift.position / 100],
+    tiltNormal: [Math.sin((cr.tiltShift.angle * Math.PI) / 180), Math.cos((cr.tiltShift.angle * Math.PI) / 180)],
+    tiltHalf: (cr.tiltShift.width / 100) * 0.3,
 
     masks: maskParams.masks,
     aiPending: [...aiPending],

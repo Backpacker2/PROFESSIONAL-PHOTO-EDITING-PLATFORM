@@ -17,7 +17,7 @@ function Sub({ title, children }: { title: string; children: React.ReactNode }) 
 
 /**
  * Creative Studio looks: light that spreads (glow, halation, soft focus), light added by position
- * (light leak, flare) and two-colour toning (duotone). See pipeline/creative.ts.
+ * (light leak, flare), two-colour toning (duotone) and a tilt-shift blur. See pipeline/creative.ts.
  */
 export function CreativeSection() {
   return (
@@ -49,6 +49,12 @@ export function CreativeSection() {
         <SettingSlider path="creative.duotone.amount" label="Duotone amount" />
         <SettingSlider path="creative.duotone.shadowHue" label="Duotone shadows hue" track={HUE_CIRCLE} unit="°" />
         <SettingSlider path="creative.duotone.highlightHue" label="Duotone highlights hue" track={HUE_CIRCLE} unit="°" />
+      </Sub>
+      <Sub title="Tilt-shift">
+        <SettingSlider path="creative.tiltShift.amount" label="Tilt-shift blur" />
+        <SettingSlider path="creative.tiltShift.position" label="Tilt-shift focus position" unit=" %" />
+        <SettingSlider path="creative.tiltShift.angle" label="Tilt-shift angle" unit="°" />
+        <SettingSlider path="creative.tiltShift.width" label="Tilt-shift focus width" />
       </Sub>
     </Section>
   );
