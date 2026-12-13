@@ -234,6 +234,20 @@ describe("CPU pipeline", () => {
     expect(out.height).toBe(24);
   });
 
+  it("keeps the photo's border neutral when chromatic aberration is removed", () => {
+    // The correction samples red and blue 0.4 % further out than green: near the border of a
+    // 1000 px photo that is over a pixel outside it, while green is inside. They must take the
+    // edge pixel there, not black (which would draw a coloured line around the photo).
+    const grey = createImage(1000, 600);
+    for (let i = 0; i < grey.data.length; i += 4) grey.data.set([0.4, 0.4, 0.4, 1], i);
+    const { bytes } = render(grey, (s) => (s.optics.chromaticAberration = 100), { autoCa: { red: 0.004, blue: 0.004 } });
+    for (const [x, y] of [[0, 0], [999, 0], [0, 599], [999, 599], [0, 300], [500, 0]]) {
+      const [r, g, b] = pixel(bytes, 1000, x, y);
+      expect(Math.abs(r - g)).toBeLessThanOrEqual(1);
+      expect(Math.abs(b - g)).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("darkens corners but not the centre with a negative vignette", () => {
     const grey = srgb8ToWorking(new Uint8ClampedArray(40 * 40 * 4).fill(160), 40, 40);
     const { bytes } = render(grey, (s) => (s.effects.vignette.amount = -100));

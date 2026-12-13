@@ -112,7 +112,6 @@ uniform float u_linear[9];
 float sampleChannel(vec2 pos, int c) {
   ivec2 size = textureSize(u_src, 0);
   vec2 s = vec2(size);
-  if (pos.x < -0.5 || pos.y < -0.5 || pos.x > s.x + 0.5 || pos.y > s.y + 0.5) return 0.0;
   vec2 p = clamp(pos - 0.5, vec2(0.0), s - 1.0);
   ivec2 i0 = ivec2(floor(p));
   ivec2 i1 = min(i0 + 1, size - 1);
@@ -131,9 +130,13 @@ void main() {
   vec2 c = srcSize * 0.5;
   vec2 d = distortedPosition(o, srcSize);
   float gain = max(0.0, 1.0 + u_lensVig * dot(d, d) * 0.8);
-  vec3 rgb = vec3(
+  // Green decides whether the pixel shows the photo; red and blue (shifted by the CA
+  // correction) are clamped to the edge, as in cpuRenderer.ts.
+  vec2 g = d * R + c;
+  bool outside = g.x < -0.5 || g.y < -0.5 || g.x > srcSize.x + 0.5 || g.y > srcSize.y + 0.5;
+  vec3 rgb = outside ? vec3(0.0) : vec3(
     sampleChannel(d * u_caR * R + c, 0),
-    sampleChannel(d * R + c, 1),
+    sampleChannel(g, 1),
     sampleChannel(d * u_caB * R + c, 2)) * gain;
   vec3 lin = vec3(
     u_linear[0] * rgb.r + u_linear[1] * rgb.g + u_linear[2] * rgb.b,

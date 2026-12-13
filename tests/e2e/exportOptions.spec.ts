@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
-import { CR2, importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
+import { checkerboardPng, CR2, importFiles, JPEG_A, JPEG_B, openApp } from "./helpers";
 
 /**
  * Export options the main export spec does not cover: WebP, "original file", JPEG quality,
@@ -66,7 +66,7 @@ async function decode(page: Page, bytes: Buffer, type: string, reference: Buffer
   );
 }
 
-test("exports WebP and the original file, and quality and output sharpening change the result", async ({ page }) => {
+test("exports WebP and the original file, and the JPEG quality changes the result", async ({ page }) => {
   await importFiles(page, [JPEG_A]);
   await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
   const original = readFileSync(JPEG_A);
@@ -109,23 +109,34 @@ test("exports WebP and the original file, and quality and output sharpening chan
   expect(low.size).toBeLessThan(high.size * 0.5);
   expect(low.pixels.meanDiff).toBeGreaterThan(high.pixels.meanDiff + 0.5);
   expect(high.pixels.meanDiff).toBeLessThan(2);
+});
 
-  // Output sharpening raises the contrast between neighbouring pixels; off leaves the photo as is.
-  const pngWith = async (sharpening: "Off" | "High") => {
-    const file = await exportWith(page, async () => {
+test("output sharpening raises the contrast at edges, more with High than with Low", async ({ page }, testInfo) => {
+  // A photo with hard edges: a grey checkerboard.
+  const file = testInfo.outputPath("checkerboard.png");
+  const original = await checkerboardPng(page);
+  writeFileSync(file, original);
+  await importFiles(page, [file]);
+  await page.getByTestId("photo-grid").locator("[data-photo-id]").first().click();
+
+  const pngWith = async (sharpening: "Off" | "Low" | "High") => {
+    const exported = await exportWith(page, async () => {
       await page.getByLabel("Format").selectOption("png");
       await page.getByLabel("Colour space").selectOption("srgb");
-      await page.getByRole("radio", { name: sharpening }).click();
+      await page.getByRole("radiogroup", { name: "Output sharpening" }).getByRole("radio", { name: sharpening }).click();
     });
-    return decode(page, file.bytes, "image/png", original, "image/jpeg");
+    return decode(page, exported.bytes, "image/png", original, "image/png");
   };
-  const plain = await pngWith("Off");
-  const sharp = await pngWith("High");
-  // The test photo is smooth gradients, so the change is small, but well above rounding
-  // (measured: 0.007 off, 0.064 high; edge energy +7 %).
-  expect(plain.meanDiff).toBeLessThan(0.02);
-  expect(sharp.meanDiff).toBeGreaterThan(0.04);
-  expect(sharp.edgeEnergy).toBeGreaterThan(plain.edgeEnergy * 1.04);
+  const off = await pngWith("Off");
+  const low = await pngWith("Low");
+  const high = await pngWith("High");
+  // Off leaves the photo as it is (rounding only).
+  expect(off.meanDiff).toBeLessThan(0.05);
+  // Sharpening steepens the edges: neighbouring pixels differ more, and more so with High.
+  // (Measured: edge energy +21 % with Low and +86 % with High.)
+  expect(low.edgeEnergy).toBeGreaterThan(off.edgeEnergy * 1.1);
+  expect(high.edgeEnergy).toBeGreaterThan(low.edgeEnergy * 1.3);
+  expect(high.meanDiff).toBeGreaterThan(low.meanDiff * 2);
 });
 
 test("user export presets are saved, kept after a reload, chosen and deleted", async ({ page }) => {

@@ -81,6 +81,36 @@ describe("Lateral chromatic aberration", () => {
     expect(ca.blue).toBeCloseTo(blueScale - 1, 3);
   });
 
+  it("finds the edges of a regular pattern that fall between its sample points", () => {
+    // 1200 × 800 is sampled every 4 px, and the checkerboard's edges (every 40 px) all lie
+    // between two sample points. A colour cast must not matter either.
+    const w = 1200;
+    const h = 800;
+    const cx = w / 2;
+    const cy = h / 2;
+    const magnification = [1.003, 1, 0.997];
+    const cast = [1.25, 1, 0.75];
+    const scene = (x: number, y: number) => ((Math.floor(x / 40) + Math.floor(y / 40)) % 2 === 0 ? 0.55 : 0.08);
+    const img = createImage(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        for (let c = 0; c < 3; c++) {
+          // 2 × 2 samples per pixel, so the shifted edges are antialiased.
+          let sum = 0;
+          for (const sy of [0.25, 0.75]) {
+            for (const sx of [0.25, 0.75]) sum += scene(cx + (x + sx - cx) / magnification[c], cy + (y + sy - cy) / magnification[c]);
+          }
+          img.data[i + c] = (sum / 4) * cast[c];
+        }
+        img.data[i + 3] = 1;
+      }
+    }
+    const ca = measureLateralCa(img);
+    expect(ca.red).toBeCloseTo(0.003, 4);
+    expect(ca.blue).toBeCloseTo(-0.003, 4);
+  });
+
   it("reports nothing for an image without edges", () => {
     expect(measureLateralCa(greyScene(80, 60, [1, 1, 1]))).toEqual({ red: 0, blue: 0 });
   });

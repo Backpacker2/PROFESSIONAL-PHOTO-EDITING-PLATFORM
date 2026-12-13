@@ -18,10 +18,14 @@ import { colorStage, finalStage, linearStage, toneStage } from "./pixelOps";
  * background is removed (straight, not premultiplied, alpha).
  */
 
-/** Edge-clamped bilinear sample of one channel at continuous pixel coordinates; 0 outside the image. */
+/** True when a continuous pixel position lies outside the image (beyond half a pixel). */
+function outside(img: FloatImage, px: number, py: number): boolean {
+  return px < -0.5 || py < -0.5 || px > img.width + 0.5 || py > img.height + 0.5;
+}
+
+/** Edge-clamped bilinear sample of one channel at continuous pixel coordinates. */
 function sampleChannel(img: FloatImage, px: number, py: number, c: number): number {
   const { width, height, data } = img;
-  if (px < -0.5 || py < -0.5 || px > width + 0.5 || py > height + 0.5) return 0;
   const x = Math.min(Math.max(px - 0.5, 0), width - 1);
   const y = Math.min(Math.max(py - 0.5, 0), height - 1);
   const x0 = Math.floor(x);
@@ -44,11 +48,12 @@ export function geometryAndLinearPass(src: FloatImage, p: RenderParams): FloatIm
     for (let x = 0; x < p.outWidth; x++) {
       const s = mapOutputToSource(p, src.width, src.height, x, y);
       const gain = lensVignetteGain(p, s.r2);
-      const rgb: Vec3 = [
-        sampleChannel(src, s.rx, s.ry, 0) * gain,
-        sampleChannel(src, s.gx, s.gy, 1) * gain,
-        sampleChannel(src, s.bx, s.by, 2) * gain,
-      ];
+      // Green decides whether the pixel shows the photo (black where a rotation or perspective
+      // leaves no photo). Red and blue, shifted by the CA correction, are clamped to the edge
+      // instead, so the photo's own border gets no coloured line.
+      const rgb: Vec3 = outside(src, s.gx, s.gy)
+        ? [0, 0, 0]
+        : [sampleChannel(src, s.rx, s.ry, 0) * gain, sampleChannel(src, s.gx, s.gy, 1) * gain, sampleChannel(src, s.bx, s.by, 2) * gain];
       const e = linearStage(rgb, p);
       const i = (y * p.outWidth + x) * 4;
       out.data[i] = e[0];

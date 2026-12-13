@@ -160,7 +160,7 @@ interface EdgeSample {
   /** Offset from the centre, in pixels. */
   dx: number;
   dy: number;
-  /** Unit radial direction. */
+  /** Radial direction, as long as the probe's half width (see collectRadialEdges). */
   ux: number;
   uy: number;
   /** Green's radial derivative at this point. */
@@ -173,6 +173,9 @@ function collectRadialEdges(img: FloatImage): EdgeSample[] {
   const cy = h / 2;
   const radius = Math.hypot(cx, cy);
   const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 60_000)));
+  // The gradient is read across ±probe pixels. It must span the sampling step, or an edge that
+  // lies between two sample points is never seen (on a regular pattern: none at all).
+  const probe = Math.max(1, step / 2);
   const candidates: EdgeSample[] = [];
   for (let y = 2; y < h - 2; y += step) {
     for (let x = 2; x < w - 2; x += step) {
@@ -181,8 +184,8 @@ function collectRadialEdges(img: FloatImage): EdgeSample[] {
       const r = Math.hypot(dx, dy);
       // CA grows with radius; the centre carries almost no information.
       if (r < radius * 0.3) continue;
-      const ux = dx / r;
-      const uy = dy / r;
+      const ux = (dx / r) * probe;
+      const uy = (dy / r) * probe;
       const gradient =
         sampleChannel(img, 1, x + 0.5 + ux, y + 0.5 + uy) - sampleChannel(img, 1, x + 0.5 - ux, y + 0.5 - uy);
       if (Math.abs(gradient) > 0.02) candidates.push({ dx, dy, ux, uy, gradient });
