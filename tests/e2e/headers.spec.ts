@@ -25,12 +25,14 @@ test("sends a Content Security Policy and the other security headers", async ({ 
   expect(headers["permissions-policy"]).toContain("camera=()");
 });
 
-test("only the RAW decoder's files may use eval (LibRaw's bindings are generated with new Function)", async ({ request }) => {
+test("only the RAW decoder's worker may use eval (LibRaw's bindings are generated with new Function)", async ({ request }) => {
   const scriptSrc = async (url: string) => {
     const policy = (await request.get(url)).headers()["content-security-policy"];
     return policy.split(";").find((part) => part.trim().startsWith("script-src"))?.trim();
   };
   expect(await scriptSrc("/vendor/libraw/worker.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' 'unsafe-eval'");
   expect(await scriptSrc("/vendor/mediapipe/vision_wasm_internal.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
-  expect(await scriptSrc("/vendor/libraw-evil/x.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+  for (const other of ["/vendor/libraw/libraw.js", "/vendor/libraw/index.js", "/vendor/libraw/nope", "/vendor/libraw/worker.jsx", "/vendor/libraw-evil/x.js"]) {
+    expect(await scriptSrc(other), other).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+  }
 });

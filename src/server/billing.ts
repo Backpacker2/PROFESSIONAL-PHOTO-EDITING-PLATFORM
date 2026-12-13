@@ -44,6 +44,13 @@ const IN_FORCE = new Set(["active", "trialing"]);
  * can still charge or become active again, so the user manages it instead of buying another.
  */
 export const ENDED = new Set(["canceled", "incomplete_expired"]);
+/**
+ * How often one account may open Checkout or the Billing Portal (each costs several Stripe API
+ * calls): at most BILLING_REQUESTS times in BILLING_WINDOW, counted in the database
+ * (public.take_billing_request) so that the limit holds across server instances.
+ */
+export const BILLING_REQUESTS = 10;
+const BILLING_WINDOW = "10 minutes";
 /** Postgres' foreign-key violation: the user was deleted. */
 const FOREIGN_KEY_VIOLATION = "23503";
 
@@ -227,9 +234,17 @@ async function respond(deps: BillingDeps | null, run: (deps: BillingDeps) => Pro
   }
 }
 
+/** Counts a billing request of `user`; throws a 429 BillingError past the limit. */
+async function takeRequest(deps: BillingDeps, user: BillingUser): Promise<void> {
+  const { data, error } = await deps.admin.rpc("take_billing_request", { p_user: user.id, p_limit: BILLING_REQUESTS, p_window: BILLING_WINDOW });
+  if (error) throw new Error(`could not count the billing request: ${error.message}`);
+  if (data !== true) throw new BillingError("Too many billing requests. Wait a few minutes and try again.", 429);
+}
+
 export function checkoutRoute(request: Request, deps: BillingDeps | null): Promise<Response> {
   return respond(deps, async (d) => {
     const user = await d.verifyUser(bearer(request));
+    await takeRequest(d, user);
     const body = (await request.json().catch(() => null)) as { plan?: unknown } | null;
     if (typeof body?.plan !== "string") throw new BillingError("Choose a plan.", 400);
     return { url: await startCheckout(d, user, body.plan, new URL(request.url).origin) };
@@ -237,7 +252,11 @@ export function checkoutRoute(request: Request, deps: BillingDeps | null): Promi
 }
 
 export function portalRoute(request: Request, deps: BillingDeps | null): Promise<Response> {
-  return respond(deps, async (d) => ({ url: await openPortal(d, await d.verifyUser(bearer(request)), new URL(request.url).origin) }));
+  return respond(deps, async (d) => {
+    const user = await d.verifyUser(bearer(request));
+    await takeRequest(d, user);
+    return { url: await openPortal(d, user, new URL(request.url).origin) };
+  });
 }
 
 export function webhookRoute(request: Request, deps: BillingDeps | null): Promise<Response> {

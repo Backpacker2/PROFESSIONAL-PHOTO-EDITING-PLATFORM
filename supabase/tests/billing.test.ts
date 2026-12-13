@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BillingError, billingDeps, checkoutRoute, portalRoute, webhookRoute, type BillingDeps } from "@/server/billing";
+import { BILLING_REQUESTS, BillingError, billingDeps, checkoutRoute, portalRoute, webhookRoute, type BillingDeps } from "@/server/billing";
 import { available, jwt, startLocalApi, type LocalApi } from "./postgrest";
 import { startStripeStub, subscription, type StripeStub } from "./stripeStub";
 
@@ -219,5 +219,32 @@ describe.skipIf(!available())("billing (PostgREST + Stripe stand-in)", () => {
     const response = await portalRoute(post("/api/billing/portal", buyer.token), deps);
     expect(((await response.json()) as { url: string }).url).toMatch(/^https:\/\/billing\.stripe\.test\/bps_/);
     expect(Object.fromEntries(stripeApi.requests.at(-1)!.params)).toEqual({ customer: `cus_p${n}`, return_url: `${ORIGIN}/` });
+  });
+  it("limits how often one account opens Checkout or the Portal; waiting lifts the limit", async () => {
+    const buyer = account();
+    const other = account();
+    const before = stripeApi.requests.length;
+    for (let i = 0; i < BILLING_REQUESTS; i++) {
+      const route = i % 2 ? portalRoute(post("/api/billing/portal", buyer.token), deps) : checkoutRoute(post("/api/billing/checkout", buyer.token, { plan: "nope" }), deps);
+      expect((await route).status).not.toBe(429);
+    }
+    const refused = await checkoutRoute(post("/api/billing/checkout", buyer.token, { plan: "professional" }), deps);
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toEqual({ error: "Too many billing requests. Wait a few minutes and try again." });
+    expect((await portalRoute(post("/api/billing/portal", buyer.token), deps)).status).toBe(429);
+    // A refused request reaches Stripe no more than an unknown plan or a missing customer did.
+    expect(stripeApi.requests.length).toBe(before);
+    // Other accounts are not affected.
+    expect((await portalRoute(post("/api/billing/portal", other.token), deps)).status).toBe(404);
+    // Once the window has passed, requests are allowed again.
+    api.sql(`update public.billing_requests set made_at = made_at - interval '11 minutes' where user_id = '${buyer.id}'`);
+    expect((await portalRoute(post("/api/billing/portal", buyer.token), deps)).status).toBe(404);
+  });
+
+  it("users can neither read the request counts nor take a request", async () => {
+    const buyer = account();
+    const client = api.clientFor(buyer.id);
+    expect((await client.from("billing_requests").select("*")).error).not.toBeNull();
+    expect((await client.rpc("take_billing_request", { p_user: buyer.id, p_limit: 100, p_window: "1 minute" })).error).not.toBeNull();
   });
 });

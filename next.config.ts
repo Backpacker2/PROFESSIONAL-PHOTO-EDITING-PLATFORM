@@ -10,9 +10,10 @@ import type { NextConfig } from "next";
  * - workers from this origin and blob:; no plugins, no framing by other sites.
  *
  * One exception: LibRaw's WebAssembly build (public/vendor/libraw, run in its own Web Worker)
- * generates its JavaScript bindings with `new Function`, so the files there are served with the
- * same policy plus 'unsafe-eval'. A worker runs under the policy its script was served with, so
- * this allows eval in the RAW decoder's worker only, never in the page.
+ * generates its JavaScript bindings with `new Function`, so its worker script alone is served with
+ * the same policy plus 'unsafe-eval'. A worker runs under the policy its script was served with
+ * (the modules it imports included), so this allows eval in the RAW decoder's worker only, never
+ * in a page.
  */
 const isDev = process.env.NODE_ENV === "development";
 const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin : null;
@@ -54,8 +55,8 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
-      { source: "/((?!vendor/libraw/).*)", headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders] },
-      { source: "/vendor/libraw/:file*", headers: [{ key: "Content-Security-Policy", value: policy(true) }, ...securityHeaders] },
+      { source: "/((?!vendor/libraw/worker\\.js$).*)", headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders] },
+      { source: "/vendor/libraw/worker.js", headers: [{ key: "Content-Security-Policy", value: policy(true) }, ...securityHeaders] },
     ];
   },
 };
