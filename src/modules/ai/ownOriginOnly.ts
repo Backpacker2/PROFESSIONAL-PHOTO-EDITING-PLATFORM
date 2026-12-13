@@ -12,15 +12,16 @@ export function ownOriginOnly(scope: { fetch: typeof fetch; location: { href: st
   const fetchOwn = scope.fetch.bind(scope);
   const origin = new URL(scope.location.href).origin;
   const refused = new Set<string>();
-  scope.fetch = (input, init) => {
+  scope.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
-    const target = new URL(url, scope.location.href);
-    if (target.origin !== origin) {
+    const target = new URL(url, scope.location.href); // a malformed URL rejects, as fetch does
+    // blob: and data: URLs hold data already in this worker; anything else must be this origin.
+    if (target.protocol !== "blob:" && target.protocol !== "data:" && target.origin !== origin) {
       if (!refused.has(target.host)) {
         refused.add(target.host);
         console.warn(`Refused a request to ${target.host}: the on-device AI contacts no other server.`);
       }
-      return Promise.reject(new TypeError(`This worker does not contact other servers (${target.host}).`));
+      throw new TypeError(`This worker does not contact other servers (${target.host}).`);
     }
     return fetchOwn(input, init);
   };

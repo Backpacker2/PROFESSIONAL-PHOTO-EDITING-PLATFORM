@@ -57,16 +57,17 @@ const nextConfig: NextConfig = {
     return [
       { source: "/((?!vendor/libraw/worker\\.js$).*)", headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders] },
       // Next.js matches paths without regard to case, so /VENDOR/LIBRAW/WORKER.JS (a 404 page) would
-      // match too: a page opened as a document never gets the exception.
+      // match too: a page opened as a document never gets the exception. The answer depends on
+      // Sec-Fetch-Dest, so caches must keep the two apart (Vary).
       {
         source: "/vendor/libraw/worker.js",
         missing: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
-        headers: [{ key: "Content-Security-Policy", value: policy(true) }, ...securityHeaders],
+        headers: [{ key: "Content-Security-Policy", value: policy(true) }, { key: "Vary", value: "Sec-Fetch-Dest" }, ...securityHeaders],
       },
       {
         source: "/vendor/libraw/worker.js",
         has: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
-        headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders],
+        headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, { key: "Vary", value: "Sec-Fetch-Dest" }, ...securityHeaders],
       },
     ];
   },

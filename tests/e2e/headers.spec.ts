@@ -31,6 +31,11 @@ test("only the RAW decoder's worker may use eval (LibRaw's bindings are generate
     return policy.split(";").find((part) => part.trim().startsWith("script-src"))?.trim();
   };
   expect(await scriptSrc("/vendor/libraw/worker.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' 'unsafe-eval'");
+  // The answer depends on Sec-Fetch-Dest, so caches must not hand one to the other.
+  for (const dest of ["worker", "document"]) {
+    const vary = (await request.get("/vendor/libraw/worker.js", { headers: { "sec-fetch-dest": dest } })).headers()["vary"] ?? "";
+    expect(vary.toLowerCase(), dest).toContain("sec-fetch-dest");
+  }
   expect(await scriptSrc("/vendor/mediapipe/vision_wasm_internal.js")).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
   // Opened as a page (Next.js matches paths without regard to case, so this covers
   // /VENDOR/LIBRAW/WORKER.JS too), the worker's address gets the page's policy.

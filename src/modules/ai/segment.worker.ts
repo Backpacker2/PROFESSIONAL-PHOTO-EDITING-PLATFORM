@@ -13,6 +13,8 @@ import { reportCspViolations } from "@/lib/reportCspViolations";
  * scripts/copy-vendor.mjs) and the models from /models (scripts/fetch-models.mjs).
  */
 
+// These run once the imports above are evaluated (ES modules): MediaPipe looks `fetch` up when it
+// sends, so the guard applies; a library that captured `fetch` while loading would bypass it.
 reportCspViolations();
 // MediaPipe would upload usage metrics to Google; this worker talks to its own server only.
 ownOriginOnly(self);
