@@ -66,18 +66,23 @@ test("the crop is dragged on the photo by its sides and moved as a whole; each d
   await expect.poll(() => value(page, "Left")).toBeCloseTo(0.3, 2);
   await expect.poll(() => value(page, "Top")).toBeCloseTo(0.25, 2);
   await expect.poll(() => value(page, "Bottom")).toBe(1);
+  // Far out to the left and a little up: the left side stops at the photo's edge, the top side
+  // still follows the pointer.
+  await dragBy(page, overlay.getByRole("button", { name: "Crop top-left corner" }), -canvas.width, -canvas.height / 8);
+  await expect.poll(() => value(page, "Left")).toBe(0);
+  await expect.poll(() => value(page, "Top")).toBeCloseTo(0.125, 2);
 
   // Enter finishes: the frame is the crop now.
   await page.keyboard.press("Enter");
   await expect(overlay).toHaveCount(0);
   await expect(page.getByTestId("crop-tool")).toHaveAttribute("aria-pressed", "false");
-  await expect.poll(async () => (await previewSize(page))[0] / fullW).toBeCloseTo(0.7, 2);
-  expect((await previewSize(page))[1] / fullH).toBeCloseTo(0.75, 2);
+  await expect.poll(async () => (await previewSize(page))[0] / fullW).toBeCloseTo(1, 2);
+  expect((await previewSize(page))[1] / fullH).toBeCloseTo(0.875, 2);
 
   // Undo goes back one drag.
   await page.keyboard.press("Control+z");
-  await expect.poll(() => value(page, "Top")).toBe(0);
-  await expect.poll(() => value(page, "Left")).toBeCloseTo(0.25, 2);
+  await expect.poll(() => value(page, "Top")).toBeCloseTo(0.25, 2);
+  await expect.poll(() => value(page, "Left")).toBeCloseTo(0.3, 2);
 });
 
 test("a locked aspect ratio holds while dragging, and the crop stops at the photo's edge", async ({ page }) => {

@@ -113,7 +113,14 @@ export function CropOverlay({
       to:
         handle === "move"
           ? (x, y) => moveBox(from, x - x0, y - y0, angle, sw, sh)
-          : (x, y) => limitToImage(from, resizeBox(from, handle, x, y, angle, ratio, minSide), angle, sw, sh),
+          : ratio || handle.length === 1
+            ? (x, y) => limitToImage(from, resizeBox(from, handle, x, y, angle, ratio, minSide), angle, sw, sh)
+            : (x, y) => {
+                // A free corner moves its two sides one after the other, so a side that meets
+                // the edge of the photo stops while the other still follows the pointer.
+                const across = limitToImage(from, resizeBox(from, handle[1] as CropHandle, x, y, angle, null, minSide), angle, sw, sh);
+                return limitToImage(across, resizeBox(across, handle[0] as CropHandle, x, y, angle, null, minSide), angle, sw, sh);
+              },
     };
   };
   const onMove = (e: React.PointerEvent) => {
