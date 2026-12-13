@@ -6,6 +6,7 @@ import { PHOTO_SPECIFIC_GROUPS, SETTINGS_GROUPS } from "@/modules/develop";
 import { pasteSettings, useDevelop } from "@/state/developStore";
 import { comboFromEvent, commandFor, type ShortcutId } from "@/modules/shortcuts";
 import { useShortcutMap } from "@/state/shortcutStore";
+import { useCropEdit } from "@/state/cropEditStore";
 import { useView } from "@/state/viewStore";
 import { exportSelection, mergeSelectionToHdr, mergeSelectionToPanorama, renameSelection, setFlag, setLabel, setRating, trashOrRestore, virtualCopy } from "./photoActions";
 
@@ -143,6 +144,9 @@ function runCommand(command: ShortcutId, { photos, onOpen, onHelp }: CommandCont
       return;
     case "develop.splitView":
       if (inDevelop) view.setSplitView(!view.splitView);
+      return;
+    case "develop.crop":
+      if (inDevelop && develop.source) useCropEdit.getState().setActive(!useCropEdit.getState().active);
       return;
     case "settings.copy":
       // Copies the photo open in Develop; in the Library it would not be the selected photo.

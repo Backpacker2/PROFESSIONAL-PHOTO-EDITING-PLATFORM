@@ -42,7 +42,7 @@ Only tick a box when the feature works and has a test.
 - [x] Detail: sharpening (amount, radius, detail, masking), luminance & colour NR
 - [x] Optics: distortion, vignetting, chromatic aberration
 - [x] Geometry: vertical, horizontal, rotate, scale, aspect, offset
-- [~] Crop with aspect presets, straighten — rendering + panel controls done; on-canvas crop handles pending
+- [x] Crop with aspect presets, straighten — rendering, panel controls, and the crop tool on the photo (R): sides and corners resize in the crop's rotated frame, dragging inside moves it, a locked aspect stays exact, the rotated corners stay on the photo, one history step per drag (unit + e2e tested). Straightening does not shrink the crop by itself yet: a straightened full frame shows empty corners until the crop is made smaller
 - [x] Histogram (RGB + luminance, clipping indicators) — computation unit tested
 - [x] GL vs CPU consistency test
 

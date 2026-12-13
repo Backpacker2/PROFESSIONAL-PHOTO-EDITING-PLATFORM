@@ -5,6 +5,7 @@ import { CROP_ASPECTS, cropToAspect } from "@/modules/develop";
 import { PROFILES } from "@/modules/develop";
 import { COLOR_BANDS, cloneSettings, type ColorBand, type CropAspect, type WhiteBalanceMode } from "@/modules/develop";
 import { useDevelop } from "@/state/developStore";
+import { useCropEdit } from "@/state/cropEditStore";
 import { Button } from "../ui/Button";
 import { Section } from "../ui/Section";
 import { Segmented } from "../ui/Segmented";
@@ -334,6 +335,8 @@ export function CropSection() {
   const settings = useDevelop((s) => s.settings!);
   const source = useDevelop((s) => s.source);
   const apply = useDevelop((s) => s.apply);
+  const cropTool = useCropEdit((s) => s.active);
+  const setCropTool = useCropEdit((s) => s.setActive);
   const setAspect = (aspect: CropAspect) => {
     if (!source) return;
     const next = cloneSettings(settings);
@@ -359,6 +362,18 @@ export function CropSection() {
         </select>
         <Button onClick={resetCrop}>Reset</Button>
       </div>
+      <Button
+        variant={cropTool ? "primary" : "default"}
+        icon="crop"
+        className="mb-1 w-full"
+        aria-pressed={cropTool}
+        disabled={!source}
+        onClick={() => setCropTool(!cropTool)}
+        title="Drag the sides, corners or the whole crop on the photo (R). Enter or Escape finishes."
+        data-testid="crop-tool"
+      >
+        {cropTool ? "Done cropping" : "Crop on photo"}
+      </Button>
       <SettingSlider path="crop.angle" label="Straighten" unit="°" />
       <Sub title="Edges">
         <SettingSlider path="crop.left" label="Left" />

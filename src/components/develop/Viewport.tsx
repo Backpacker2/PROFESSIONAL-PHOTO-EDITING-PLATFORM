@@ -16,10 +16,12 @@ import { previewsAreStale, schedulePreviewSave } from "@/state/thumbnails";
 import { useMaskEdit } from "@/state/maskEditStore";
 import { useView } from "@/state/viewStore";
 import { IconButton } from "../ui/Button";
+import { CropOverlay } from "./CropOverlay";
 import { MaskOverlay } from "./MaskOverlay";
 import { RetouchOverlay } from "./RetouchOverlay";
 import { SplitDivider } from "./SplitDivider";
 import { useRetouchEdit } from "@/state/retouchEditStore";
+import { useCropEdit } from "@/state/cropEditStore";
 
 /** Delay after the last edit before the histogram is recomputed. */
 const HISTOGRAM_DELAY_MS = 120;
@@ -85,8 +87,10 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
   const setSplitView = useView((s) => s.setSplitView);
   const splitPosition = useView((s) => s.splitPosition);
   const setSplitPosition = useView((s) => s.setSplitPosition);
-  /** The split view is set aside while a preset preview is shown. */
-  const splitShown = splitView && !preview;
+  /** The crop tool shows the edit uncropped with the crop box on top (not the before state or a preview). */
+  const cropping = useCropEdit((s) => s.active) && !showBefore && !preview;
+  /** The split view is set aside while a preset preview is shown or the crop tool is on. */
+  const splitShown = splitView && !preview && !cropping;
   /**
    * The before side follows the committed crop and geometry: while one of them is being dragged
    * it is hidden instead of being rendered again every frame (which would also make the shared
@@ -220,7 +224,9 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         }
         const shown = showBefore ? beforeSettings(settings, source.isRaw) : (preview?.settings ?? settings);
         const editing = shown === settings;
-        const filled = withFills(buildRenderParams(shown, editing && overlayMaskId ? { ...ctx, overlayMaskId } : ctx));
+        // The crop tool needs the whole photo, unrotated: the box is drawn rotated on top of it.
+        const framed = cropping ? { ...shown, crop: { ...shown.crop, left: 0, top: 0, right: 1, bottom: 1, angle: 0 } } : shown;
+        const filled = withFills(buildRenderParams(framed, editing && overlayMaskId && !cropping ? { ...ctx, overlayMaskId } : ctx));
         const params = filled.params;
         r.render(params);
         setFillsPending(!filled.complete);
@@ -229,14 +235,16 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
         const complete = filled.complete && params.aiPending.length === 0;
         shownFrame.current = {
           params,
-          clean: params.masks.some((m) => m.overlay) ? () => withFills(buildRenderParams(shown, ctx)).params : null,
+          clean: params.masks.some((m) => m.overlay) ? () => withFills(buildRenderParams(framed, ctx)).params : null,
         };
         setOutSize([params.outWidth, params.outHeight]);
         setFrame(editing ? { params, srcSize: [r.sourceSize[0], r.sourceSize[1]] } : null);
         const state = useDevelop.getState();
         // A frame still missing remove fills is not captured: the next one, with them, is.
+        // An uncropped frame (crop tool) is not what the thumbnail shows: the next cropped one is captured.
         if (
           complete &&
+          !cropping &&
           pendingCapture.current &&
           pendingCapture.current === state.photo?.id &&
           state.source?.image === uploaded.current &&
@@ -281,7 +289,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
       beforeKey.current = key;
       setBeforeReady(true);
     }
-  }, [source, settings, preview, showBefore, splitShown, framingCommitted, setHistogram, captureRequest, overlayMaskId, readCleanPixels, fillsDone, aiDone]);
+  }, [source, settings, preview, showBefore, splitShown, cropping, framingCommitted, setHistogram, captureRequest, overlayMaskId, readCleanPixels, fillsDone, aiDone]);
 
   // After a committed edit, the next frame that shows exactly the committed settings of this
   // photo is captured for its catalog thumbnail and preview. Opening a photo is not an edit, but
@@ -425,10 +433,11 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
             clipPath: `inset(0 ${(1 - splitPosition) * 100}% 0 0)`,
           }}
         />
-        {status === "ready" && !message && frame && spotTool && (
+        {status === "ready" && !message && frame && cropping && <CropOverlay params={frame.params} srcSize={frame.srcSize} rect={{ left, top, width, height }} />}
+        {status === "ready" && !message && frame && !cropping && spotTool && (
           <RetouchOverlay params={frame.params} srcSize={frame.srcSize} rect={{ left, top, width, height }} />
         )}
-        {status === "ready" && !message && frame && !spotTool && (
+        {status === "ready" && !message && frame && !cropping && !spotTool && (
           <MaskOverlay
             params={frame.params}
             srcSize={frame.srcSize}

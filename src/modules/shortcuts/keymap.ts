@@ -36,6 +36,7 @@ export const SHORTCUT_ACTIONS = {
   "edit.redo": { label: "Redo (Develop)", defaults: ["Mod+Shift+Z", "Mod+Y"] },
   "develop.beforeAfter": { label: "Before / after (Develop)", defaults: ["\\"] },
   "develop.splitView": { label: "Before / after split view (Develop)", defaults: ["Y"] },
+  "develop.crop": { label: "Crop on the photo (Develop)", defaults: ["R"] },
   "settings.copy": { label: "Copy settings (Develop)", defaults: ["Mod+Shift+C"] },
   "settings.paste": { label: "Paste settings onto the selection", defaults: ["Mod+Shift+V"] },
   "photo.export": { label: "Export the selection", defaults: ["Mod+Shift+E"] },

@@ -8,6 +8,7 @@ export { analyzeImage } from "./auto";
 export type { AutoAnalysis } from "./auto";
 export { conversionMatrix, decode, encode } from "./color";
 export { CROP_ASPECTS, cropToAspect } from "./crop";
+export { boxCorners, boxToCrop, CROP_HANDLES, cropToBox, limitToImage, MIN_CROP_FRACTION, moveBox, overshoot, resizeBox, type CropBox, type CropHandle } from "./cropBox";
 export { MonotoneCurve } from "./curve";
 export { canRedo, canUndo, commitEdit, createEditDocument, isEdited } from "./editDocument";
 export type { EditDocument } from "./editDocument";
