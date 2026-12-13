@@ -98,6 +98,8 @@ export const useSync = create<SyncState>((set, get) => ({
     initialized = true;
     // Originals this device lacks come from the cloud of the account this catalog syncs with.
     setOriginalSource(async (photo) => {
+      // Right after a page load the saved sign-in is still being restored.
+      await restored.catch(() => undefined);
       const user = get().user;
       const bound = await idbLocal(await getDb()).account();
       if (!bound) return null; // never synced: nothing of this catalog is in a cloud
@@ -106,7 +108,7 @@ export const useSync = create<SyncState>((set, get) => ({
       }
       return supabaseOriginals(client, user.id).download(photo.virtualCopyOf ?? photo.id);
     });
-    void client.auth.getSession().then(({ data }) => set({ user: userOf(data.session) }));
+    const restored = client.auth.getSession().then(({ data }) => set({ user: userOf(data.session) }));
     client.auth.onAuthStateChange((_event, session) => {
       const user = userOf(session);
       // Another account's sync results are not this one's.
