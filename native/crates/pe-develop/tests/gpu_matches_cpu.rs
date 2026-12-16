@@ -9,9 +9,17 @@ use pe_develop::color::ColorSpace;
 use pe_develop::cpu::render_cpu;
 use pe_develop::gpu::GpuRenderer;
 use pe_develop::params::{build_render_params, RenderContext};
+use pe_develop::settings::DevelopSettings;
+use pe_develop::LinearImage;
 
 /// GPU maths is f32 (pow, divisions); the CPU uses f64 and rounds to f32 between stages.
 const FLOAT_TOLERANCE: f32 = 1e-5;
+/// For dehaze followed by clarity on strongly saturated pixels: dehaze divides by its
+/// transmission (down to 0.15) and clarity scales all channels by new luma / luma, so a bright
+/// blue with a luma of ~0.05 multiplies f32 rounding by ~100. On the 1200 × 800 test image each
+/// pass on its own stays within 1.5e-6; dehaze 50 + clarity 60 reached 3.2e-5 on a few dozen of
+/// 2.9 M values, far below one 8-bit step (asserted too).
+const AMPLIFIED_TOLERANCE: f32 = 5e-5;
 
 fn renderer() -> Option<GpuRenderer> {
     match GpuRenderer::new() {
@@ -32,7 +40,7 @@ fn gpu_matches_cpu_on_every_golden_case() {
     let image = golden.image();
     gpu.set_source(&image).unwrap();
     for case in &golden.cases {
-        let params = build_render_params(&case.settings(), &RenderContext::new(case.is_raw, golden.width, golden.height));
+        let params = build_render_params(&case.settings(), &case.context(&golden));
         let cpu = render_cpu(&image, &params, ColorSpace::Srgb);
         let out = gpu.render(&params, ColorSpace::Srgb, true).unwrap();
         let (de, ie) = common::max_diff(&out.encoded, &cpu.encoded);
@@ -40,14 +48,77 @@ fn gpu_matches_cpu_on_every_golden_case() {
         println!("{:<28} encoded max diff {de:.2e}  sRGB max diff {ds:.2e}", case.name);
         assert!(de <= FLOAT_TOLERANCE, "{}: encoded value {ie} differs by {de} (gpu {} vs cpu {})", case.name, out.encoded[ie], cpu.encoded[ie]);
         assert!(ds <= FLOAT_TOLERANCE, "{}: sRGB differs by {ds}", case.name);
-        // The 8-bit display output is the float output rounded.
-        for (i, &byte) in out.rgba8.iter().enumerate() {
-            let px = i / 4;
-            let c = i % 4;
-            let expected = if c == 3 { 255.0 } else { (cpu.output[px * 3 + c] * 255.0).round() };
-            assert!((byte as f32 - expected).abs() <= 1.0, "{}: byte {i} is {byte}, expected {expected}", case.name);
+        assert_bytes_match(&case.name, &out.rgba8, &cpu.output);
+    }
+}
+
+/// The 8-bit display output is the CPU float output rounded (±1 for values on a rounding edge).
+fn assert_bytes_match(name: &str, rgba8: &[u8], cpu_output: &[f32]) {
+    for (i, &byte) in rgba8.iter().enumerate() {
+        let (px, c) = (i / 4, i % 4);
+        let expected = if c == 3 { 255.0 } else { (cpu_output[px * 3 + c] * 255.0).round() };
+        assert!((byte as f32 - expected).abs() <= 1.0, "{name}: byte {i} is {byte}, expected {expected}");
+    }
+}
+
+/// A photo-like test image: smooth gradients, hard edges and pixel noise (deterministic).
+fn detailed_image(w: u32, h: u32) -> LinearImage {
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let noise = ((x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1000) as f32 / 1000.0 - 0.5;
+            let edge = if (x / 37 + y / 53) % 2 == 0 { 0.6 } else { 0.15 };
+            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+            data.extend_from_slice(&[edge * (0.5 + u) + 0.05 * noise, edge * (0.4 + v) + 0.04 * noise, edge * 0.7 + 0.06 * noise, 1.0]);
         }
     }
+    LinearImage { width: w, height: h, data }
+}
+
+/// Every blur-based setting at once.
+fn blur_settings() -> DevelopSettings {
+    let mut s = DevelopSettings::default();
+    s.effects.clarity = 60.0;
+    s.effects.texture = -40.0;
+    s.effects.dehaze = 50.0;
+    s.detail.sharpening.amount = 90.0;
+    s.detail.sharpening.radius = 2.0;
+    s.detail.sharpening.masking = 25.0;
+    s.detail.noise_reduction.luminance = 40.0;
+    s.detail.noise_reduction.color = 60.0;
+    s
+}
+
+#[test]
+fn gpu_matches_cpu_with_downsampled_planes() {
+    let Some(mut gpu) = renderer() else { return };
+    // Large enough that clarity blurs at half resolution, the dark channel at 1/13 and the
+    // atmosphere is measured on a downscaled proxy, which the small golden photo never reaches.
+    let (w, h) = (1200, 800);
+    let image = detailed_image(w, h);
+    gpu.set_source(&image).unwrap();
+    let mut haze = DevelopSettings::default();
+    haze.effects.dehaze = -60.0;
+    for (name, settings) in [("every blur pass", blur_settings()), ("negative dehaze", haze)] {
+        let params = build_render_params(&settings, &RenderContext::new(true, w, h));
+        let cpu = render_cpu(&image, &params, ColorSpace::Srgb);
+        let out = gpu.render(&params, ColorSpace::Srgb, true).unwrap();
+        let (de, ie) = common::max_diff(&out.encoded, &cpu.encoded);
+        let (ds, _) = common::max_diff(&out.output, &cpu.output);
+        println!("{name}: encoded max diff {de:.2e}  sRGB max diff {ds:.2e}");
+        assert!(de <= AMPLIFIED_TOLERANCE, "{name}: encoded value {ie} differs by {de} (gpu {} vs cpu {})", out.encoded[ie], cpu.encoded[ie]);
+        assert!(ds <= AMPLIFIED_TOLERANCE, "{name}: sRGB differs by {ds}");
+        assert_bytes_match(name, &out.rgba8, &cpu.output);
+    }
+}
+
+/// Median GPU time (compute incl. wait, read-back) of a few renders, after one warm-up render.
+fn median_ms(gpu: &mut GpuRenderer, settings: &DevelopSettings, w: u32, h: u32) -> f64 {
+    let params = build_render_params(settings, &RenderContext::new(false, w, h));
+    gpu.render(&params, ColorSpace::Srgb, false).unwrap();
+    let mut times: Vec<f64> = (0..3).map(|_| gpu.render(&params, ColorSpace::Srgb, false).unwrap().timings.compute_ms).collect();
+    times.sort_by(f64::total_cmp);
+    times[1]
 }
 
 #[test]
@@ -55,15 +126,32 @@ fn renders_a_preview_sized_image() {
     let Some(mut gpu) = renderer() else { return };
     // 2560 × 1707: the size of the web app's develop preview.
     let (w, h) = (2560u32, 1707u32);
-    let mut data = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            data.extend_from_slice(&[x as f32 / w as f32, y as f32 / h as f32, 0.25, 1.0]);
-        }
-    }
-    gpu.set_source(&pe_develop::LinearImage { width: w, height: h, data }).unwrap();
+    gpu.set_source(&detailed_image(w, h)).unwrap();
     let params = build_render_params(&Default::default(), &RenderContext::new(false, w, h));
     let out = gpu.render(&params, ColorSpace::Srgb, false).unwrap();
     assert_eq!(out.rgba8.len(), (w * h * 4) as usize);
     println!("{} × {}: compute {:.1} ms, read-back {:.1} ms", w, h, out.timings.compute_ms, out.timings.readback_ms);
+
+    // What each blur pass adds to a render (median of three, compared with no blur pass).
+    let base = median_ms(&mut gpu, &DevelopSettings::default(), w, h);
+    println!("  no blur pass: {base:.1} ms");
+    type Edit = fn(&mut DevelopSettings);
+    let passes: [(&str, Edit); 7] = [
+        ("noise reduction (luminance 50)", |s| s.detail.noise_reduction.luminance = 50.0),
+        ("noise reduction (colour 25, RAW default)", |s| s.detail.noise_reduction.color = 25.0),
+        ("dehaze +50", |s| s.effects.dehaze = 50.0),
+        ("clarity +50", |s| s.effects.clarity = 50.0),
+        ("texture +50", |s| s.effects.texture = 50.0),
+        ("sharpening 40, masking 20", |s| {
+            s.detail.sharpening.amount = 40.0;
+            s.detail.sharpening.masking = 20.0;
+        }),
+        ("all of them", |s| *s = blur_settings()),
+    ];
+    for (name, edit) in passes {
+        let mut settings = DevelopSettings::default();
+        edit(&mut settings);
+        let ms = median_ms(&mut gpu, &settings, w, h);
+        println!("  {name}: {ms:.1} ms (+{:.1} ms)", ms - base);
+    }
 }

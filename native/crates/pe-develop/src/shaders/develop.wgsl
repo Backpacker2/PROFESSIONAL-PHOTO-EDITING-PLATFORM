@@ -1,7 +1,13 @@
-// GPU version of the supported develop pipeline: a line-by-line translation of the CPU reference
-// renderer in cpu/ (itself a port of pixelOps.ts). gpu.rs concatenates this file with color.wgsl,
-// color_stage.wgsl and final_stage.wgsl. Keep them in step with cpu/; tests/gpu_matches_cpu.rs
-// fails when they drift.
+// GPU version of the develop pipeline: a line-by-line translation of the CPU reference renderer
+// in cpu/ (itself a port of cpuRenderer.ts and pixelOps.ts). gpu.rs concatenates this file with
+// the other shader files. Keep them in step with cpu/; tests/gpu_matches_cpu.rs fails when they
+// drift.
+//
+// Entry points (one compute pipeline each, see pipeline.rs for the pass order):
+//   develop_to_image / develop_to_output  per-pixel stages pass_args.mode.x ..= pass_args.mode.y (this file)
+//   noise_reduction                       noise_reduction.wgsl
+//   dark_downsample                       dehaze.wgsl
+//   luma_downsample, blur                 filters.wgsl
 
 const MAX_POINT_COLORS: u32 = 8u;
 
@@ -45,15 +51,48 @@ struct Params {
     // x: vignette highlights, y: grain amount, z: grain size, w: grain roughness.
     finish: vec4<f32>,
     points: array<PointColor, MAX_POINT_COLORS>,
+    // Noise reduction: x luma sigma, y colour sigma, z colour spread, w radius.
+    nr: vec4<f32>,
+    // x: noise reduction luma mix, y: colour mix; z: clarity, w: texture.
+    local: vec4<f32>,
+    // x: dehaze, y: sharpen amount, z: sharpen detail, w: sharpen masking.
+    detail: vec4<f32>,
+    // Dehaze atmospheric light (xyz).
+    atmosphere: vec4<f32>,
+    // Blurred planes in `planes` (unused ones are zero), see filters.wgsl.
+    dark_plane: PlaneInfo,
+    clarity_plane: PlaneInfo,
+    texture_plane: PlaneInfo,
+    sharpen_plane: PlaneInfo,
+};
+
+// Per-dispatch arguments, filled by PassArgs in gpu.rs.
+struct PassArgs {
+    // develop: x first stage, y last stage (0 linear, 1 tone, 2 colour, 3 final).
+    // Downsample: x block factor. Blur: x kernel radius, y 1 for the vertical direction.
+    mode: vec4<u32>,
+    // Plane passes: x input offset, y output offset (in floats), z plane width, w plane height.
+    plane: vec4<u32>,
+    // Blur: normalised Gaussian weights for offsets -radius..=radius, four per vector.
+    kernel: array<vec4<f32>, 13>,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> src: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> lut: array<f32>;
+@group(0) @binding(1) var<uniform> pass_args: PassArgs;
+// Input image: the linear source for the first pass, else the encoded result of the pass before.
+@group(0) @binding(2) var<storage, read> img_in: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> lut: array<f32>;
 // RGBA8 (sRGB-encoded output space), one u32 per pixel, for display.
-@group(0) @binding(3) var<storage, read_write> out_rgba8: array<u32>;
+@group(0) @binding(4) var<storage, read_write> out_rgba8: array<u32>;
 // Optional float results (tests): 6 floats per pixel, encoded working RGB then output RGB.
-@group(0) @binding(4) var<storage, read_write> out_f32: array<f32>;
+@group(0) @binding(5) var<storage, read_write> out_f32: array<f32>;
+// Encoded result of a pass that is not the last one.
+@group(0) @binding(6) var<storage, read_write> img_out: array<vec4<f32>>;
+// The blurred planes the stages read (dark channel, clarity, texture, sharpening).
+@group(0) @binding(7) var<storage, read> planes: array<f32>;
+// Plane passes: input and output plane.
+@group(0) @binding(8) var<storage, read> plane_in: array<f32>;
+@group(0) @binding(9) var<storage, read_write> plane_out: array<f32>;
 
 const LUT_SIZE: u32 = 4096u;
 const MASTER_DOMAIN: f32 = 4.0;
@@ -72,7 +111,9 @@ fn linear_stage(lin: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(encode1(max(m.r, 0.0)), encode1(max(m.g, 0.0)), encode1(max(m.b, 0.0)));
 }
 
-fn tone_stage(a: vec3<f32>) -> vec3<f32> {
+fn tone_stage(input: vec3<f32>, pixel: vec2<u32>) -> vec3<f32> {
+    var a = input;
+    if (params.detail.x != 0.0) { a = dehaze(a, pixel); }
     let t = vec3<f32>(sample_lut(0u, a.r, MASTER_DOMAIN), sample_lut(0u, a.g, MASTER_DOMAIN), sample_lut(0u, a.b, MASTER_DOMAIN));
     return vec3<f32>(sample_lut(1u, t.r, 1.0), sample_lut(2u, t.g, 1.0), sample_lut(3u, t.b, 1.0));
 }
@@ -83,13 +124,33 @@ fn to_output(e: vec3<f32>) -> vec3<f32> {
     return clamp(vec3<f32>(encode1(o.r), encode1(o.g), encode1(o.b)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// The stages of this pass on one pixel. The first pass reads the linear source.
+fn develop_pixel(pixel: vec2<u32>, i: u32) -> vec3<f32> {
+    var c = img_in[i].rgb;
+    for (var stage = pass_args.mode.x; stage <= pass_args.mode.y; stage++) {
+        switch stage {
+            case 0u: { c = linear_stage(c); }
+            case 1u: { c = tone_stage(c, pixel); }
+            case 2u: { c = color_stage(c, pixel); }
+            default: { c = final_stage(c, pixel); }
+        }
+    }
+    return c;
+}
+
 @compute @workgroup_size(16, 16, 1)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let w = params.dims.x;
-    let h = params.dims.y;
-    if (id.x >= w || id.y >= h) { return; }
-    let i = id.y * w + id.x;
-    let e = final_stage(color_stage(tone_stage(linear_stage(src[i].rgb))), id.xy);
+fn develop_to_image(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= params.dims.x || id.y >= params.dims.y) { return; }
+    let i = id.y * params.dims.x + id.x;
+    img_out[i] = vec4<f32>(develop_pixel(id.xy, i), 1.0);
+}
+
+// The last pass: also converts to the output space.
+@compute @workgroup_size(16, 16, 1)
+fn develop_to_output(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= params.dims.x || id.y >= params.dims.y) { return; }
+    let i = id.y * params.dims.x + id.x;
+    let e = develop_pixel(id.xy, i);
     let o = to_output(e);
     let q = vec3<u32>(round(o * 255.0));
     out_rgba8[i] = q.r | (q.g << 8u) | (q.b << 16u) | (255u << 24u);

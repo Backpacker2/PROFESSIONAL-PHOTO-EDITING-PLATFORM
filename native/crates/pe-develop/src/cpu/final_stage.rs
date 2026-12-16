@@ -1,6 +1,5 @@
-//! Stage Final of `pixelOps.ts` (`finalStage`): post-crop vignette and grain, then the 0..1
-//! clamp. Input/output encoded. Sharpening (the start of finalStage) needs a blur pass and is
-//! not ported yet.
+//! Stage Final of `pixelOps.ts` (`finalStage`): sharpening, post-crop vignette and grain, then
+//! the 0..1 clamp. Input/output encoded.
 
 use super::noise::grain_noise;
 use crate::color::{luma, smoothstep};
@@ -22,8 +21,24 @@ pub fn vignette_shape(p: &RenderParams, x: u32, y: u32) -> f64 {
     smoothstep(start - width * 0.5, start + width * 0.5, d)
 }
 
-pub fn final_stage(input: [f64; 3], x: u32, y: u32, p: &RenderParams) -> [f64; 3] {
+/// Unsharp mask on luma. `blur` is the blurred luma at this pixel, `edge` the gradient
+/// magnitude of the blurred luma (only read with edge masking).
+// Out of line: keeps the stage small (and fast) when this setting is off.
+#[inline(never)]
+fn sharpen(rgb: [f64; 3], blur: f64, edge: f64, p: &RenderParams) -> [f64; 3] {
+    let mut d = luma(rgb[0], rgb[1], rgb[2]) - blur;
+    // Low Detail dampens large differences (halo suppression); high Detail keeps them.
+    d *= p.sharpen_detail + (1.0 - p.sharpen_detail) / (1.0 + d.abs() * 30.0);
+    let mask = if p.sharpen_masking > 0.0 { smoothstep(p.sharpen_masking * 0.06, p.sharpen_masking * 0.06 + 0.03, edge) } else { 1.0 };
+    let add = d * p.sharpen_amount * mask;
+    rgb.map(|c| c + add)
+}
+
+pub fn final_stage(input: [f64; 3], sharpen_blur: f64, edge: f64, x: u32, y: u32, p: &RenderParams) -> [f64; 3] {
     let mut rgb = input;
+    if p.sharpening_active() {
+        rgb = sharpen(rgb, sharpen_blur, edge, p);
+    }
 
     if p.vignette_amount != 0.0 {
         let t = vignette_shape(p, x, y);

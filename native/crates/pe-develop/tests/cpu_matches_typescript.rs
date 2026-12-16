@@ -5,7 +5,7 @@ mod common;
 
 use pe_develop::color::ColorSpace;
 use pe_develop::cpu::render_cpu;
-use pe_develop::params::{build_render_params, RenderContext};
+use pe_develop::params::build_render_params;
 
 /// f32 storage between stages and f64 maths on both sides: differences are rounding only.
 const TOLERANCE: f32 = 2e-6;
@@ -16,7 +16,7 @@ fn every_golden_case_matches() {
     let image = golden.image();
     assert!(golden.cases.len() >= 15);
     for case in &golden.cases {
-        let params = build_render_params(&case.settings(), &RenderContext::new(case.is_raw, golden.width, golden.height));
+        let params = build_render_params(&case.settings(), &case.context(&golden));
         let out = render_cpu(&image, &params, ColorSpace::Srgb);
         let (de, ie) = common::max_diff(&out.encoded, &case.encoded);
         let (ds, is) = common::max_diff(&out.output, &case.srgb);

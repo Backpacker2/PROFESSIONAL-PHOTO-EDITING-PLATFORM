@@ -46,8 +46,25 @@ fn vignette_shape(pixel: vec2<u32>) -> f32 {
     return smoothstep(start - width * 0.5, start + width * 0.5, d);
 }
 
+// Unsharp mask on luma, optionally restricted to edges.
+fn sharpen(rgb: vec3<f32>, pixel: vec2<u32>) -> vec3<f32> {
+    let amount = params.detail.y;
+    let detail = params.detail.z;
+    let masking = params.detail.w;
+    let px = vec2<f32>(pixel);
+    var d = luma(rgb) - plane_at(params.sharpen_plane, px.x, px.y);
+    // Low Detail dampens large differences (halo suppression); high Detail keeps them.
+    d = d * (detail + (1.0 - detail) / (1.0 + abs(d) * 30.0));
+    var mask = 1.0;
+    if (masking > 0.0) {
+        mask = smoothstep(masking * 0.06, masking * 0.06 + 0.03, edge_strength(params.sharpen_plane, px.x, px.y));
+    }
+    return rgb + vec3<f32>(d * amount * mask);
+}
+
 fn final_stage(input: vec3<f32>, pixel: vec2<u32>) -> vec3<f32> {
     var rgb = input;
+    if (params.detail.y > 0.0) { rgb = sharpen(rgb, pixel); }
     let amount = params.vignette.x;
     if (amount != 0.0) {
         let t = vignette_shape(pixel);
