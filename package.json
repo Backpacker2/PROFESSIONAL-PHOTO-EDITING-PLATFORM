@@ -17,7 +17,11 @@
     "models": "node scripts/fetch-models.mjs",
     "check": "npm run lint && npm run typecheck && npm run test",
     "test:browser": "playwright test --config playwright.browser.config.ts",
-    "postinstall": "node scripts/copy-vendor.mjs"
+    "postinstall": "node scripts/copy-vendor.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "test:tauri": "node tests/tauri/smoke.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
@@ -39,6 +43,7 @@
     "@electric-sql/pglite": "^0.6.3",
     "@playwright/test": "^1.63.0",
     "@tailwindcss/turbopack": "4.3.3",
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "^22.20.8",
     "@types/react": "^19",
     "@types/react-dom": "^19",

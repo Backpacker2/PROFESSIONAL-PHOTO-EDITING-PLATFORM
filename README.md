@@ -25,6 +25,12 @@ Cloud sync is optional: copy `.env.example` to `.env.local`, fill in a Supabase 
 anon key, and apply `supabase/migrations` to that project (see [supabase/README.md](supabase/README.md)).
 Without them the app works on the device only and shows no cloud features.
 
+## Installable app
+
+`npm run tauri:dev` / `npm run tauri:build` run the editor as a desktop or mobile app (Tauri 2):
+local only, without cloud sync, plans or cloud AI. Requirements and per-platform build steps
+(Windows, macOS, iPhone, Android, Linux): [src-tauri/README.md](src-tauri/README.md).
+
 ## Quality checks
 
 ```bash
@@ -33,13 +39,15 @@ npm run test:browser # WebGL/WASM engine tests in headless Chromium
 npm run fixtures     # downloads real RAW sample files (CR2, CR3, ARW, NEF) and the AI test portrait
 npm run models       # downloads the on-device AI models into public/models (also runs before dev and build)
 npm run test:e2e     # end-to-end tests against a production build
+npm run test:tauri   # smoke test of the built desktop app (see src-tauri/README.md)
 ```
 
 ## Project layout
 
 | Path | Contents |
 | ---- | -------- |
-| `src/app` | Next.js app entry (layout, page, PWA manifest) and the billing routes (`api/billing`) |
+| `src/app` | Next.js app entry (layout, page, PWA manifest) and the billing routes (`api/billing`, `route.web.ts`: web build only) |
+| `src-tauri` | The installable app (Tauri 2): window, Content Security Policy, icons, build instructions |
 | `src/server` | Server-only code: billing with Stripe (Checkout, Billing Portal, webhook) |
 | `src/components` | User interface: `shell` (desktop/mobile layout, shortcuts), `library`, `develop`, `presets`, `import`, `export`, `workspace`, `workflow`, `ui` (buttons, sliders, dialogs) |
 | `src/state` | UI state (zustand): catalog mirror, develop session, view, panels, workspaces, shortcuts, workflows (library and runner), thumbnails, export queue, cloud account and sync |

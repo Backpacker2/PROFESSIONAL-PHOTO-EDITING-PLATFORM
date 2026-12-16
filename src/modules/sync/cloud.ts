@@ -1,8 +1,10 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { isLocalBuild } from "@/lib/buildTarget";
 
 /**
  * The Supabase project the app syncs with, from the build's environment. Without it the app
- * works as before, on this device only, and shows no cloud features.
+ * works as before, on this device only, and shows no cloud features. The installable app never
+ * syncs (it is local-only): no account, plans or billing either, since those all need this.
  */
 export interface CloudConfig {
   url: string;
@@ -10,6 +12,7 @@ export interface CloudConfig {
 }
 
 export function cloudConfig(): CloudConfig | null {
+  if (isLocalBuild()) return null;
   // Written out in full: Next.js puts NEXT_PUBLIC_ values into the browser build only like this.
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

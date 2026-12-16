@@ -1,0 +1,27 @@
+[package]
+name = "photo-editor"
+version = "0.1.0"
+description = "Installable shell (Tauri 2) around the photo editor's web interface"
+license = "UNLICENSED"
+publish = false
+edition = "2024"
+rust-version = "1.92"
+
+# The library holds the app; desktop runs it from main.rs, Android and iOS load it as a library.
+[lib]
+name = "photo_editor_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "=2.13.1", features = [] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
