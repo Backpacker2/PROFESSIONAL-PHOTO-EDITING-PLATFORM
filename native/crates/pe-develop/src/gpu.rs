@@ -333,16 +333,10 @@ impl GpuRenderer {
             .request_device(&wgpu::DeviceDescriptor { label: Some("pe-develop"), required_limits, ..Default::default() })
             .await
             .map_err(|e| GpuError::Device(e.to_string()))?;
-        let descriptor =
-            wgpu::ShaderModuleDescriptor { label: Some("develop.wgsl"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) };
-        // wgpu guards every loop against running forever. Direct3D 12's default shader compiler
-        // (FXC) fails on those guards ("forced to unroll loop, but unrolling failed"), so on
-        // Windows every render failed. Our shaders are our own code and every loop is bounded by
-        // counts this module sets, so the guard is dropped; buffer bounds checks stay on.
-        let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
-        // SAFETY: the shaders never index out of bounds unchecked (bounds checks remain enabled)
-        // and contain no unbounded loops: see the loop bounds in src/shaders/*.wgsl.
-        let module = unsafe { device.create_shader_module_trusted(descriptor, checks) };
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("develop.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
         let pipeline = |entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
