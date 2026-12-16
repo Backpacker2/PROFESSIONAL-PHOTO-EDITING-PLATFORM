@@ -1,0 +1,62 @@
+# Builds and tests the native proof of concept (native/) on a real Mac (Apple Silicon runner):
+# Rust tests, the FFI smoke test, the xcframework, the Swift package, and a Swift → Rust run.
+name: native-macos
+
+on:
+  push:
+    branches: [claude/rust-poc]
+    paths: ["native/**", ".github/workflows/native-macos.yml"]
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tool versions
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: native-macos-${{ hashFiles('native/Cargo.lock') }}
+
+      - name: RAW samples
+        run: bash scripts/fetch-fixtures.sh
+
+      - name: Rust tests
+        working-directory: native
+        # The hosted runner may have no usable Metal device; the GPU tests then say "NOT RUN".
+        env:
+          PE_ALLOW_NO_GPU: "1"
+        run: cargo test --release -- --nocapture
+
+      - name: FFI smoke test (generated Python bindings)
+        working-directory: native
+        run: ./scripts/ffi_smoke.sh
+
+      - name: Benchmark (pe-cli)
+        working-directory: native
+        run: cargo run --release -p pe-cli -- bench ../tests/fixtures/raw/canon-eos-m50.cr3
+
+      - name: Build the xcframework and the Swift package
+        working-directory: native/apple
+        run: |
+          ./build.sh
+          swift build -c release
+
+      - name: Swift → Rust check
+        working-directory: native/apple
+        run: swift run -c release PhotoPocCheck ../../tests/fixtures/raw/canon-eos-m50.cr3
