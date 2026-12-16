@@ -29,7 +29,10 @@ const message = (text: string, stop_reason = "end_turn") => ({
   usage: { input_tokens: 1, output_tokens: 1 },
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("cloud AI settings", () => {
   it("is ready only with a saved key and an agreement", () => {
@@ -86,6 +89,13 @@ describe("requesting suggestions", () => {
     const requests = stubFetch(200, message("{}"));
     await expect(requestSuggestion("AAAA", { apiKey: "sk-ant-test", consentedAt: null })).rejects.toThrow(CloudAiError);
     await expect(requestSuggestion("AAAA", { apiKey: "", consentedAt: 1 })).rejects.toThrow(CloudAiError);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("sends nothing in the local-only app, even with a key and the agreement", async () => {
+    vi.stubEnv("NEXT_PUBLIC_BUILD_TARGET", "local");
+    const requests = stubFetch(200, message("{}"));
+    await expect(requestSuggestion("AAAA", READY)).rejects.toThrow("cloud AI is not available");
     expect(requests).toHaveLength(0);
   });
 

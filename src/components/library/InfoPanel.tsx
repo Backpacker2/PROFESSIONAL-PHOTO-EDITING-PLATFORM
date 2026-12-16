@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { isLocalBuild } from "@/lib/buildTarget";
 import { cameraName } from "@/modules/catalog";
 import { applyKeywordChange, parseKeywords } from "@/modules/catalog";
 import type { ColorLabel, Photo } from "@/modules/catalog";
@@ -62,9 +63,11 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
               void update(targets, (p) => ({ metadata: { ...p.metadata, keywords: applyKeywordChange(p.metadata.keywords ?? [], added, removed) } }))
             }
           />
-          <button type="button" className="text-accent hover:underline" onClick={() => setSuggesting(true)}>
-            Suggest title, caption and keywords (cloud AI)…
-          </button>
+          {!isLocalBuild() && (
+            <button type="button" className="text-accent hover:underline" onClick={() => setSuggesting(true)}>
+              Suggest title, caption and keywords (cloud AI)…
+            </button>
+          )}
           {suggesting && <CloudSuggestDialog key={photo.id} photo={photo} onClose={() => setSuggesting(false)} />}
         </div>
       </Section>

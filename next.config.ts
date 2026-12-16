@@ -16,6 +16,20 @@ import type { NextConfig } from "next";
  * in a page.
  */
 const isDev = process.env.NODE_ENV === "development";
+
+/**
+ * Build targets:
+ * - "web" (default): the hosted web app, with the optional cloud features (Supabase sync, Stripe
+ *   billing routes, cloud AI) and the security headers below.
+ * - "local": the installable app (Tauri, src-tauri). A static export without any cloud feature:
+ *   the server-only routes (`*.web.ts` in src/app: the billing routes) are left out,
+ *   the client sees NEXT_PUBLIC_BUILD_TARGET=local (src/lib/buildTarget.ts), and the Content
+ *   Security Policy is set by src-tauri/tauri.conf.json instead (static files carry no headers).
+ *   Selected with BUILD_TARGET=local, or automatically when the Tauri CLI runs the build (it sets
+ *   TAURI_ENV_PLATFORM for its beforeDevCommand/beforeBuildCommand).
+ */
+const buildTarget = process.env.BUILD_TARGET === "local" || process.env.TAURI_ENV_PLATFORM ? "local" : "web";
+const webOnlyPages = ["web.tsx", "web.ts"];
 const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin : null;
 
 const policy = (evalAllowed: boolean) =>
@@ -42,10 +56,28 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
 ];
 
+const securityHeaderRoutes: NextConfig["headers"] = async () => [
+  { source: "/((?!vendor/libraw/worker\\.js$).*)", headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders] },
+  // Next.js matches paths without regard to case, so /VENDOR/LIBRAW/WORKER.JS (a 404 page) would
+  // match too: a page opened as a document never gets the exception. The answer depends on
+  // Sec-Fetch-Dest, so caches must keep the two apart (Vary).
+  {
+    source: "/vendor/libraw/worker.js",
+    missing: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
+    headers: [{ key: "Content-Security-Policy", value: policy(true) }, { key: "Vary", value: "Sec-Fetch-Dest" }, ...securityHeaders],
+  },
+  {
+    source: "/vendor/libraw/worker.js",
+    has: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
+    headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, { key: "Vary", value: "Sec-Fetch-Dest" }, ...securityHeaders],
+  },
+];
+
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  env: { NEXT_PUBLIC_BUILD_TARGET: buildTarget },
+  pageExtensions: buildTarget === "local" ? ["tsx", "ts"] : [...webOnlyPages, "tsx", "ts"],
+  // Cache Components and Partial Prefetching are not supported by static exports.
+  ...(buildTarget === "local" ? { output: "export" } : { cacheComponents: true, partialPrefetching: true }),
   turbopack: {
     rules: {
       "*.css": {
@@ -54,24 +86,8 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  async headers() {
-    return [
-      { source: "/((?!vendor/libraw/worker\\.js$).*)", headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, ...securityHeaders] },
-      // Next.js matches paths without regard to case, so /VENDOR/LIBRAW/WORKER.JS (a 404 page) would
-      // match too: a page opened as a document never gets the exception. The answer depends on
-      // Sec-Fetch-Dest, so caches must keep the two apart (Vary).
-      {
-        source: "/vendor/libraw/worker.js",
-        missing: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
-        headers: [{ key: "Content-Security-Policy", value: policy(true) }, { key: "Vary", value: "Sec-Fetch-Dest" }, ...securityHeaders],
-      },
-      {
-        source: "/vendor/libraw/worker.js",
-        has: [{ type: "header", key: "sec-fetch-dest", value: "document" }],
-        headers: [{ key: "Content-Security-Policy", value: policy(isDev) }, { key: "Vary", value: "Sec-Fetch-Dest" }, ...securityHeaders],
-      },
-    ];
-  },
+  // A static export has no server to send headers (Next.js warns when they are configured).
+  ...(buildTarget === "web" && { headers: securityHeaderRoutes }),
 };
 
 export default nextConfig;
