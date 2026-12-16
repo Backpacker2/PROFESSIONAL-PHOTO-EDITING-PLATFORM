@@ -210,6 +210,28 @@ pub fn rgb_to_hsv(r: f64, g: f64, b: f64) -> Vec3 {
     [h, s, max]
 }
 
+/// HSV → RGB, h in degrees (any value, wrapped into 0..360).
+pub fn hsv_to_rgb(h: f64, s: f64, v: f64) -> Vec3 {
+    let hh = (((h % 360.0) + 360.0) % 360.0) / 60.0;
+    let c = v * s;
+    let x = c * (1.0 - ((hh % 2.0) - 1.0).abs());
+    let m = v - c;
+    let rgb = if hh < 1.0 {
+        [c, x, 0.0]
+    } else if hh < 2.0 {
+        [x, c, 0.0]
+    } else if hh < 3.0 {
+        [0.0, c, x]
+    } else if hh < 4.0 {
+        [0.0, x, c]
+    } else if hh < 5.0 {
+        [x, 0.0, c]
+    } else {
+        [c, 0.0, x]
+    };
+    [rgb[0] + m, rgb[1] + m, rgb[2] + m]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +240,17 @@ mod tests {
     fn transfer_curve_round_trips() {
         for v in [-0.5, 0.0, 0.002, 0.18, 0.5, 1.0, 2.5] {
             assert!((decode(encode(v)) - v).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn hsv_round_trips() {
+        for rgb in [[0.8, 0.2, 0.1], [0.1, 0.9, 0.4], [0.3, 0.2, 0.7], [0.5, 0.5, 0.5]] {
+            let [h, s, v] = rgb_to_hsv(rgb[0], rgb[1], rgb[2]);
+            let back = hsv_to_rgb(h, s, v);
+            for c in 0..3 {
+                assert!((back[c] - rgb[c]).abs() < 1e-12, "{rgb:?} -> {back:?}");
+            }
         }
     }
 
