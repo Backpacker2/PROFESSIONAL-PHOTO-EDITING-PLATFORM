@@ -121,6 +121,9 @@ test("mobile: a workflow is opened from the library and run, its manual step don
   await page.getByTestId("tab-info").tap();
   await runner.getByTestId("workflow-continue").tap();
   await expect(runner).toHaveAttribute("data-status", "done");
+  // On the phone the panel is one line; the log is in its details.
+  await expect(runner.getByTestId("workflow-log")).toHaveCount(0);
+  await runner.getByRole("button", { name: "Show workflow details" }).tap();
   await expect(runner.getByTestId("workflow-log")).toContainText("1 photo of 2 kept");
   await expect(runner.getByTestId("workflow-log")).toContainText("1 photo added to “Selects”");
   await runner.getByRole("button", { name: "Close" }).tap();
@@ -188,6 +191,35 @@ test.describe("phone on its side", () => {
     // The photo gets the whole width between the bars.
     const viewport = (await page.getByTestId("viewport").boundingBox())!;
     expect(viewport.width).toBeCloseTo(863, 0);
+  });
+
+  test("mobile: with the notch on the left, no control or text sits under it", async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, bottom: 21, left: 59, right: 0 } });
+    await openApp(page);
+    // The on-screen keyboard overlays the page, so focusing a field cannot switch the layout.
+    await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /interactive-widget=resizes-visual/);
+    await importFiles(page, [JPEG_A], page.getByTestId("tab-import"));
+    await page.getByRole("button", { name: "Workflows" }).tap();
+    const dialog = page.getByRole("dialog", { name: "Workflows" });
+    await dialog.getByRole("button", { name: "Quick cull" }).tap();
+    await dialog.getByTestId("run-workflow").tap();
+    await expect(page.getByTestId("workflow-runner")).toHaveAttribute("data-status", "waiting");
+    await page.locator("[data-photo-id]").first().tap();
+    await page.getByTestId("tab-edit").tap();
+    await expect(page.getByTestId("develop-canvas")).toBeVisible({ timeout: 60_000 });
+    // The running workflow takes one line, so the photo keeps most of the short screen.
+    expect((await page.getByTestId("workflow-runner").boundingBox())!.height).toBeLessThanOrEqual(56);
+    expect((await page.getByTestId("viewport").boundingBox())!.height).toBeGreaterThan(120);
+    const under = await page.evaluate(() => {
+      const out: string[] = [];
+      for (const el of document.querySelectorAll('[data-testid="mobile-shell"] button, [data-testid="workflow-runner"] p, [data-testid="workflow-runner"] span')) {
+        const r = el.getBoundingClientRect();
+        if (r.width && r.left < 59) out.push(`${el.getAttribute("aria-label") ?? el.textContent?.trim().slice(0, 30)} at ${Math.round(r.left)}`);
+      }
+      return out;
+    });
+    expect(under).toEqual([]);
   });
 });
 

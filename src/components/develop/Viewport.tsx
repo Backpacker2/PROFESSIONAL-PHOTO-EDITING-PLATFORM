@@ -563,7 +563,7 @@ export function Viewport({ onSwipe }: { onSwipe?: (direction: -1 | 1) => void } 
           </span>
         )}
       </div>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-t border-line bg-panel px-2 text-xs text-dim pointer-coarse:h-12">
+      <div className="flex h-9 shrink-0 items-center gap-1 border-t border-line bg-panel pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] text-xs text-dim pointer-coarse:h-12">
         <IconButton icon="beforeAfter" label="Before / after (\\)" active={showBefore} onClick={() => setShowBefore(!showBefore)} />
         <IconButton icon="splitView" label="Split before / after (Y)" active={splitView} onClick={() => setSplitView(!splitView)} />
         <span className="mx-1 h-4 w-px bg-line" />
