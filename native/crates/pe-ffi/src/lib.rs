@@ -160,11 +160,12 @@ impl Editor {
     /// Develops the preview with these slider values.
     pub fn render(&self, adjustments: Adjustments) -> Result<RenderedFrame, EditorError> {
         let start = Instant::now();
-        let st = self.state.lock().unwrap();
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
         let preview = st.preview.as_ref().ok_or(EditorError::NoPhoto)?;
         let params = build_render_params(&adjustments.to_settings(), &st.context);
         let gpu_ready = st.gpu.is_some() && st.gpu_error.is_none();
-        if let (true, Some(gpu)) = (gpu_ready, st.gpu.as_ref()) {
+        if let (true, Some(gpu)) = (gpu_ready, st.gpu.as_mut()) {
             let out = gpu.render(&params, ColorSpace::Srgb, false).map_err(|e| EditorError::Render { message: e.to_string() })?;
             return Ok(RenderedFrame {
                 width: out.width,

@@ -22,7 +22,8 @@ pub struct RenderContext {
     /// Size of the rendered source image (may be a downscaled preview).
     pub src_width: u32,
     pub src_height: u32,
-    /// Size of the full-resolution original; pixel sizes (grain) are defined at this size.
+    /// Size of the full-resolution original; pixel sizes (grain, blur radii) are defined at this
+    /// size.
     pub full_width: u32,
     pub full_height: u32,
 }
@@ -51,8 +52,26 @@ pub struct RenderParams {
 
     /// White balance, exposure and calibration in one matrix.
     pub linear_matrix: Mat3,
+    /// Noise reduction (encoded space): strengths 0..1, edge-stopping sigmas, the colour
+    /// filter's spatial reach relative to the radius, and the window radius in pixels.
+    pub nr_luma: f64,
+    pub nr_luma_sigma: f64,
+    pub nr_color: f64,
+    pub nr_color_sigma: f64,
+    pub nr_color_spread: f64,
+    pub nr_radius: u32,
+
+    /// -1..1: positive removes haze (dark channel prior), negative adds it.
+    pub dehaze: f64,
+
     /// 4 × LUT_SIZE tone table, see tone_lut.rs.
     pub tone_lut: Vec<f32>,
+
+    /// Local contrast, -1..1, and the blur sigmas (rendered pixels) it compares against.
+    pub clarity: f64,
+    pub texture: f64,
+    pub clarity_sigma: f64,
+    pub texture_sigma: f64,
 
     pub saturation: f64,
     pub vibrance: f64,
@@ -75,6 +94,13 @@ pub struct RenderParams {
     pub grade_width: f64,
     pub grade_active: bool,
     pub shadow_tint: f64,
+
+    /// Unsharp mask on luma: strength, blur sigma (rendered pixels), halo control 0..1 and
+    /// edge masking 0..1.
+    pub sharpen_amount: f64,
+    pub sharpen_sigma: f64,
+    pub sharpen_detail: f64,
+    pub sharpen_masking: f64,
 
     pub vignette_amount: f64,
     pub vignette_midpoint: f64,
@@ -124,6 +150,7 @@ fn grade_params(wheel: &GradeWheel, strength: f64) -> GradeParams {
 pub fn build_render_params(settings: &DevelopSettings, ctx: &RenderContext) -> RenderParams {
     let (s, base_contrast) = resolve_effective_settings(settings, ctx.is_raw);
     let scale = (ctx.src_width as f64 / ctx.full_width.max(1) as f64).min(1.0);
+    let min_full = ctx.full_width.min(ctx.full_height) as f64;
 
     let gains = white_balance_gains(s.white_balance.temperature, s.white_balance.tint);
     let exposure = 2f64.powf(s.light.exposure + if ctx.is_raw { ctx.baseline_exposure } else { 0.0 });
@@ -139,14 +166,32 @@ pub fn build_render_params(settings: &DevelopSettings, ctx: &RenderContext) -> R
 
     let g = &s.color_grading;
     let grade_active = [&g.shadows, &g.midtones, &g.highlights, &g.global].iter().any(|w| w.saturation > 0.0 || w.luminance != 0.0);
-    let vignette = &s.effects.vignette;
-    let grain = &s.effects.grain;
+    let fx = &s.effects;
+    let vignette = &fx.vignette;
+    let grain = &fx.grain;
+    let nr = &s.detail.noise_reduction;
+    let sharpening = &s.detail.sharpening;
 
     RenderParams {
         out_width: ctx.src_width.max(1),
         out_height: ctx.src_height.max(1),
         linear_matrix,
+
+        nr_luma: nr.luminance / 100.0,
+        nr_luma_sigma: 0.01 + (nr.luminance / 100.0) * 0.1 * (1.2 - nr.luminance_detail / 100.0) * (1.0 - nr.luminance_contrast / 250.0),
+        nr_color: nr.color / 100.0,
+        nr_color_sigma: 0.02 + (nr.color / 100.0) * 0.25 * (1.2 - nr.color_detail / 100.0),
+        nr_color_spread: 0.3 + (nr.color_smoothness / 100.0) * 0.6,
+        nr_radius: ((1.0 + (nr.luminance.max(nr.color) / 100.0) * 3.0) * scale.max(0.5)).round().clamp(1.0, 4.0) as u32,
+
+        dehaze: fx.dehaze / 100.0,
+
         tone_lut: build_tone_lut(&s.light, &s.tone_curve, base_contrast),
+
+        clarity: fx.clarity / 100.0,
+        texture: fx.texture / 100.0,
+        clarity_sigma: (min_full * scale * 0.012).max(1.0),
+        texture_sigma: (min_full * scale * 0.0025).max(1.0),
 
         saturation: s.color.saturation / 100.0,
         vibrance: s.color.vibrance / 100.0,
@@ -165,6 +210,11 @@ pub fn build_render_params(settings: &DevelopSettings, ctx: &RenderContext) -> R
         grade_width: 0.12 + (g.blending / 100.0) * 0.38,
         grade_active,
         shadow_tint: s.calibration.shadow_tint / 100.0,
+
+        sharpen_amount: (sharpening.amount / 100.0) * 1.2,
+        sharpen_sigma: (sharpening.radius * scale).max(0.3),
+        sharpen_detail: sharpening.detail / 100.0,
+        sharpen_masking: sharpening.masking / 100.0,
 
         vignette_amount: vignette.amount / 100.0,
         vignette_midpoint: vignette.midpoint / 100.0,

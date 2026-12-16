@@ -1,0 +1,116 @@
+//! Pass structure shared by the CPU and GPU renderers (the order of `renderCpu` in
+//! `src/modules/develop/pipeline/cpuRenderer.ts`).
+//!
+//! The per-pixel stages run back to back in one pass where possible. A blur-based pass needs the
+//! whole image of the stage before it, so it splits the stages into segments:
+//!
+//! ```text
+//! linear ─┬─ noise reduction, dehaze dark channel ─┬─ tone ─┬─ clarity/texture blur ─┬─ colour ─┬─ sharpening blur ─┬─ final
+//! ```
+//!
+//! With none of those settings in use, the whole pipeline is a single pass.
+
+use crate::params::RenderParams;
+
+/// The per-pixel stages, in pipeline order. The values are the stage numbers of the shaders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Stage {
+    /// White balance, exposure, calibration (linear → encoded).
+    Linear = 0,
+    /// Dehaze and the tone LUT.
+    Tone = 1,
+    /// Clarity, texture and the colour adjustments.
+    Color = 2,
+    /// Sharpening, vignette and grain.
+    Final = 3,
+}
+
+impl Stage {
+    pub const ALL: [Stage; 4] = [Stage::Linear, Stage::Tone, Stage::Color, Stage::Final];
+}
+
+/// A run of consecutive stages rendered in one pass, `first..=last`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub first: Stage,
+    pub last: Stage,
+}
+
+impl Segment {
+    #[inline]
+    pub fn contains(self, stage: Stage) -> bool {
+        self.first <= stage && stage <= self.last
+    }
+}
+
+impl RenderParams {
+    pub fn noise_reduction_active(&self) -> bool {
+        self.nr_luma > 0.0 || self.nr_color > 0.0
+    }
+
+    /// Positive dehaze needs the dark channel of the image; negative dehaze only the atmosphere.
+    pub fn dark_channel_needed(&self) -> bool {
+        self.dehaze > 0.0
+    }
+
+    pub fn sharpening_active(&self) -> bool {
+        self.sharpen_amount > 0.0
+    }
+
+    /// Whether the image must be complete (a pass boundary) before `stage` runs.
+    fn needs_whole_image_before(&self, stage: Stage) -> bool {
+        match stage {
+            Stage::Linear => false,
+            Stage::Tone => self.noise_reduction_active() || self.dark_channel_needed(),
+            Stage::Color => self.clarity != 0.0 || self.texture != 0.0,
+            Stage::Final => self.sharpening_active(),
+        }
+    }
+
+    /// The stage segments of a render, in order; they cover every stage exactly once.
+    pub fn segments(&self) -> Vec<Segment> {
+        let mut out: Vec<Segment> = Vec::new();
+        for stage in Stage::ALL {
+            match out.last_mut() {
+                Some(seg) if !self.needs_whole_image_before(stage) => seg.last = stage,
+                _ => out.push(Segment { first: stage, last: stage }),
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::params::{build_render_params, RenderContext};
+    use crate::settings::DevelopSettings;
+
+    use super::*;
+
+    fn segments(edit: impl FnOnce(&mut DevelopSettings)) -> Vec<(Stage, Stage)> {
+        let mut s = DevelopSettings::default();
+        edit(&mut s);
+        build_render_params(&s, &RenderContext::new(false, 64, 48)).segments().iter().map(|seg| (seg.first, seg.last)).collect()
+    }
+
+    #[test]
+    fn blur_passes_split_the_stages() {
+        use Stage::*;
+        assert_eq!(segments(|_| {}), [(Linear, Final)]);
+        // Negative dehaze needs no dark channel.
+        assert_eq!(segments(|s| s.effects.dehaze = -50.0), [(Linear, Final)]);
+        assert_eq!(segments(|s| s.effects.dehaze = 50.0), [(Linear, Linear), (Tone, Final)]);
+        assert_eq!(segments(|s| s.detail.noise_reduction.color = 10.0), [(Linear, Linear), (Tone, Final)]);
+        assert_eq!(segments(|s| s.effects.texture = -10.0), [(Linear, Tone), (Color, Final)]);
+        assert_eq!(segments(|s| s.detail.sharpening.amount = 40.0), [(Linear, Color), (Final, Final)]);
+        assert_eq!(
+            segments(|s| {
+                s.effects.clarity = 20.0;
+                s.detail.noise_reduction.luminance = 20.0;
+                s.detail.sharpening.amount = 40.0;
+            }),
+            [(Linear, Linear), (Tone, Tone), (Color, Color), (Final, Final)]
+        );
+    }
+}

@@ -10,10 +10,12 @@ import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 import { conversionMatrix } from "@/modules/develop/color";
 import { buildRenderParams } from "@/modules/develop/pipeline/params";
-import { outputTransform, renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
-import { createImage, type FloatImage } from "@/modules/develop/pipeline/image";
+import { darkChannel, estimateAtmosphere, outputTransform, renderCpu } from "@/modules/develop/pipeline/cpuRenderer";
+import { downscaleImage } from "@/modules/develop/pipeline/convert";
+import { blurredLuma } from "@/modules/develop/pipeline/filters";
+import { createImage, type FloatImage, type Plane } from "@/modules/develop/pipeline/image";
 import { newPointColor, type PointColor } from "@/modules/develop/pointColor";
-import { defaultSettings, mergeSettings, type DevelopSettings } from "@/modules/develop/settings";
+import { defaultSettings, defaultSettingsFor, mergeSettings, type DevelopSettings } from "@/modules/develop/settings";
 
 const WIDTH = 32;
 const HEIGHT = 24;
@@ -37,7 +39,17 @@ function testImage(): FloatImage {
   return img;
 }
 
-const CASES: Array<{ name: string; isRaw: boolean; patch: Parameters<typeof mergeSettings>[1] }> = [
+interface Case {
+  name: string;
+  isRaw: boolean;
+  patch: Parameters<typeof mergeSettings>[1];
+  /** Starts from the web app's RAW defaults (capture sharpening, colour noise reduction). */
+  rawDefaults?: boolean;
+  /** Size of the full-resolution original when the test photo stands for a downscaled preview. */
+  fullSize?: [number, number];
+}
+
+const CASES: Case[] = [
   { name: "default", isRaw: false, patch: {} },
   { name: "exposure_plus", isRaw: false, patch: { light: { exposure: 1.3 } } },
   { name: "exposure_minus", isRaw: false, patch: { light: { exposure: -2 } } },
@@ -176,6 +188,59 @@ const CASES: Array<{ name: string; isRaw: boolean; patch: Parameters<typeof merg
       effects: { vignette: { amount: -35, midpoint: 40, feather: 70 }, grain: { amount: 30, size: 40, roughness: 60 } },
     },
   },
+
+  // Noise reduction: luminance and colour, each with its detail/contrast/smoothness sliders.
+  { name: "nr_luminance", isRaw: false, patch: { detail: { noiseReduction: { luminance: 80, luminanceDetail: 20, luminanceContrast: 60 } } } },
+  { name: "nr_luminance_detail", isRaw: false, patch: { detail: { noiseReduction: { luminance: 100, luminanceDetail: 100, luminanceContrast: 0 } } } },
+  { name: "nr_color", isRaw: false, patch: { detail: { noiseReduction: { color: 100, colorDetail: 0, colorSmoothness: 100 } } } },
+  { name: "nr_color_low", isRaw: false, patch: { detail: { noiseReduction: { color: 40, colorDetail: 100, colorSmoothness: 0 } } } },
+  // Dehaze: positive (dark channel), its maximum, negative (adds haze, no dark channel). The test
+  // photo's highlights reach 2.5, so only a darker exposure gives an atmosphere below the 1 clamp.
+  { name: "dehaze_plus", isRaw: false, patch: { effects: { dehaze: 60 } } },
+  { name: "dehaze_max", isRaw: true, patch: { effects: { dehaze: 100 }, light: { exposure: -2 } } },
+  { name: "dehaze_minus", isRaw: false, patch: { effects: { dehaze: -70 }, light: { exposure: -1.6 }, whiteBalance: { temperature: 40 } } },
+  // Clarity (midtone local contrast) and texture (fine detail), both directions.
+  { name: "clarity_plus", isRaw: false, patch: { effects: { clarity: 80 } } },
+  { name: "clarity_minus", isRaw: false, patch: { effects: { clarity: -100 } } },
+  { name: "texture_plus", isRaw: false, patch: { effects: { texture: 100 } } },
+  { name: "texture_minus", isRaw: false, patch: { effects: { texture: -60 } } },
+  { name: "clarity_texture_bw", isRaw: false, patch: { effects: { clarity: 50, texture: -40 }, blackAndWhite: { enabled: true } } },
+  // Sharpening: amount/radius/detail ends and edge masking.
+  { name: "sharpen_max", isRaw: false, patch: { detail: { sharpening: { amount: 150, radius: 1, detail: 25 } } } },
+  { name: "sharpen_wide_detail", isRaw: false, patch: { detail: { sharpening: { amount: 80, radius: 3, detail: 100 } } } },
+  { name: "sharpen_masking", isRaw: false, patch: { detail: { sharpening: { amount: 120, radius: 0.5, detail: 0, masking: 40 } } } },
+  // The web app's RAW defaults: capture sharpening 40 and colour noise reduction 25.
+  { name: "raw_capture_defaults", isRaw: true, rawDefaults: true, patch: {} },
+  // A preview of a 2× larger original: radii (noise reduction, sharpening, clarity) scale down.
+  {
+    name: "preview_scaled_detail",
+    isRaw: true,
+    fullSize: [WIDTH * 2, HEIGHT * 2],
+    patch: {
+      effects: { clarity: 60, texture: 40 },
+      detail: { sharpening: { amount: 100, radius: 2.5, masking: 20 }, noiseReduction: { luminance: 60, color: 60 } },
+    },
+  },
+  {
+    name: "every_blur_pass",
+    isRaw: true,
+    patch: {
+      profile: "vivid",
+      light: { exposure: 0.2, contrast: 10, shadows: 20 },
+      colorMixer: { blue: hsl(-20, 30, -10) },
+      effects: {
+        clarity: 35,
+        texture: 25,
+        dehaze: 30,
+        vignette: { amount: -30 },
+        grain: { amount: 20 },
+      },
+      detail: {
+        sharpening: { amount: 70, radius: 1.4, detail: 40, masking: 15 },
+        noiseReduction: { luminance: 30, luminanceDetail: 60, luminanceContrast: 20, color: 50, colorDetail: 40, colorSmoothness: 70 },
+      },
+    },
+  },
 ];
 
 function hsl(hue: number, saturation: number, luminance: number) {
@@ -197,22 +262,63 @@ function compact(data: Float32Array): number[] {
     .map((v) => Number(v.toPrecision(9)));
 }
 
+/** Plane values at Float32Array precision. */
+function planeValues(plane: Plane): number[] {
+  return Array.from(plane.data).map((v) => Number(v.toPrecision(9)));
+}
+
+/**
+ * A larger image made of shuffled test-photo pixels (pure integer indexing, so the Rust test
+ * builds the same image). Large enough for the reduced-resolution paths of the blur filters
+ * (downsample factor > 1), which the full renders of the small test photo never reach.
+ */
+const FILTER_WIDTH = 130;
+const FILTER_HEIGHT = 100;
+
+function filterImage(source: FloatImage): FloatImage {
+  const img = createImage(FILTER_WIDTH, FILTER_HEIGHT);
+  for (let y = 0; y < FILTER_HEIGHT; y++) {
+    for (let x = 0; x < FILTER_WIDTH; x++) {
+      const sx = (x * 5 + y) % WIDTH;
+      const sy = (y * 7) % HEIGHT;
+      img.data.set(source.data.subarray((sy * WIDTH + sx) * 4, (sy * WIDTH + sx) * 4 + 4), (y * FILTER_WIDTH + x) * 4);
+    }
+  }
+  return img;
+}
+
+/** The blur building blocks on their own: blurred luma, dark channel, atmosphere, stats proxy. */
+function filterGolden(source: FloatImage) {
+  const img = filterImage(source);
+  const blurred = [3, 12, 30].map((sigma) => {
+    const { plane, factor } = blurredLuma(img, sigma);
+    return { sigma, factor, width: plane.width, height: plane.height, plane: planeValues(plane) };
+  });
+  const atmosphere: [number, number, number] = [0.9, 0.8, 0.7];
+  const dark = darkChannel(img, atmosphere);
+  const matrix: [number, number, number, number, number, number, number, number, number] = [0.36, 0.03, -0.015, 0.006, 0.27, 0.009, -0.03, 0.015, 0.42];
+  const proxy = downscaleImage(img, 64);
+  return {
+    width: FILTER_WIDTH,
+    height: FILTER_HEIGHT,
+    blurredLuma: blurred,
+    darkChannel: { atmosphere, factor: dark.factor, width: dark.plane.width, height: dark.plane.height, plane: planeValues(dark.plane) },
+    atmosphere: { matrix, result: estimateAtmosphere(img, matrix) },
+    proxy: { maxSize: 64, width: proxy.width, height: proxy.height, rgb: compact(proxy.data) },
+  };
+}
+
 test("write golden data", () => {
   const source = testImage();
   const toSrgb = conversionMatrix("rec2020", "srgb");
-  const cases = CASES.map(({ name, isRaw, patch }) => {
-    const settings: DevelopSettings = mergeSettings(defaultSettings(), patch);
-    const params = buildRenderParams(settings, {
-      isRaw,
-      srcWidth: WIDTH,
-      srcHeight: HEIGHT,
-      fullWidth: WIDTH,
-      fullHeight: HEIGHT,
-    });
+  const cases = CASES.map(({ name, isRaw, patch, rawDefaults, fullSize }) => {
+    const settings: DevelopSettings = mergeSettings(rawDefaults ? defaultSettingsFor(true) : defaultSettings(), patch);
+    const [fullWidth, fullHeight] = fullSize ?? [WIDTH, HEIGHT];
+    const params = buildRenderParams(settings, { isRaw, srcWidth: WIDTH, srcHeight: HEIGHT, fullWidth, fullHeight });
     const encoded = renderCpu({ source, params });
     const srgb = outputTransform(encoded, toSrgb);
     const rgb = (img: FloatImage) => compact(img.data);
-    return { name, isRaw, settings, encoded: rgb(encoded), srgb: rgb(srgb) };
+    return { name, isRaw, fullWidth, fullHeight, settings, encoded: rgb(encoded), srgb: rgb(srgb) };
   });
   const out = {
     note: "Generated by native/golden/develop.golden.ts from the TypeScript CPU reference renderer. Do not edit.",
@@ -220,6 +326,7 @@ test("write golden data", () => {
     height: HEIGHT,
     input: compact(source.data),
     cases,
+    filters: filterGolden(source),
   };
   const path = fileURLToPath(new URL("../crates/pe-develop/tests/golden/develop.json", import.meta.url));
   writeFileSync(path, JSON.stringify(out));

@@ -54,8 +54,26 @@ fn add_grade(rgb: vec3<f32>, g: vec4<f32>, w: f32) -> vec3<f32> {
     return rgb + (g.xyz + vec3<f32>(g.w)) * w;
 }
 
-fn color_stage(input: vec3<f32>) -> vec3<f32> {
+// Clarity and texture: local contrast on luminance only.
+fn local_contrast(rgb: vec3<f32>, pixel: vec2<u32>) -> vec3<f32> {
+    let clarity = params.local.z;
+    let texture = params.local.w;
+    let px = vec2<f32>(pixel);
+    var clarity_blur = 0.0;
+    var texture_blur = 0.0;
+    if (clarity != 0.0) { clarity_blur = plane_at(params.clarity_plane, px.x, px.y); }
+    if (texture != 0.0) { texture_blur = plane_at(params.texture_plane, px.x, px.y); }
+    let y = luma(rgb);
+    // Clarity acts on the midtones.
+    let mid = 1.0 - (2.0 * y - 1.0) * (2.0 * y - 1.0);
+    let y2 = max(0.0, y + clarity * (y - clarity_blur) * 1.5 * mid + texture * (y - texture_blur) * 1.2);
+    if (y > 1e-4) { return rgb * (y2 / y); }
+    return vec3<f32>(y2);
+}
+
+fn color_stage(input: vec3<f32>, pixel: vec2<u32>) -> vec3<f32> {
     var rgb = input;
+    if (params.local.z != 0.0 || params.local.w != 0.0) { rgb = local_contrast(rgb, pixel); }
     let saturation = params.color.x;
     let vibrance = params.color.y;
     // HSV and band weights are only needed by the mixer, B&W and vibrance/saturation.
