@@ -1,43 +1,26 @@
-//! CPU reference renderer: the specification the GPU renderer must match. Port of the stages of
-//! `src/modules/develop/pipeline/cpuRenderer.ts` and `pixelOps.ts` that the supported settings
-//! use: linear stage (white balance, exposure), tone LUT, vibrance/saturation, final clamp and
-//! the output transform.
+//! CPU reference renderer: the specification the GPU renderer must match. Port of the per-pixel
+//! stages of `src/modules/develop/pipeline/cpuRenderer.ts` and `pixelOps.ts`: linear stage
+//! (white balance, exposure, calibration), tone LUT, colour stage, final stage (vignette, grain)
+//! and the output transform. Stages that need blur passes (dehaze, clarity, texture, noise
+//! reduction, sharpening) are not ported yet.
 //!
 //! Like the TypeScript renderer, every stage stores its result as f32 (the TS pipeline keeps
 //! images in Float32Arrays between passes), so both give the same values.
 
-use crate::color::{conversion_matrix, decode, encode, luma, rgb_to_hsv, ColorSpace, Mat3};
+mod color_stage;
+mod final_stage;
+mod noise;
+mod point_color;
+
+pub use color_stage::color_stage;
+pub use final_stage::final_stage;
+
+use crate::color::{conversion_matrix, decode, encode, ColorSpace, Mat3};
 use crate::params::RenderParams;
 use crate::tone_lut::{sample_lut, MASTER_DOMAIN};
-use crate::LinearImage;
+use crate::{f32r, LinearImage};
 
-/// Hue centres of the eight colour bands, in degrees.
-pub const BAND_HUES: [f64; 8] = [0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0];
-
-/// Weights of the eight colour bands for a hue (degrees); they always sum to 1.
-pub fn band_weights(hue: f64) -> [f64; 8] {
-    let mut out = [0.0; 8];
-    let n = BAND_HUES.len();
-    for i in 0..n {
-        let a = BAND_HUES[i];
-        let b = if i + 1 < n { BAND_HUES[i + 1] } else { 360.0 };
-        if hue >= a && hue < b {
-            let t = (hue - a) / (b - a);
-            out[i] = 1.0 - t;
-            out[(i + 1) % n] += t;
-            return out;
-        }
-    }
-    out[0] = 1.0;
-    out
-}
-
-#[inline]
-fn f32r(v: f64) -> f64 {
-    v as f32 as f64
-}
-
-/// Stage A: linear working RGB → white balance, exposure → encoded.
+/// Stage A: linear working RGB → white balance, exposure, calibration → encoded.
 #[inline]
 pub fn linear_stage(rgb: [f64; 3], m: &Mat3) -> [f64; 3] {
     let r = m[0] * rgb[0] + m[1] * rgb[1] + m[2] * rgb[2];
@@ -53,27 +36,6 @@ pub fn tone_stage(c: [f64; 3], lut: &[f32]) -> [f64; 3] {
     [sample_lut(lut, 1, t[0], 1.0), sample_lut(lut, 2, t[1], 1.0), sample_lut(lut, 3, t[2], 1.0)]
 }
 
-/// Stage Colour, vibrance and saturation part; ends with the 0..1 clamp of colorStage.
-#[inline]
-pub fn color_stage(input: [f64; 3], p: &RenderParams) -> [f64; 3] {
-    let mut rgb = input;
-    if p.saturation != 0.0 || p.vibrance != 0.0 {
-        let [h, _, _] = rgb_to_hsv(rgb[0], rgb[1], rgb[2]);
-        let w = band_weights(h);
-        let y = luma(rgb[0], rgb[1], rgb[2]);
-        let sat = rgb[0].max(rgb[1]).max(rgb[2]) - rgb[0].min(rgb[1]).min(rgb[2]);
-        let skin = w[1] + w[0] * 0.5;
-        let vib = if p.vibrance > 0.0 {
-            p.vibrance * (1.0 - sat.min(1.0)) * (1.0 - 0.5 * skin)
-        } else {
-            p.vibrance * (1.0 - 0.5 * sat.min(1.0))
-        };
-        let k = ((1.0 + p.saturation) * (1.0 + vib)).max(0.0);
-        rgb = [y + (rgb[0] - y) * k, y + (rgb[1] - y) * k, y + (rgb[2] - y) * k];
-    }
-    [rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0)]
-}
-
 /// Encoded working value → encoded output space value (clamped 0..1).
 #[inline]
 pub fn output_stage(e: [f64; 3], to_output: &Mat3) -> [f64; 3] {
@@ -86,15 +48,15 @@ pub fn output_stage(e: [f64; 3], to_output: &Mat3) -> [f64; 3] {
     ]
 }
 
-/// One pixel through the whole supported pipeline: (encoded working, encoded output).
+/// Output pixel (x, y) through the whole supported pipeline: (encoded working, encoded output).
 #[inline]
-pub fn render_pixel(lin: [f64; 3], p: &RenderParams, to_output: &Mat3) -> ([f32; 3], [f32; 3]) {
+pub fn render_pixel(lin: [f64; 3], x: u32, y: u32, p: &RenderParams, to_output: &Mat3) -> ([f32; 3], [f32; 3]) {
     let a = linear_stage(lin, &p.linear_matrix).map(f32r);
     let t = tone_stage(a, &p.tone_lut).map(f32r);
     let c = color_stage(t, p).map(f32r);
-    // finalStage (sharpening, vignette, grain: not ported) only clamps here, which is a no-op.
-    let o = output_stage(c, to_output);
-    (c.map(|v| v as f32), o.map(|v| v as f32))
+    let f = final_stage(c, x, y, p).map(f32r);
+    let o = output_stage(f, to_output);
+    (f.map(|v| v as f32), o.map(|v| v as f32))
 }
 
 /// Result of a CPU render: encoded working-space RGB and encoded output-space RGB (3 floats
@@ -107,7 +69,9 @@ pub struct CpuOutput {
 }
 
 /// Renders the supported pipeline on the CPU, one thread per available core.
+/// Crop is not ported yet: the output size in `p` must be the source size.
 pub fn render_cpu(src: &LinearImage, p: &RenderParams, output_space: ColorSpace) -> CpuOutput {
+    assert_eq!((p.out_width, p.out_height), (src.width, src.height), "render params were built for another image size");
     let to_output = conversion_matrix(ColorSpace::Rec2020, output_space);
     let n = (src.width * src.height) as usize;
     let mut encoded = vec![0f32; n * 3];
@@ -120,9 +84,11 @@ pub fn render_cpu(src: &LinearImage, p: &RenderParams, output_space: ColorSpace)
             scope.spawn(move || {
                 let start = ci * chunk;
                 for j in 0..enc.len() / 3 {
-                    let i = (start + j) * 4;
+                    let pixel = start + j;
+                    let (x, y) = ((pixel % src.width as usize) as u32, (pixel / src.width as usize) as u32);
+                    let i = pixel * 4;
                     let lin = [src.data[i] as f64, src.data[i + 1] as f64, src.data[i + 2] as f64];
-                    let (e, o) = render_pixel(lin, p, to_output);
+                    let (e, o) = render_pixel(lin, x, y, p, to_output);
                     enc[j * 3..j * 3 + 3].copy_from_slice(&e);
                     out[j * 3..j * 3 + 3].copy_from_slice(&o);
                 }

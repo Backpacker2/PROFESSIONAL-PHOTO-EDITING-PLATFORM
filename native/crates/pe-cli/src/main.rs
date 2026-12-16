@@ -95,7 +95,11 @@ fn run(a: Args) -> Result<(), String> {
         image.width,
         image.height
     );
-    let ctx = RenderContext { is_raw: photo.is_raw, baseline_exposure: 0.0 };
+    let ctx = RenderContext {
+        full_width: photo.image.width,
+        full_height: photo.image.height,
+        ..RenderContext::new(photo.is_raw, image.width, image.height)
+    };
 
     if a.command == "bench" {
         return bench(&image, &a, &ctx);

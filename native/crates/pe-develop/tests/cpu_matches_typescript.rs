@@ -16,7 +16,7 @@ fn every_golden_case_matches() {
     let image = golden.image();
     assert!(golden.cases.len() >= 15);
     for case in &golden.cases {
-        let params = build_render_params(&case.settings(), &RenderContext { is_raw: case.is_raw, baseline_exposure: 0.0 });
+        let params = build_render_params(&case.settings(), &RenderContext::new(case.is_raw, golden.width, golden.height));
         let out = render_cpu(&image, &params, ColorSpace::Srgb);
         let (de, ie) = common::max_diff(&out.encoded, &case.encoded);
         let (ds, is) = common::max_diff(&out.output, &case.srgb);

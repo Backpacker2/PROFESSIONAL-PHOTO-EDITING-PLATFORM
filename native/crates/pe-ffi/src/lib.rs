@@ -103,7 +103,8 @@ struct State {
     gpu: Option<GpuRenderer>,
     gpu_error: Option<String>,
     preview: Option<LinearImage>,
-    is_raw: bool,
+    /// Render context of the preview (RAW or not, preview and original size).
+    context: RenderContext,
 }
 
 #[derive(uniffi::Object)]
@@ -120,7 +121,7 @@ impl Editor {
             Ok(g) => (Some(g), None),
             Err(e) => (None, Some(e.to_string())),
         };
-        Arc::new(Editor { state: Mutex::new(State { gpu, gpu_error, preview: None, is_raw: false }) })
+        Arc::new(Editor { state: Mutex::new(State { gpu, gpu_error, preview: None, context: RenderContext::new(false, 1, 1) }) })
     }
 
     /// Opens a photo (RAW, JPEG, PNG, TIFF) and prepares a preview of at most `max_size` pixels
@@ -147,7 +148,11 @@ impl Editor {
             decode_ms: photo.decode_ms,
             renderer,
         };
-        st.is_raw = photo.is_raw;
+        st.context = RenderContext {
+            full_width: photo.image.width,
+            full_height: photo.image.height,
+            ..RenderContext::new(photo.is_raw, preview.width, preview.height)
+        };
         st.preview = Some(preview);
         Ok(summary)
     }
@@ -157,7 +162,7 @@ impl Editor {
         let start = Instant::now();
         let st = self.state.lock().unwrap();
         let preview = st.preview.as_ref().ok_or(EditorError::NoPhoto)?;
-        let params = build_render_params(&adjustments.to_settings(), &RenderContext { is_raw: st.is_raw, baseline_exposure: 0.0 });
+        let params = build_render_params(&adjustments.to_settings(), &st.context);
         let gpu_ready = st.gpu.is_some() && st.gpu_error.is_none();
         if let (true, Some(gpu)) = (gpu_ready, st.gpu.as_ref()) {
             let out = gpu.render(&params, ColorSpace::Srgb, false).map_err(|e| EditorError::Render { message: e.to_string() })?;

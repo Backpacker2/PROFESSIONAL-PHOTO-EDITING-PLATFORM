@@ -2,41 +2,99 @@
 //! `src/modules/develop/pipeline/params.ts` (`buildRenderParams`). Both renderers consume only
 //! [`RenderParams`], so every slider-to-maths decision lives here.
 
-use crate::color::{luma, mul_mat3, white_balance_gains, Mat3, Vec3};
-use crate::settings::DevelopSettings;
+use crate::color::{hsv_to_rgb, luma, mul_mat3, white_balance_gains, Mat3, Vec3};
+use crate::profiles::resolve_effective_settings;
+use crate::settings::{Calibration, DevelopSettings, GradeWheel, PointColor};
 use crate::tone_lut::build_tone_lut;
+use crate::f32r;
 
-#[derive(Clone, Debug, Default)]
+/// At most this many Point Color swatches are rendered (MAX_POINT_COLORS in pointColor.ts).
+pub const MAX_POINT_COLORS: usize = 8;
+/// Maximum hue shift of a colour band at ±100, in degrees.
+const BAND_HUE_REACH: f64 = 30.0;
+
+#[derive(Clone, Debug)]
 pub struct RenderContext {
     /// True for RAW sources (scene-linear data that needs a base tone rendering).
     pub is_raw: bool,
     /// Exposure offset in EV recommended by the RAW file (DNG BaselineExposure etc.).
     pub baseline_exposure: f64,
+    /// Size of the rendered source image (may be a downscaled preview).
+    pub src_width: u32,
+    pub src_height: u32,
+    /// Size of the full-resolution original; pixel sizes (grain) are defined at this size.
+    pub full_width: u32,
+    pub full_height: u32,
+}
+
+impl RenderContext {
+    /// Context for rendering an image at its full resolution.
+    pub fn new(is_raw: bool, width: u32, height: u32) -> Self {
+        RenderContext { is_raw, baseline_exposure: 0.0, src_width: width, src_height: height, full_width: width, full_height: height }
+    }
+}
+
+/// A colour-grading wheel as an additive offset.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GradeParams {
+    /// Colour offset (chroma only, luma ≈ 0).
+    pub tint: Vec3,
+    /// Luminance offset.
+    pub lum: f64,
 }
 
 #[derive(Clone, Debug)]
 pub struct RenderParams {
-    /// White balance and exposure (and calibration, identity for now) in one matrix.
+    /// Output size. Crop is not ported yet, so this is the source size.
+    pub out_width: u32,
+    pub out_height: u32,
+
+    /// White balance, exposure and calibration in one matrix.
     pub linear_matrix: Mat3,
     /// 4 × LUT_SIZE tone table, see tone_lut.rs.
     pub tone_lut: Vec<f32>,
+
     pub saturation: f64,
     pub vibrance: f64,
+    /// Per colour band: hue shift (degrees), saturation and luminance factors. Like the
+    /// TypeScript Float32Arrays they hold f32 values.
+    pub hsl_hue: [f64; 8],
+    pub hsl_sat: [f64; 8],
+    pub hsl_lum: [f64; 8],
+    pub hsl_active: bool,
+    /// Swatches that change something (at most MAX_POINT_COLORS), in order.
+    pub point_colors: Vec<PointColor>,
+    pub bw_enabled: bool,
+    /// Per-band grey mix (f32 values).
+    pub bw_mix: [f64; 8],
+    pub grade_shadows: GradeParams,
+    pub grade_midtones: GradeParams,
+    pub grade_highlights: GradeParams,
+    pub grade_global: GradeParams,
+    pub grade_pivot: f64,
+    pub grade_width: f64,
+    pub grade_active: bool,
+    pub shadow_tint: f64,
+
+    pub vignette_amount: f64,
+    pub vignette_midpoint: f64,
+    pub vignette_roundness: f64,
+    pub vignette_feather: f64,
+    pub vignette_highlights: f64,
+    pub grain_amount: f64,
+    /// Grain cell size in rendered pixels.
+    pub grain_size: f64,
+    pub grain_roughness: f64,
 }
 
-/// Base contrast for RAW data of the Standard profile (profiles.ts). Other profiles are reported
-/// as unsupported by `unsupported_settings`.
-const STANDARD_RAW_CONTRAST: f64 = 25.0;
-
 /// Rotates a colour's chroma around the grey axis and scales it, preserving its luma.
-/// With the calibration sliders at zero this is the identity; kept so the matrix is built the
-/// same way as in TypeScript (bit-for-bit comparable results).
 fn shift_primary(column: Vec3, hue_degrees: f64, sat_factor: f64) -> Vec3 {
     let y = luma(column[0], column[1], column[2]);
     let c = [column[0] - y, column[1] - y, column[2] - y];
-    let t = hue_degrees.to_radians();
+    let t = hue_degrees * std::f64::consts::PI / 180.0;
     let k = 1.0 / 3f64.sqrt();
-    let (sin, cos) = t.sin_cos();
+    let (sin, cos) = (t.sin(), t.cos());
+    // Rodrigues rotation around the unit grey axis (k, k, k).
     let dot = k * (c[0] + c[1] + c[2]);
     let cross = [k * (c[2] - c[1]), k * (c[0] - c[2]), k * (c[1] - c[0])];
     let rotated: Vec3 = std::array::from_fn(|i| c[i] * cos + cross[i] * sin + k * dot * (1.0 - cos));
@@ -45,25 +103,76 @@ fn shift_primary(column: Vec3, hue_degrees: f64, sat_factor: f64) -> Vec3 {
     [out[0] + fix, out[1] + fix, out[2] + fix]
 }
 
-fn calibration_matrix() -> Mat3 {
-    let cols = [shift_primary([1.0, 0.0, 0.0], 0.0, 1.0), shift_primary([0.0, 1.0, 0.0], 0.0, 1.0), shift_primary([0.0, 0.0, 1.0], 0.0, 1.0)];
+/// Camera calibration: each primary's hue (±20° at ±100) and saturation (±50 %).
+pub fn calibration_matrix(cal: &Calibration) -> Mat3 {
+    let primary = |column: Vec3, hue: f64, saturation: f64| shift_primary(column, (hue / 100.0) * 20.0, 1.0 + (saturation / 100.0) * 0.5);
+    let cols = [
+        primary([1.0, 0.0, 0.0], cal.red_hue, cal.red_saturation),
+        primary([0.0, 1.0, 0.0], cal.green_hue, cal.green_saturation),
+        primary([0.0, 0.0, 1.0], cal.blue_hue, cal.blue_saturation),
+    ];
     [cols[0][0], cols[1][0], cols[2][0], cols[0][1], cols[1][1], cols[2][1], cols[0][2], cols[1][2], cols[2][2]]
 }
 
+fn grade_params(wheel: &GradeWheel, strength: f64) -> GradeParams {
+    let dir = hsv_to_rgb(wheel.hue, 1.0, 1.0);
+    let y = luma(dir[0], dir[1], dir[2]);
+    let k = (wheel.saturation / 100.0) * strength;
+    GradeParams { tint: [(dir[0] - y) * k, (dir[1] - y) * k, (dir[2] - y) * k], lum: (wheel.luminance / 100.0) * 0.25 }
+}
+
 pub fn build_render_params(settings: &DevelopSettings, ctx: &RenderContext) -> RenderParams {
-    let s = settings.clamped();
-    let amount = s.profile_amount / 100.0;
-    let base_contrast = if ctx.is_raw { STANDARD_RAW_CONTRAST * amount.min(2.0) } else { 0.0 };
+    let (s, base_contrast) = resolve_effective_settings(settings, ctx.is_raw);
+    let scale = (ctx.src_width as f64 / ctx.full_width.max(1) as f64).min(1.0);
 
     let gains = white_balance_gains(s.white_balance.temperature, s.white_balance.tint);
     let exposure = 2f64.powf(s.light.exposure + if ctx.is_raw { ctx.baseline_exposure } else { 0.0 });
     let diag: Mat3 = [gains[0] * exposure, 0.0, 0.0, 0.0, gains[1] * exposure, 0.0, 0.0, 0.0, gains[2] * exposure];
-    let linear_matrix = mul_mat3(&calibration_matrix(), &diag);
+    let linear_matrix = mul_mat3(&calibration_matrix(&s.calibration), &diag);
+
+    let bands = s.color_mixer.as_array();
+    let hsl_hue = bands.map(|b| f32r((b.hue / 100.0) * BAND_HUE_REACH));
+    let hsl_sat = bands.map(|b| f32r(b.saturation / 100.0));
+    let hsl_lum = bands.map(|b| f32r(b.luminance / 100.0));
+    let hsl_active = bands.iter().any(|b| b.hue != 0.0 || b.saturation != 0.0 || b.luminance != 0.0);
+    let bw_mix = s.black_and_white.mix.as_array().map(|m| f32r(m / 100.0));
+
+    let g = &s.color_grading;
+    let grade_active = [&g.shadows, &g.midtones, &g.highlights, &g.global].iter().any(|w| w.saturation > 0.0 || w.luminance != 0.0);
+    let vignette = &s.effects.vignette;
+    let grain = &s.effects.grain;
 
     RenderParams {
+        out_width: ctx.src_width.max(1),
+        out_height: ctx.src_height.max(1),
         linear_matrix,
         tone_lut: build_tone_lut(&s.light, &s.tone_curve, base_contrast),
+
         saturation: s.color.saturation / 100.0,
         vibrance: s.color.vibrance / 100.0,
+        hsl_hue,
+        hsl_sat,
+        hsl_lum,
+        hsl_active,
+        point_colors: s.point_colors.iter().filter(|p| p.is_active()).take(MAX_POINT_COLORS).cloned().collect(),
+        bw_enabled: s.black_and_white.enabled,
+        bw_mix,
+        grade_shadows: grade_params(&g.shadows, 0.3),
+        grade_midtones: grade_params(&g.midtones, 0.25),
+        grade_highlights: grade_params(&g.highlights, 0.3),
+        grade_global: grade_params(&g.global, 0.2),
+        grade_pivot: 0.5 - (g.balance / 100.0) * 0.3,
+        grade_width: 0.12 + (g.blending / 100.0) * 0.38,
+        grade_active,
+        shadow_tint: s.calibration.shadow_tint / 100.0,
+
+        vignette_amount: vignette.amount / 100.0,
+        vignette_midpoint: vignette.midpoint / 100.0,
+        vignette_roundness: vignette.roundness / 100.0,
+        vignette_feather: vignette.feather / 100.0,
+        vignette_highlights: vignette.highlights / 100.0,
+        grain_amount: grain.amount / 100.0,
+        grain_size: ((1.0 + (grain.size / 100.0) * 4.0) * scale.max(0.25)).max(1.0),
+        grain_roughness: grain.roughness / 100.0,
     }
 }

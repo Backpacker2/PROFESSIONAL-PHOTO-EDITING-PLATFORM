@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::profiles::is_known_profile;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CurvePoint {
     pub x: f64,
@@ -87,6 +89,170 @@ pub struct Color {
     pub saturation: f64,
 }
 
+/// One value per colour band, serialised as `{ "red": …, "orange": …, … }` like the web app's
+/// `Record<ColorBand, T>`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bands<T> {
+    pub red: T,
+    pub orange: T,
+    pub yellow: T,
+    pub green: T,
+    pub aqua: T,
+    pub blue: T,
+    pub purple: T,
+    pub magenta: T,
+}
+
+impl<T> Bands<T> {
+    /// The bands in pipeline order (COLOR_BANDS in settings.ts, BAND_HUES in params.ts).
+    pub fn as_array(&self) -> [&T; 8] {
+        [&self.red, &self.orange, &self.yellow, &self.green, &self.aqua, &self.blue, &self.purple, &self.magenta]
+    }
+
+    pub fn as_array_mut(&mut self) -> [&mut T; 8] {
+        [&mut self.red, &mut self.orange, &mut self.yellow, &mut self.green, &mut self.aqua, &mut self.blue, &mut self.purple, &mut self.magenta]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HslAdjustment {
+    pub hue: f64,
+    pub saturation: f64,
+    pub luminance: f64,
+}
+
+/// A Point Color swatch (src/modules/develop/pointColor.ts): the picked colour as HSV in the
+/// encoded working space and the shifts applied to colours close to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PointColor {
+    pub id: String,
+    /// Degrees, 0..360.
+    pub hue: f64,
+    pub saturation: f64,
+    pub value: f64,
+    /// -100..100 each.
+    pub hue_shift: f64,
+    pub saturation_shift: f64,
+    pub luminance_shift: f64,
+    /// 0..100: how far from the picked colour still counts.
+    pub range: f64,
+}
+
+impl Default for PointColor {
+    /// The fallbacks of `sanitizePointColors`.
+    fn default() -> Self {
+        PointColor { id: String::new(), hue: 0.0, saturation: 0.5, value: 0.5, hue_shift: 0.0, saturation_shift: 0.0, luminance_shift: 0.0, range: 50.0 }
+    }
+}
+
+impl PointColor {
+    /// True when the swatch changes something (`pointColorActive`).
+    pub fn is_active(&self) -> bool {
+        self.hue_shift != 0.0 || self.saturation_shift != 0.0 || self.luminance_shift != 0.0
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BlackAndWhite {
+    pub enabled: bool,
+    /// Per-band grey mix, -100..100.
+    pub mix: Bands<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GradeWheel {
+    /// Degrees, 0..360.
+    pub hue: f64,
+    /// 0..100
+    pub saturation: f64,
+    /// -100..100
+    pub luminance: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColorGrading {
+    pub shadows: GradeWheel,
+    pub midtones: GradeWheel,
+    pub highlights: GradeWheel,
+    pub global: GradeWheel,
+    /// 0..100, overlap of the three tonal ranges.
+    pub blending: f64,
+    /// -100..100, shifts the split between shadows and highlights.
+    pub balance: f64,
+}
+
+impl Default for ColorGrading {
+    fn default() -> Self {
+        let wheel = GradeWheel::default();
+        ColorGrading { shadows: wheel, midtones: wheel, highlights: wheel, global: wheel, blending: 50.0, balance: 0.0 }
+    }
+}
+
+/// Post-crop vignette.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Vignette {
+    /// -100..100 (negative darkens).
+    pub amount: f64,
+    /// 0..100
+    pub midpoint: f64,
+    /// -100..100
+    pub roundness: f64,
+    /// 0..100
+    pub feather: f64,
+    /// 0..100, protects highlights inside a dark vignette.
+    pub highlights: f64,
+}
+
+impl Default for Vignette {
+    fn default() -> Self {
+        Vignette { amount: 0.0, midpoint: 50.0, roundness: 0.0, feather: 50.0, highlights: 0.0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Grain {
+    /// 0..100 each.
+    pub amount: f64,
+    pub size: f64,
+    pub roughness: f64,
+}
+
+impl Default for Grain {
+    fn default() -> Self {
+        Grain { amount: 0.0, size: 25.0, roughness: 50.0 }
+    }
+}
+
+/// The rendered part of `effects`; texture, clarity and dehaze need blur passes and are not
+/// ported yet (reported by [`unsupported_settings`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    pub vignette: Vignette,
+    pub grain: Grain,
+}
+
+/// Camera calibration: shifts the primaries of the colour pipeline. All -100..100.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Calibration {
+    pub shadow_tint: f64,
+    pub red_hue: f64,
+    pub red_saturation: f64,
+    pub green_hue: f64,
+    pub green_saturation: f64,
+    pub blue_hue: f64,
+    pub blue_saturation: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DevelopSettings {
@@ -96,6 +262,12 @@ pub struct DevelopSettings {
     pub light: Light,
     pub tone_curve: ToneCurve,
     pub color: Color,
+    pub color_mixer: Bands<HslAdjustment>,
+    pub point_colors: Vec<PointColor>,
+    pub black_and_white: BlackAndWhite,
+    pub color_grading: ColorGrading,
+    pub effects: Effects,
+    pub calibration: Calibration,
 }
 
 impl Default for DevelopSettings {
@@ -107,6 +279,12 @@ impl Default for DevelopSettings {
             light: Light::default(),
             tone_curve: ToneCurve::default(),
             color: Color::default(),
+            color_mixer: Bands::default(),
+            point_colors: Vec::new(),
+            black_and_white: BlackAndWhite::default(),
+            color_grading: ColorGrading::default(),
+            effects: Effects::default(),
+            calibration: Calibration::default(),
         }
     }
 }
@@ -119,26 +297,55 @@ fn clamp_or_zero(v: f64, min: f64, max: f64) -> f64 {
     }
 }
 
+fn clamp_all<'a>(values: impl IntoIterator<Item = &'a mut f64>, min: f64, max: f64) {
+    for v in values {
+        *v = clamp_or_zero(*v, min, max);
+    }
+}
+
 impl DevelopSettings {
-    /// Clamps every slider into its valid range (the RANGES table in settings.ts).
+    /// Clamps every slider into its valid range (the RANGES table in settings.ts; non-finite
+    /// values become 0, as in `clampSettings`). Point colours are not sliders and stay as they are.
     pub fn clamped(&self) -> DevelopSettings {
         let mut s = self.clone();
         s.profile_amount = clamp_or_zero(s.profile_amount, 0.0, 200.0);
-        s.white_balance.temperature = clamp_or_zero(s.white_balance.temperature, -100.0, 100.0);
-        s.white_balance.tint = clamp_or_zero(s.white_balance.tint, -100.0, 100.0);
+        clamp_all([&mut s.white_balance.temperature, &mut s.white_balance.tint], -100.0, 100.0);
         s.light.exposure = clamp_or_zero(s.light.exposure, -5.0, 5.0);
-        for v in [&mut s.light.contrast, &mut s.light.highlights, &mut s.light.shadows, &mut s.light.whites, &mut s.light.blacks] {
-            *v = clamp_or_zero(*v, -100.0, 100.0);
-        }
+        let l = &mut s.light;
+        clamp_all([&mut l.contrast, &mut l.highlights, &mut l.shadows, &mut l.whites, &mut l.blacks], -100.0, 100.0);
         let tc = &mut s.tone_curve;
-        for v in [&mut tc.highlights, &mut tc.lights, &mut tc.darks, &mut tc.shadows] {
-            *v = clamp_or_zero(*v, -100.0, 100.0);
-        }
+        clamp_all([&mut tc.highlights, &mut tc.lights, &mut tc.darks, &mut tc.shadows], -100.0, 100.0);
         tc.shadow_split = clamp_or_zero(tc.shadow_split, 10.0, 70.0);
         tc.midtone_split = clamp_or_zero(tc.midtone_split, 20.0, 80.0);
         tc.highlight_split = clamp_or_zero(tc.highlight_split, 30.0, 90.0);
-        s.color.vibrance = clamp_or_zero(s.color.vibrance, -100.0, 100.0);
-        s.color.saturation = clamp_or_zero(s.color.saturation, -100.0, 100.0);
+        clamp_all([&mut s.color.vibrance, &mut s.color.saturation], -100.0, 100.0);
+
+        for band in s.color_mixer.as_array_mut() {
+            clamp_all([&mut band.hue, &mut band.saturation, &mut band.luminance], -100.0, 100.0);
+        }
+        clamp_all(s.black_and_white.mix.as_array_mut(), -100.0, 100.0);
+
+        let g = &mut s.color_grading;
+        for wheel in [&mut g.shadows, &mut g.midtones, &mut g.highlights, &mut g.global] {
+            wheel.hue = clamp_or_zero(wheel.hue, 0.0, 360.0);
+            wheel.saturation = clamp_or_zero(wheel.saturation, 0.0, 100.0);
+            wheel.luminance = clamp_or_zero(wheel.luminance, -100.0, 100.0);
+        }
+        g.blending = clamp_or_zero(g.blending, 0.0, 100.0);
+        g.balance = clamp_or_zero(g.balance, -100.0, 100.0);
+
+        let v = &mut s.effects.vignette;
+        clamp_all([&mut v.amount, &mut v.roundness], -100.0, 100.0);
+        clamp_all([&mut v.midpoint, &mut v.feather, &mut v.highlights], 0.0, 100.0);
+        let gr = &mut s.effects.grain;
+        clamp_all([&mut gr.amount, &mut gr.size, &mut gr.roughness], 0.0, 100.0);
+
+        let c = &mut s.calibration;
+        clamp_all(
+            [&mut c.shadow_tint, &mut c.red_hue, &mut c.red_saturation, &mut c.green_hue, &mut c.green_saturation, &mut c.blue_hue, &mut c.blue_saturation],
+            -100.0,
+            100.0,
+        );
         s
     }
 }
@@ -146,37 +353,55 @@ impl DevelopSettings {
 /// The web app's default settings (written by native/golden/develop.golden.ts).
 const WEB_DEFAULTS: &str = include_str!("../tests/golden/default-settings.json");
 
-/// Top-level groups this port renders (`profile` is checked separately below). Everything else
-/// must be at its default value.
-const SUPPORTED_GROUPS: [&str; 6] = ["profile", "profileAmount", "whiteBalance", "light", "toneCurve", "color"];
+/// Settings (dotted paths) this port renders completely. Everything else must be at its
+/// default value; `profile` and `whiteBalance.mode` are checked separately below.
+const SUPPORTED_PATHS: [&str; 15] = [
+    "profile",
+    "profileAmount",
+    "whiteBalance.temperature",
+    "whiteBalance.tint",
+    "light",
+    "toneCurve",
+    "color",
+    "colorMixer",
+    "pointColors",
+    "blackAndWhite",
+    "colorGrading",
+    "effects.vignette",
+    "effects.grain",
+    "calibration",
+    // Only "auto" changes the render (checked below); "asShot" and "custom" render alike.
+    "whiteBalance.mode",
+];
 
 /// Dotted paths of settings that differ from the web app's defaults but are not rendered by
 /// this port yet (for example `effects.clarity`), plus settings it renders only in part
-/// (another profile than Standard, automatic white balance).
+/// (a profile it does not know, automatic white balance).
 pub fn unsupported_settings(settings: &Value) -> Vec<String> {
     let defaults: Value = serde_json::from_str(WEB_DEFAULTS).expect("embedded defaults are valid JSON");
     let mut out = Vec::new();
     if let (Some(obj), Some(def)) = (settings.as_object(), defaults.as_object()) {
         for (key, value) in obj {
-            if SUPPORTED_GROUPS.contains(&key.as_str()) {
-                continue;
-            }
             match def.get(key) {
                 Some(d) => diff(key, value, d, &mut out),
                 None => out.push(key.clone()),
             }
         }
     }
-    if settings.get("profile").and_then(Value::as_str).is_some_and(|p| p != "standard") {
+    // The web app renders an unknown profile as Standard; a newer web app may know it, though.
+    if settings.get("profile").and_then(Value::as_str).is_some_and(|p| !is_known_profile(p)) {
         out.push("profile".into());
     }
-    if settings.pointer("/whiteBalance/mode").and_then(Value::as_str).is_some_and(|m| m != "asShot") {
+    if settings.pointer("/whiteBalance/mode").and_then(Value::as_str).is_some_and(|m| m == "auto") {
         out.push("whiteBalance.mode".into());
     }
     out
 }
 
 fn diff(path: &str, value: &Value, default: &Value, out: &mut Vec<String>) {
+    if SUPPORTED_PATHS.contains(&path) {
+        return;
+    }
     match (value, default) {
         (Value::Object(v), Value::Object(d)) => {
             for (k, child) in v {
@@ -216,9 +441,38 @@ mod tests {
     fn reports_settings_it_cannot_render() {
         let mut v: Value = serde_json::from_str(WEB_DEFAULTS).unwrap();
         v["effects"]["clarity"] = 30.into();
-        v["profile"] = "vivid".into();
+        v["effects"]["vignette"]["amount"] = (-40).into();
+        v["detail"]["sharpening"]["amount"] = 40.into();
+        v["profile"] = "my-own-profile".into();
+        v["whiteBalance"]["mode"] = "auto".into();
         v["light"]["exposure"] = 1.into();
-        let list = unsupported_settings(&v);
-        assert_eq!(list, vec!["effects.clarity".to_string(), "profile".to_string()]);
+        v["colorGrading"]["global"]["saturation"] = 20.into();
+        let mut list = unsupported_settings(&v);
+        list.sort();
+        assert_eq!(list, ["detail.sharpening.amount", "effects.clarity", "profile", "whiteBalance.mode"]);
+    }
+
+    #[test]
+    fn every_web_profile_is_supported() {
+        let mut v: Value = serde_json::from_str(WEB_DEFAULTS).unwrap();
+        for id in ["standard", "neutral", "vivid", "portrait", "landscape", "monochrome", "matte", "cinematic", "vintage"] {
+            v["profile"] = id.into();
+            assert!(unsupported_settings(&v).is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn clamping_follows_the_web_ranges() {
+        let mut s = DevelopSettings::default();
+        s.color_grading.shadows.hue = 400.0;
+        s.color_grading.shadows.saturation = -5.0;
+        s.color_mixer.aqua.hue = 250.0;
+        s.effects.grain.size = f64::NAN;
+        s.calibration.shadow_tint = -300.0;
+        let c = s.clamped();
+        assert_eq!((c.color_grading.shadows.hue, c.color_grading.shadows.saturation), (360.0, 0.0));
+        assert_eq!(c.color_mixer.aqua.hue, 100.0);
+        assert_eq!(c.effects.grain.size, 0.0);
+        assert_eq!(c.calibration.shadow_tint, -100.0);
     }
 }

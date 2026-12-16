@@ -1,4 +1,4 @@
-//! The GPU renderer (develop.wgsl) must match the CPU reference renderer.
+//! The GPU renderer (shaders/*.wgsl) must match the CPU reference renderer.
 //!
 //! Needs a GPU adapter (a software one such as llvmpipe/lavapipe or WARP is fine). Without one the
 //! test fails, unless PE_ALLOW_NO_GPU=1 is set: then it prints that it did not run.
@@ -32,7 +32,7 @@ fn gpu_matches_cpu_on_every_golden_case() {
     let image = golden.image();
     gpu.set_source(&image).unwrap();
     for case in &golden.cases {
-        let params = build_render_params(&case.settings(), &RenderContext { is_raw: case.is_raw, baseline_exposure: 0.0 });
+        let params = build_render_params(&case.settings(), &RenderContext::new(case.is_raw, golden.width, golden.height));
         let cpu = render_cpu(&image, &params, ColorSpace::Srgb);
         let out = gpu.render(&params, ColorSpace::Srgb, true).unwrap();
         let (de, ie) = common::max_diff(&out.encoded, &cpu.encoded);
@@ -62,7 +62,7 @@ fn renders_a_preview_sized_image() {
         }
     }
     gpu.set_source(&pe_develop::LinearImage { width: w, height: h, data }).unwrap();
-    let params = build_render_params(&Default::default(), &RenderContext::default());
+    let params = build_render_params(&Default::default(), &RenderContext::new(false, w, h));
     let out = gpu.render(&params, ColorSpace::Srgb, false).unwrap();
     assert_eq!(out.rgba8.len(), (w * h * 4) as usize);
     println!("{} × {}: compute {:.1} ms, read-back {:.1} ms", w, h, out.timings.compute_ms, out.timings.readback_ms);

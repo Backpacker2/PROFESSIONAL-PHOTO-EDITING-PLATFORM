@@ -1,5 +1,5 @@
 //! GPU renderer (wgpu: Metal on macOS/iOS, Vulkan on Linux/Android, DirectX 12 on Windows).
-//! Runs develop.wgsl, which must match the CPU reference renderer in cpu.rs.
+//! Runs the shaders in shaders/, which must match the CPU reference renderer in cpu/.
 //!
 //! The source image is uploaded once ([`GpuRenderer::set_source`]); each render only uploads the
 //! parameters and the tone LUT, so moving a slider costs one dispatch plus the read-back.
@@ -11,17 +11,82 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::color::{conversion_matrix, ColorSpace, Mat3};
-use crate::params::RenderParams;
+use crate::params::{GradeParams, RenderParams, MAX_POINT_COLORS};
 use crate::tone_lut::LUT_SIZE;
 use crate::LinearImage;
 
+/// The shader modules, concatenated (WGSL has no includes; declaration order does not matter).
+const SHADER: &str = concat!(
+    include_str!("shaders/develop.wgsl"),
+    include_str!("shaders/color.wgsl"),
+    include_str!("shaders/color_stage.wgsl"),
+    include_str!("shaders/final_stage.wgsl"),
+);
+
+/// `PointColor` in develop.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct GpuPointColor {
+    pick: [f32; 4],
+    shift: [f32; 4],
+}
+
+/// `Params` in develop.wgsl: the same fields in the same order. Only 16-byte vectors, so the
+/// Rust and WGSL layouts agree without padding.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuParams {
     lin: [[f32; 4]; 3],
     out: [[f32; 4]; 3],
-    color: [f32; 4],
     dims: [u32; 4],
+    flags: [u32; 4],
+    color: [f32; 4],
+    hsl_hue: [[f32; 4]; 2],
+    hsl_sat: [[f32; 4]; 2],
+    hsl_lum: [[f32; 4]; 2],
+    bw_mix: [[f32; 4]; 2],
+    grade_shadows: [f32; 4],
+    grade_midtones: [f32; 4],
+    grade_highlights: [f32; 4],
+    grade_global: [f32; 4],
+    grade: [f32; 4],
+    vignette: [f32; 4],
+    finish: [f32; 4],
+    points: [GpuPointColor; MAX_POINT_COLORS],
+}
+
+impl GpuParams {
+    fn new(p: &RenderParams, to_output: &Mat3, with_floats: bool) -> Self {
+        let bands = |v: &[f64; 8]| -> [[f32; 4]; 2] { std::array::from_fn(|half| std::array::from_fn(|i| v[half * 4 + i] as f32)) };
+        let grade = |g: &GradeParams| [g.tint[0] as f32, g.tint[1] as f32, g.tint[2] as f32, g.lum as f32];
+        let mut points = [GpuPointColor::default(); MAX_POINT_COLORS];
+        let count = p.point_colors.len().min(MAX_POINT_COLORS);
+        for (slot, pc) in points.iter_mut().zip(&p.point_colors) {
+            *slot = GpuPointColor {
+                pick: [pc.hue as f32, pc.saturation as f32, pc.value as f32, pc.range as f32],
+                shift: [pc.hue_shift as f32, pc.saturation_shift as f32, pc.luminance_shift as f32, 0.0],
+            };
+        }
+        GpuParams {
+            lin: rows(&p.linear_matrix),
+            out: rows(to_output),
+            dims: [p.out_width, p.out_height, with_floats as u32, 0],
+            flags: [p.hsl_active as u32, p.bw_enabled as u32, p.grade_active as u32, count as u32],
+            color: [p.saturation as f32, p.vibrance as f32, p.shadow_tint as f32, 0.0],
+            hsl_hue: bands(&p.hsl_hue),
+            hsl_sat: bands(&p.hsl_sat),
+            hsl_lum: bands(&p.hsl_lum),
+            bw_mix: bands(&p.bw_mix),
+            grade_shadows: grade(&p.grade_shadows),
+            grade_midtones: grade(&p.grade_midtones),
+            grade_highlights: grade(&p.grade_highlights),
+            grade_global: grade(&p.grade_global),
+            grade: [p.grade_pivot as f32, p.grade_width as f32, 0.0, 0.0],
+            vignette: [p.vignette_amount as f32, p.vignette_midpoint as f32, p.vignette_roundness as f32, p.vignette_feather as f32],
+            finish: [p.vignette_highlights as f32, p.grain_amount as f32, p.grain_size as f32, p.grain_roughness as f32],
+            points,
+        }
+    }
 }
 
 fn rows(m: &Mat3) -> [[f32; 4]; 3] {
@@ -118,7 +183,7 @@ impl GpuRenderer {
             .map_err(|e| GpuError::Device(e.to_string()))?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("develop.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("develop.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("develop"),
@@ -162,18 +227,15 @@ impl GpuRenderer {
     pub fn render(&self, p: &RenderParams, output_space: ColorSpace, with_floats: bool) -> Result<GpuOutput, GpuError> {
         let src = self.source.as_ref().ok_or(GpuError::NoSource)?;
         let (w, h) = (src.width, src.height);
+        // Crop is not ported yet: the output is the source size.
+        assert_eq!((p.out_width, p.out_height), (w, h), "render params were built for another image size");
         let pixels = w as u64 * h as u64;
         if with_floats && pixels > self.max_pixels() {
             return Err(GpuError::TooLarge { pixels, max_pixels: self.max_pixels() });
         }
         let start = Instant::now();
         let to_output = conversion_matrix(ColorSpace::Rec2020, output_space);
-        let gp = GpuParams {
-            lin: rows(&p.linear_matrix),
-            out: rows(&to_output),
-            color: [p.saturation as f32, p.vibrance as f32, 0.0, 0.0],
-            dims: [w, h, with_floats as u32, 0],
-        };
+        let gp = GpuParams::new(p, &to_output, with_floats);
         let d = &self.device;
         let uniform = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("params"),
