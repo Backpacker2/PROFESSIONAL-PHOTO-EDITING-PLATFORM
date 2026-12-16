@@ -1,8 +1,12 @@
 [package]
 name = "pe-raw"
+description = "Opens photos as linear Rec.2020 images: RAW through LibRaw, JPEG/PNG/TIFF through the image crate"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+pe-develop = { path = "../pe-develop" }
+rsraw-sys.workspace = true
+image.workspace = true

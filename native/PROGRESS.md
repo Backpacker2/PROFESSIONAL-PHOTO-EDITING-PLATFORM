@@ -16,9 +16,9 @@ wgpu/WGSL on the GPU), and show it in a SwiftUI window on a Mac with sliders, fa
 | 2 | Golden data from the TypeScript CPU renderer | done | `native/golden/develop.golden.ts` → `crates/pe-develop/tests/golden/` |
 | 3 | pe-develop: colour science, curves, tone LUT, settings (JSON-compatible with `.pepedit`), CPU renderer | done | `cpu_matches_typescript` test: 17 cases, max diff 6e-8 |
 | 4 | pe-develop: wgpu compute shader (develop.wgsl) | done | `gpu_matches_cpu` test on llvmpipe (Vulkan): max diff 2.5e-6 |
-| 5 | pe-raw: LibRaw (rsraw-sys) decode to linear Rec.2020, same LibRaw settings as the web app | todo | |
-| 6 | pe-cli: render/bench a RAW or JPEG to PNG, timings | todo | |
-| 7 | pe-ffi: UniFFI API for Swift, Swift bindings generated | todo | |
+| 5 | pe-raw: LibRaw (rsraw-sys) decode to linear Rec.2020, same LibRaw settings as the web app; JPEG/PNG/TIFF via `image` | done | `real_raw_files` test: CR2, NEF, ARW, CR3, C-RAW CR3 decode (needs `npm run fixtures`) |
+| 6 | pe-cli: render/bench a RAW or JPEG to PNG, timings | done | `pe-cli render/bench`; GPU vs CPU PNG: max 1 code value apart on 0.005 % of pixels |
+| 7 | pe-ffi: UniFFI API (`Editor.open/render`), Swift bindings generated | done | `scripts/ffi_smoke.sh`: same scaffolding exercised through generated Python bindings (open, errors, 5 renders) |
 | 8 | apple/: SwiftUI app (Swift package) + script that builds the xcframework | todo | |
 | 9 | CI on a macOS runner: cargo test + swift build | todo | |
 | 10 | Run on a real Mac, measure (owner) | todo | |
@@ -36,6 +36,9 @@ defaults is listed by `pe_develop::settings::unsupported_settings` (never silent
 cd native
 cargo test                      # all tests (GPU tests need a GPU or a software Vulkan driver)
 PE_ALLOW_NO_GPU=1 cargo test    # without any GPU: GPU tests print "NOT RUN" instead of failing
+./scripts/ffi_smoke.sh          # FFI end-to-end via Python bindings (needs `npm run fixtures`)
+cargo run --release -p pe-cli -- bench ../tests/fixtures/raw/canon-eos-m50.cr3
+cargo run --release -p pe-cli -- render photo.cr3 -o out.png --exposure 0.5 --shadows 30
 # Regenerate golden data after changing the TypeScript pipeline (from the repo root):
 npx vitest run --config native/golden/vitest.config.mts
 ```
@@ -47,6 +50,9 @@ On Linux without a GPU: `apt-get install mesa-vulkan-drivers` gives the llvmpipe
 | Where | What | Result |
 |-------|------|--------|
 | Linux container, llvmpipe (software GPU, 4 cores) | 2560 × 1707 GPU render + read-back | 92 ms + 8 ms (a real GPU is far faster) |
+| same | CR3 (6024 × 4020) LibRaw decode, full demosaic | 2.2 s |
+| same | 2560 × 1708 slider step (bench, GPU) | avg 49 ms; CPU renderer (4 threads) 212 ms |
+| same | 1600 × 1068 render through the FFI incl. copy to the caller | 26 ms |
 
 ## Next steps / notes for the next agent
 
