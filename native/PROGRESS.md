@@ -20,7 +20,7 @@ wgpu/WGSL on the GPU), and show it in a SwiftUI window on a Mac with sliders, fa
 | 6 | pe-cli: render/bench a RAW or JPEG to PNG, timings | done | `pe-cli render/bench`; GPU vs CPU PNG: max 1 code value apart on 0.005 % of pixels |
 | 7 | pe-ffi: UniFFI API (`Editor.open/render`), Swift bindings generated | done | `scripts/ffi_smoke.sh`: same scaffolding exercised through generated Python bindings (open, errors, 5 renders) |
 | 8 | apple/: SwiftUI app (Swift package, `PhotoPoc`), Swift CLI check (`PhotoPocCheck`), `build.sh` (xcframework) | written, not yet compiled | needs a Mac: see CI (task 9) |
-| 9 | CI on a macOS runner (`.github/workflows/native-macos.yml`): cargo test, FFI smoke, bench, xcframework, swift build, PhotoPocCheck | waiting for a runner | 1st attempt (run 49867876121): cancelled, "job was not acquired by a hosted runner" (GitHub macOS arm64 capacity / account limits), no code ran; re-run started |
+| 9 | CI on a macOS runner (`.github/workflows/native-macos.yml`): cargo test, FFI smoke, bench, xcframework, swift build, PhotoPocCheck | blocked | run 49867876121, 2 attempts: both cancelled with "job was not acquired by Runner of type hosted"; no code ran. Likely the account's Actions limits for macOS on a private repo (spending limit / minutes), possibly capacity. Owner: check GitHub Settings → Billing → Actions, then re-run, or test on a Mac (below) |
 | 10 | Run on a real Mac, measure (owner) | todo | |
 
 ## Supported settings (so far)
@@ -67,5 +67,8 @@ swift run -c release PhotoPocCheck ../../tests/fixtures/raw/canon-eos-m50.cr3   
 
 ## Next steps / notes for the next agent
 
+- **Blocker for task 8/9/10:** nothing Swift has been compiled yet. First thing on a Mac: `cd native/apple && ./build.sh && swift run -c release PhotoPocCheck <photo>`; fix compile errors there (most likely spots: Swift concurrency warnings in EditorModel.swift, linker flags in Package.swift).
+- After that works, phase A's remaining question is speed on real hardware: note the PhotoPocCheck numbers and the frames/s shown in the app here.
+- Possible next step after phase A: render straight into a CAMetalLayer (wgpu surface) instead of reading pixels back, see docs/NATIVE_PLAN.md §3.
 - Keep cpu.rs, develop.wgsl and the TypeScript pixelOps.ts in step; the tests above catch drift.
 - The Swift part cannot be compiled in a Linux container: verify it on the macOS CI runner.
