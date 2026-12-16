@@ -32,7 +32,8 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 | T7 | Evaluate LightCraft craft-libs (craft-raw, craft-metadata, craft-cms; MIT/Apache, pin a commit) against our golden tests and fixtures | M2–M4 | agent | todo |
 | T8 | Export in Rust: encoders (image/png/tiff, jpeg-encoder, image-webp), ICC via moxcms, resize via fast_image_resize (golden test vs export/resize.ts) | M2 | agent | todo |
 | T12 | M2: Rust engine inside the Tauri app: `src-tauri` uses pe-raw/pe-develop through Tauri commands (open RAW → render preview → binary frame to the page), feature-detected in the UI so the browser build keeps the WASM/WebGL path | M2 | agent | in progress |
-| T13 | CI for all platforms with free GitHub runners: Tauri Linux build + `test:tauri` under xvfb; Windows (MSVC) app build + native tests; Android APK on ubuntu (runner has the SDK/NDK preinstalled, so dl.google.com is not needed); upload artefacts | M1 | agent | in progress |
+| T13 | CI for all platforms on free GitHub runners: app-linux (bundles + smoke test), native-windows + app-windows (MSVC, WARP GPU, NSIS/MSI), app-android (debug APK from committed `src-tauri/gen/android`), app-apple (manual: .app/.dmg, unsigned iOS sim/.ipa) | M1 | agent | merged; awaiting first CI results (see reflection log) |
+| T16 | After the first app-apple run, commit the generated `src-tauri/gen/apple`; drop the unneeded Android `INTERNET` permission if the local app works without it | M1 | boss | todo |
 | T14 | Drop the unreachable cloud libraries (Supabase, Anthropic) from the local bundle | M1 | agent | todo |
 | T15 | zlib in libraw-sys (deflate/HDR-merge DNGs) | M2 | agent | todo |
 
@@ -64,6 +65,11 @@ One entry per finished task: what went well, what not, what changes.
   run without a policy; fixed and proven with a failing experiment. The smoke test drives the real
   app. Android, macOS, iOS and Windows remain unproven here: T13 moves those builds to CI runners,
   which do have the Android SDK, instead of waiting for a local toolchain.
+
+- **T13 (platform CI).** Reading runner-images docs and Tauri's CLI source settled the unknowns
+  (`--no-sign`, `aarch64-sim`, WARP, libc++_shared) instead of guessing. Discovering that
+  `tauri android init` runs offline turned generated code into a reviewed, committed project.
+  Free-tier limits matter: Windows minutes count double, artefacts are kept 7 days.
 
 ## Phase A details
 
