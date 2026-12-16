@@ -1,0 +1,261 @@
+{
+  "profile": "standard",
+  "profileAmount": 100,
+  "whiteBalance": {
+    "mode": "asShot",
+    "temperature": 0,
+    "tint": 0
+  },
+  "light": {
+    "exposure": 0,
+    "contrast": 0,
+    "highlights": 0,
+    "shadows": 0,
+    "whites": 0,
+    "blacks": 0
+  },
+  "toneCurve": {
+    "highlights": 0,
+    "lights": 0,
+    "darks": 0,
+    "shadows": 0,
+    "shadowSplit": 25,
+    "midtoneSplit": 50,
+    "highlightSplit": 75,
+    "master": [
+      {
+        "x": 0,
+        "y": 0
+      },
+      {
+        "x": 255,
+        "y": 255
+      }
+    ],
+    "red": [
+      {
+        "x": 0,
+        "y": 0
+      },
+      {
+        "x": 255,
+        "y": 255
+      }
+    ],
+    "green": [
+      {
+        "x": 0,
+        "y": 0
+      },
+      {
+        "x": 255,
+        "y": 255
+      }
+    ],
+    "blue": [
+      {
+        "x": 0,
+        "y": 0
+      },
+      {
+        "x": 255,
+        "y": 255
+      }
+    ]
+  },
+  "color": {
+    "vibrance": 0,
+    "saturation": 0
+  },
+  "colorMixer": {
+    "red": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "orange": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "yellow": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "green": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "aqua": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "blue": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "purple": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "magenta": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    }
+  },
+  "pointColors": [],
+  "blackAndWhite": {
+    "enabled": false,
+    "mix": {
+      "red": 0,
+      "orange": 0,
+      "yellow": 0,
+      "green": 0,
+      "aqua": 0,
+      "blue": 0,
+      "purple": 0,
+      "magenta": 0
+    }
+  },
+  "colorGrading": {
+    "shadows": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "midtones": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "highlights": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "global": {
+      "hue": 0,
+      "saturation": 0,
+      "luminance": 0
+    },
+    "blending": 50,
+    "balance": 0
+  },
+  "effects": {
+    "texture": 0,
+    "clarity": 0,
+    "dehaze": 0,
+    "vignette": {
+      "amount": 0,
+      "midpoint": 50,
+      "roundness": 0,
+      "feather": 50,
+      "highlights": 0
+    },
+    "grain": {
+      "amount": 0,
+      "size": 25,
+      "roughness": 50
+    }
+  },
+  "creative": {
+    "glow": {
+      "amount": 0,
+      "threshold": 70,
+      "size": 50
+    },
+    "halation": {
+      "amount": 0,
+      "size": 40
+    },
+    "softFocus": {
+      "amount": 0,
+      "size": 50
+    },
+    "lightLeak": {
+      "amount": 0,
+      "hue": 25,
+      "angle": 0
+    },
+    "flare": {
+      "amount": 0,
+      "x": 75,
+      "y": 25
+    },
+    "duotone": {
+      "amount": 0,
+      "shadowHue": 220,
+      "highlightHue": 40
+    },
+    "tiltShift": {
+      "amount": 0,
+      "position": 55,
+      "angle": 0,
+      "width": 20
+    }
+  },
+  "detail": {
+    "sharpening": {
+      "amount": 0,
+      "radius": 1,
+      "detail": 25,
+      "masking": 0
+    },
+    "noiseReduction": {
+      "luminance": 0,
+      "luminanceDetail": 50,
+      "luminanceContrast": 0,
+      "color": 0,
+      "colorDetail": 50,
+      "colorSmoothness": 50
+    }
+  },
+  "optics": {
+    "lensProfile": false,
+    "distortion": 0,
+    "vignetting": 0,
+    "chromaticAberration": 0,
+    "caRedCyan": 0,
+    "caBlueYellow": 0
+  },
+  "calibration": {
+    "shadowTint": 0,
+    "redHue": 0,
+    "redSaturation": 0,
+    "greenHue": 0,
+    "greenSaturation": 0,
+    "blueHue": 0,
+    "blueSaturation": 0
+  },
+  "geometry": {
+    "vertical": 0,
+    "horizontal": 0,
+    "rotate": 0,
+    "scale": 100,
+    "aspect": 0,
+    "offsetX": 0,
+    "offsetY": 0
+  },
+  "crop": {
+    "left": 0,
+    "top": 0,
+    "right": 1,
+    "bottom": 1,
+    "angle": 0,
+    "aspect": "original"
+  },
+  "masks": [],
+  "background": {
+    "mode": "keep",
+    "subject": "subject",
+    "color": "#ffffff",
+    "blur": 50
+  },
+  "retouch": []
+}

@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/pe-develop", "crates/pe-raw", "crates/pe-ffi", "crates/pe-cli"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu = "31"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
+rsraw-sys = "0.1.1"
+uniffi = "0.33"
+
+[profile.release]
+debug = false
+lto = "thin"
+
+# Tests run the pipeline on real images; unoptimised float code is too slow for that.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.test]
+opt-level = 2
