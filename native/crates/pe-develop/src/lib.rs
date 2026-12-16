@@ -4,6 +4,7 @@ pub mod gpu;
 pub mod curve;
 pub mod params;
 pub mod pipeline;
+pub mod preview;
 pub mod profiles;
 pub mod settings;
 pub mod tone_lut;
