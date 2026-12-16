@@ -170,8 +170,9 @@ const CASES: Case[] = [
   { name: "profile_cinematic_user_wheel", isRaw: true, patch: { profile: "cinematic", colorGrading: { shadows: wheel(300, 20, 0) } } },
   // Amount 0: no look (monochrome stays in colour), no base contrast.
   { name: "profile_monochrome_amount_0", isRaw: true, patch: { profile: "monochrome", profileAmount: 0, light: { exposure: 0.5 } } },
-  // Profile Amount outside its range is used as it is for the look (see profiles.ts).
+  // Profile Amount outside its range is clamped (to 200 and 0) before the look and contrast use it.
   { name: "profile_vintage_amount_out_of_range", isRaw: true, patch: { profile: "vintage", profileAmount: 260 } },
+  { name: "profile_vivid_amount_negative", isRaw: true, patch: { profile: "vivid", profileAmount: -60, light: { exposure: 0.5 } } },
   {
     name: "everything",
     isRaw: true,

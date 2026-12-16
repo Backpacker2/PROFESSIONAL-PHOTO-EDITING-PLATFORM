@@ -337,7 +337,7 @@ impl Default for DevelopSettings {
     }
 }
 
-fn clamp_or_zero(v: f64, min: f64, max: f64) -> f64 {
+pub(crate) fn clamp_or_zero(v: f64, min: f64, max: f64) -> f64 {
     if v.is_finite() {
         v.clamp(min, max)
     } else {
