@@ -1,6 +1,6 @@
-//! Stage Colour of `pixelOps.ts` (`colorStage`): colour mixer or black & white, Point Color,
-//! vibrance/saturation, colour grading and the calibration shadow tint. Input/output encoded.
-//! Clarity and texture (the start of colorStage) need blur passes and are not ported yet.
+//! Stage Colour of `pixelOps.ts` (`colorStage`): clarity and texture, colour mixer or black &
+//! white, Point Color, vibrance/saturation, colour grading and the calibration shadow tint.
+//! Input/output encoded.
 
 use super::point_color::apply_point_colors;
 use crate::f32r;
@@ -40,8 +40,28 @@ fn add_grade(rgb: &mut [f64; 3], g: &GradeParams, w: f64) {
     }
 }
 
-pub fn color_stage(input: [f64; 3], p: &RenderParams) -> [f64; 3] {
+/// Clarity and texture: local contrast on luminance only. `clarity_blur` and `texture_blur` are
+/// the blurred luma at this pixel (only read when the amount is not 0).
+// Out of line: keeps the stage small (and fast) when this setting is off.
+#[inline(never)]
+fn local_contrast(rgb: [f64; 3], clarity_blur: f64, texture_blur: f64, p: &RenderParams) -> [f64; 3] {
+    let y = luma(rgb[0], rgb[1], rgb[2]);
+    // Clarity acts on the midtones.
+    let mid = 1.0 - (2.0 * y - 1.0) * (2.0 * y - 1.0);
+    let y2 = (y + p.clarity * (y - clarity_blur) * 1.5 * mid + p.texture * (y - texture_blur) * 1.2).max(0.0);
+    if y > 1e-4 {
+        let k = y2 / y;
+        rgb.map(|c| c * k)
+    } else {
+        [y2; 3]
+    }
+}
+
+pub fn color_stage(input: [f64; 3], clarity_blur: f64, texture_blur: f64, p: &RenderParams) -> [f64; 3] {
     let mut rgb = input;
+    if p.clarity != 0.0 || p.texture != 0.0 {
+        rgb = local_contrast(rgb, clarity_blur, texture_blur, p);
+    }
     // HSV and band weights are only needed by the mixer, B&W and vibrance/saturation.
     let uses_bands = p.hsl_active || p.bw_enabled || p.saturation != 0.0 || p.vibrance != 0.0;
     let [h, s, v] = if uses_bands { rgb_to_hsv(rgb[0], rgb[1], rgb[2]) } else { [0.0; 3] };

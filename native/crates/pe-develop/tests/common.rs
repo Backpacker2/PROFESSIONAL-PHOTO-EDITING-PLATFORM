@@ -2,6 +2,7 @@
 #![allow(dead_code)] // each test binary uses a different part of this module
 //! native/golden/develop.golden.ts (the TypeScript CPU reference renderer).
 
+use pe_develop::params::RenderContext;
 use pe_develop::settings::{unsupported_settings, DevelopSettings};
 use pe_develop::LinearImage;
 use serde::Deserialize;
@@ -11,6 +12,11 @@ pub struct GoldenCase {
     pub name: String,
     #[serde(rename = "isRaw")]
     pub is_raw: bool,
+    /// Size of the original the test photo is a preview of.
+    #[serde(rename = "fullWidth")]
+    pub full_width: u32,
+    #[serde(rename = "fullHeight")]
+    pub full_height: u32,
     pub settings: serde_json::Value,
     pub encoded: Vec<f32>,
     pub srgb: Vec<f32>,
@@ -22,6 +28,59 @@ pub struct Golden {
     pub height: u32,
     pub input: Vec<f32>,
     pub cases: Vec<GoldenCase>,
+    pub filters: FilterGolden,
+}
+
+/// The blur building blocks on their own, on a larger image (see `filterImage` in
+/// develop.golden.ts).
+#[derive(Deserialize)]
+pub struct FilterGolden {
+    pub width: u32,
+    pub height: u32,
+    #[serde(rename = "blurredLuma")]
+    pub blurred_luma: Vec<GoldenBlur>,
+    #[serde(rename = "darkChannel")]
+    pub dark_channel: GoldenDarkChannel,
+    pub atmosphere: GoldenAtmosphere,
+    pub proxy: GoldenProxy,
+}
+
+#[derive(Deserialize)]
+pub struct GoldenBlur {
+    pub sigma: f64,
+    #[serde(flatten)]
+    pub result: GoldenPlane,
+}
+
+#[derive(Deserialize)]
+pub struct GoldenDarkChannel {
+    pub atmosphere: [f64; 3],
+    #[serde(flatten)]
+    pub result: GoldenPlane,
+}
+
+/// A plane at 1/`factor` of the image resolution.
+#[derive(Deserialize)]
+pub struct GoldenPlane {
+    pub factor: u32,
+    pub width: u32,
+    pub height: u32,
+    pub plane: Vec<f32>,
+}
+
+#[derive(Deserialize)]
+pub struct GoldenAtmosphere {
+    pub matrix: [f64; 9],
+    pub result: [f64; 3],
+}
+
+#[derive(Deserialize)]
+pub struct GoldenProxy {
+    #[serde(rename = "maxSize")]
+    pub max_size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<f32>,
 }
 
 pub fn load() -> Golden {
@@ -29,6 +88,21 @@ pub fn load() -> Golden {
 }
 
 impl Golden {
+    /// The filter test image: shuffled pixels of the test photo (`filterImage` in
+    /// develop.golden.ts), as linear RGBA.
+    pub fn filter_image(&self) -> LinearImage {
+        let (fw, fh) = (self.filters.width, self.filters.height);
+        let mut data = Vec::with_capacity((fw * fh * 4) as usize);
+        for y in 0..fh {
+            for x in 0..fw {
+                let (sx, sy) = ((x * 5 + y) % self.width, (y * 7) % self.height);
+                let i = ((sy * self.width + sx) * 3) as usize;
+                data.extend_from_slice(&[self.input[i], self.input[i + 1], self.input[i + 2], 1.0]);
+            }
+        }
+        LinearImage { width: fw, height: fh, data }
+    }
+
     pub fn image(&self) -> LinearImage {
         let mut data = Vec::with_capacity(self.input.len() / 3 * 4);
         for px in self.input.chunks_exact(3) {
@@ -39,6 +113,10 @@ impl Golden {
 }
 
 impl GoldenCase {
+    pub fn context(&self, golden: &Golden) -> RenderContext {
+        RenderContext { full_width: self.full_width, full_height: self.full_height, ..RenderContext::new(self.is_raw, golden.width, golden.height) }
+    }
+
     pub fn settings(&self) -> DevelopSettings {
         assert!(unsupported_settings(&self.settings).is_empty(), "{}: case uses settings the port cannot render", self.name);
         serde_json::from_value(self.settings.clone()).expect("settings deserialise")

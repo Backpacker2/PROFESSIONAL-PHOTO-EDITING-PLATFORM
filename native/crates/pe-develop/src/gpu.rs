@@ -2,7 +2,9 @@
 //! Runs the shaders in shaders/, which must match the CPU reference renderer in cpu/.
 //!
 //! The source image is uploaded once ([`GpuRenderer::set_source`]); each render only uploads the
-//! parameters and the tone LUT, so moving a slider costs one dispatch plus the read-back.
+//! parameters and the tone LUT. Without blur-based settings a render is one dispatch plus the
+//! read-back; each blur pass (noise reduction, dehaze, clarity, texture, sharpening) adds its own
+//! dispatches, in the order of pipeline.rs.
 
 use std::sync::mpsc;
 use std::time::Instant;
@@ -10,8 +12,11 @@ use std::time::Instant;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::color::{conversion_matrix, ColorSpace, Mat3};
+use crate::color::{conversion_matrix, ColorSpace, Mat3, Vec3};
+use crate::cpu::dehaze::{dark_channel_factor, estimate_atmosphere, stats_proxy, DARK_CHANNEL_SIGMA, NO_ATMOSPHERE, STATS_PROXY_SIZE};
+use crate::cpu::filters::{blur_plan, gaussian_kernel, reduced_size, MAX_KERNEL_RADIUS};
 use crate::params::{GradeParams, RenderParams, MAX_POINT_COLORS};
+use crate::pipeline::Stage;
 use crate::tone_lut::LUT_SIZE;
 use crate::LinearImage;
 
@@ -21,7 +26,105 @@ const SHADER: &str = concat!(
     include_str!("shaders/color.wgsl"),
     include_str!("shaders/color_stage.wgsl"),
     include_str!("shaders/final_stage.wgsl"),
+    include_str!("shaders/dehaze.wgsl"),
+    include_str!("shaders/filters.wgsl"),
+    include_str!("shaders/noise_reduction.wgsl"),
 );
+
+/// Binding numbers of group 0 (see develop.wgsl). Each entry point uses a subset of them.
+mod binding {
+    pub const PARAMS: u32 = 0;
+    pub const PASS_ARGS: u32 = 1;
+    pub const IMG_IN: u32 = 2;
+    pub const LUT: u32 = 3;
+    pub const OUT_RGBA8: u32 = 4;
+    pub const OUT_F32: u32 = 5;
+    pub const IMG_OUT: u32 = 6;
+    pub const PLANES: u32 = 7;
+    pub const PLANE_IN: u32 = 8;
+    pub const PLANE_OUT: u32 = 9;
+}
+
+/// Storage buffers used by one entry point at most (develop_to_output). More than wgpu's
+/// downlevel default of 4, which every Metal, Vulkan and DirectX 12 GPU offers.
+const MAX_STORAGE_BUFFERS: u32 = 5;
+/// Bytes per pixel of an encoded image between passes (vec4<f32>, as the source).
+const IMAGE_BYTES_PER_PIXEL: u64 = 16;
+
+/// `PlaneInfo` in filters.wgsl: where a blurred plane lives in the planes buffer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct PlaneInfo {
+    /// In floats.
+    offset: u32,
+    width: u32,
+    height: u32,
+    /// Downsample factor relative to the image.
+    factor: u32,
+}
+
+impl PlaneInfo {
+    fn len(&self) -> u64 {
+        self.width as u64 * self.height as u64
+    }
+}
+
+/// The blurred planes of one render, packed into one buffer (unused ones stay zero).
+#[derive(Default)]
+struct PlaneLayout {
+    dark: PlaneInfo,
+    clarity: PlaneInfo,
+    texture: PlaneInfo,
+    sharpen: PlaneInfo,
+    /// Total size in floats.
+    len: u64,
+}
+
+impl PlaneLayout {
+    fn new(p: &RenderParams, width: u32, height: u32) -> Self {
+        let mut layout = PlaneLayout::default();
+        let mut place = |needed: bool, factor: u32| {
+            if !needed {
+                return PlaneInfo::default();
+            }
+            let (w, h) = reduced_size(width, height, factor);
+            let info = PlaneInfo { offset: layout.len as u32, width: w, height: h, factor };
+            layout.len += info.len();
+            info
+        };
+        let dark = place(p.dark_channel_needed(), dark_channel_factor(width, height));
+        let clarity = place(p.clarity != 0.0, blur_plan(p.clarity_sigma).0);
+        let texture = place(p.texture != 0.0, blur_plan(p.texture_sigma).0);
+        let sharpen = place(p.sharpening_active(), blur_plan(p.sharpen_sigma).0);
+        PlaneLayout { dark, clarity, texture, sharpen, ..layout }
+    }
+
+    fn largest(&self) -> u64 {
+        [self.dark, self.clarity, self.texture, self.sharpen].iter().map(PlaneInfo::len).max().unwrap_or(0)
+    }
+}
+
+/// `PassArgs` in develop.wgsl: the arguments of one dispatch.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PassArgs {
+    mode: [u32; 4],
+    plane: [u32; 4],
+    kernel: [[f32; 4]; KERNEL_VECTORS],
+}
+
+const KERNEL_VECTORS: usize = (2 * MAX_KERNEL_RADIUS + 1).div_ceil(4);
+
+impl PassArgs {
+    fn new(mode: [u32; 4]) -> Self {
+        PassArgs { mode, plane: [0; 4], kernel: [[0.0; 4]; KERNEL_VECTORS] }
+    }
+
+    /// A pass over a plane of `width` × `height`, reading at `input` and writing at `output`.
+    fn plane(mode: [u32; 4], input: u64, output: u64, width: u32, height: u32) -> Self {
+        PassArgs { plane: [input as u32, output as u32, width, height], ..Self::new(mode) }
+    }
+}
 
 /// `PointColor` in develop.wgsl.
 #[repr(C)]
@@ -53,10 +156,18 @@ struct GpuParams {
     vignette: [f32; 4],
     finish: [f32; 4],
     points: [GpuPointColor; MAX_POINT_COLORS],
+    nr: [f32; 4],
+    local: [f32; 4],
+    detail: [f32; 4],
+    atmosphere: [f32; 4],
+    dark_plane: PlaneInfo,
+    clarity_plane: PlaneInfo,
+    texture_plane: PlaneInfo,
+    sharpen_plane: PlaneInfo,
 }
 
 impl GpuParams {
-    fn new(p: &RenderParams, to_output: &Mat3, with_floats: bool) -> Self {
+    fn new(p: &RenderParams, to_output: &Mat3, with_floats: bool, atmosphere: Vec3, planes: &PlaneLayout) -> Self {
         let bands = |v: &[f64; 8]| -> [[f32; 4]; 2] { std::array::from_fn(|half| std::array::from_fn(|i| v[half * 4 + i] as f32)) };
         let grade = |g: &GradeParams| [g.tint[0] as f32, g.tint[1] as f32, g.tint[2] as f32, g.lum as f32];
         let mut points = [GpuPointColor::default(); MAX_POINT_COLORS];
@@ -85,6 +196,14 @@ impl GpuParams {
             vignette: [p.vignette_amount as f32, p.vignette_midpoint as f32, p.vignette_roundness as f32, p.vignette_feather as f32],
             finish: [p.vignette_highlights as f32, p.grain_amount as f32, p.grain_size as f32, p.grain_roughness as f32],
             points,
+            nr: [p.nr_luma_sigma as f32, p.nr_color_sigma as f32, p.nr_color_spread as f32, p.nr_radius as f32],
+            local: [(p.nr_luma * 1.5).min(1.0) as f32, (p.nr_color * 1.5).min(1.0) as f32, p.clarity as f32, p.texture as f32],
+            detail: [p.dehaze as f32, p.sharpen_amount as f32, p.sharpen_detail as f32, p.sharpen_masking as f32],
+            atmosphere: [atmosphere[0] as f32, atmosphere[1] as f32, atmosphere[2] as f32, 0.0],
+            dark_plane: planes.dark,
+            clarity_plane: planes.clarity,
+            texture_plane: planes.texture,
+            sharpen_plane: planes.sharpen,
         }
     }
 }
@@ -135,15 +254,39 @@ struct Source {
     width: u32,
     height: u32,
     buffer: wgpu::Buffer,
+    /// Small CPU copy for image statistics (dehaze atmosphere), as in the web app.
+    proxy: LinearImage,
+}
+
+/// One compute pipeline per entry point of the shaders.
+struct Pipelines {
+    develop_to_image: wgpu::ComputePipeline,
+    develop_to_output: wgpu::ComputePipeline,
+    noise_reduction: wgpu::ComputePipeline,
+    dark_downsample: wgpu::ComputePipeline,
+    luma_downsample: wgpu::ComputePipeline,
+    blur: wgpu::ComputePipeline,
+}
+
+/// Work buffers of the blur passes, kept between renders and grown when a render needs more.
+#[derive(Default)]
+struct Scratch {
+    /// Encoded images between passes (ping-pong).
+    images: [Option<wgpu::Buffer>; 2],
+    /// Planes being downsampled and blurred.
+    tmp_planes: [Option<wgpu::Buffer>; 2],
+    /// The finished planes the stages read (see [`PlaneLayout`]).
+    planes: Option<wgpu::Buffer>,
 }
 
 pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
+    pipelines: Pipelines,
     adapter_info: wgpu::AdapterInfo,
     max_binding: u64,
     source: Option<Source>,
+    scratch: Scratch,
 }
 
 pub struct GpuOutput {
@@ -156,6 +299,14 @@ pub struct GpuOutput {
     /// With `with_floats`: encoded output-space RGB (3 floats per pixel).
     pub output: Vec<f32>,
     pub timings: GpuTimings,
+}
+
+/// The buffers one render binds besides the scratch buffers.
+struct Frame<'a> {
+    params: wgpu::Buffer,
+    lut: wgpu::Buffer,
+    tmp_planes: [&'a wgpu::Buffer; 2],
+    planes: &'a wgpu::Buffer,
 }
 
 impl GpuRenderer {
@@ -175,26 +326,43 @@ impl GpuRenderer {
         let required_limits = wgpu::Limits {
             max_storage_buffer_binding_size: adapter_limits.max_storage_buffer_binding_size,
             max_buffer_size: adapter_limits.max_buffer_size,
+            max_storage_buffers_per_shader_stage: MAX_STORAGE_BUFFERS,
             ..wgpu::Limits::downlevel_defaults()
         };
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor { label: Some("pe-develop"), required_limits, ..Default::default() })
             .await
             .map_err(|e| GpuError::Device(e.to_string()))?;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("develop.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("develop"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let descriptor =
+            wgpu::ShaderModuleDescriptor { label: Some("develop.wgsl"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) };
+        // wgpu guards every loop against running forever. Direct3D 12's default shader compiler
+        // (FXC) fails on those guards ("forced to unroll loop, but unrolling failed"), so on
+        // Windows every render failed. Our shaders are our own code and every loop is bounded by
+        // counts this module sets, so the guard is dropped; buffer bounds checks stay on.
+        let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
+        // SAFETY: the shaders never index out of bounds unchecked (bounds checks remain enabled)
+        // and contain no unbounded loops: see the loop bounds in src/shaders/*.wgsl.
+        let module = unsafe { device.create_shader_module_trusted(descriptor, checks) };
+        let pipeline = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let pipelines = Pipelines {
+            develop_to_image: pipeline("develop_to_image"),
+            develop_to_output: pipeline("develop_to_output"),
+            noise_reduction: pipeline("noise_reduction"),
+            dark_downsample: pipeline("dark_downsample"),
+            luma_downsample: pipeline("luma_downsample"),
+            blur: pipeline("blur"),
+        };
         let max_binding = (adapter_limits.max_storage_buffer_binding_size as u64).min(adapter_limits.max_buffer_size);
-        Ok(GpuRenderer { device, queue, pipeline, adapter_info: adapter.get_info(), max_binding, source: None })
+        Ok(GpuRenderer { device, queue, pipelines, adapter_info: adapter.get_info(), max_binding, source: None, scratch: Scratch::default() })
     }
 
     /// Name and backend of the GPU, e.g. "Apple M1 (Metal)".
@@ -210,7 +378,7 @@ impl GpuRenderer {
     /// Uploads the linear source image. Kept on the GPU until replaced.
     pub fn set_source(&mut self, image: &LinearImage) -> Result<(), GpuError> {
         let pixels = image.width as u64 * image.height as u64;
-        let max_pixels = self.max_binding / 16;
+        let max_pixels = self.max_binding / IMAGE_BYTES_PER_PIXEL;
         if pixels > max_pixels {
             return Err(GpuError::TooLarge { pixels, max_pixels });
         }
@@ -219,12 +387,13 @@ impl GpuRenderer {
             contents: bytemuck::cast_slice(&image.data),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        self.source = Some(Source { width: image.width, height: image.height, buffer });
+        let proxy = stats_proxy(image, STATS_PROXY_SIZE).into_owned();
+        self.source = Some(Source { width: image.width, height: image.height, buffer, proxy });
         Ok(())
     }
 
     /// Renders the uploaded source. `with_floats` also returns the float results (for tests).
-    pub fn render(&self, p: &RenderParams, output_space: ColorSpace, with_floats: bool) -> Result<GpuOutput, GpuError> {
+    pub fn render(&mut self, p: &RenderParams, output_space: ColorSpace, with_floats: bool) -> Result<GpuOutput, GpuError> {
         let src = self.source.as_ref().ok_or(GpuError::NoSource)?;
         let (w, h) = (src.width, src.height);
         // Crop is not ported yet: the output is the source size.
@@ -234,20 +403,46 @@ impl GpuRenderer {
             return Err(GpuError::TooLarge { pixels, max_pixels: self.max_pixels() });
         }
         let start = Instant::now();
+        let segments = p.segments();
+        let layout = PlaneLayout::new(p, w, h);
+        let atmosphere = if p.dehaze != 0.0 { estimate_atmosphere(&src.proxy, &p.linear_matrix) } else { NO_ATMOSPHERE };
         let to_output = conversion_matrix(ColorSpace::Rec2020, output_space);
-        let gp = GpuParams::new(p, &to_output, with_floats);
+        let gp = GpuParams::new(p, &to_output, with_floats, atmosphere, &layout);
+
+        // Scratch buffers: one encoded image per pass result that is not the last, at most two
+        // alive at a time.
+        let intermediates = segments.len() - 1 + p.noise_reduction_active() as usize;
+        let image_size = pixels * IMAGE_BYTES_PER_PIXEL;
         let d = &self.device;
-        let uniform = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("params"),
-            contents: bytemuck::bytes_of(&gp),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let scratch = &mut self.scratch;
+        let image_count = intermediates.min(2);
+        for slot in &mut scratch.images[..image_count] {
+            ensure_buffer(d, slot, "image", image_size);
+        }
+        // Even unused, a binding needs a buffer: planes never drop below 16 bytes.
+        let plane_bytes = (layout.largest() * 4).max(16);
+        for slot in &mut scratch.tmp_planes {
+            ensure_buffer(d, slot, "plane", plane_bytes);
+        }
+        ensure_buffer(d, &mut scratch.planes, "planes", (layout.len * 4).max(16));
+        let scratch = &self.scratch;
+        let images: Vec<&wgpu::Buffer> = scratch.images[..image_count].iter().map(|b| b.as_ref().expect("allocated above")).collect();
+
         debug_assert_eq!(p.tone_lut.len(), LUT_SIZE * 4);
-        let lut = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("tone lut"),
-            contents: bytemuck::cast_slice(&p.tone_lut),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let frame = Frame {
+            params: d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("params"),
+                contents: bytemuck::bytes_of(&gp),
+                usage: wgpu::BufferUsages::UNIFORM,
+            }),
+            lut: d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("tone lut"),
+                contents: bytemuck::cast_slice(&p.tone_lut),
+                usage: wgpu::BufferUsages::STORAGE,
+            }),
+            tmp_planes: [scratch.tmp_planes[0].as_ref().expect("allocated above"), scratch.tmp_planes[1].as_ref().expect("allocated above")],
+            planes: scratch.planes.as_ref().expect("allocated above"),
+        };
         let rgba_size = pixels * 4;
         let float_size = if with_floats { pixels * 24 } else { 16 };
         let storage = |label, size| {
@@ -261,24 +456,50 @@ impl GpuRenderer {
         let read_rgba = readback("rgba8 read", rgba_size);
         let read_f32 = if with_floats { Some(readback("floats read", float_size)) } else { None };
 
-        let layout = self.pipeline.get_bind_group_layout(0);
-        let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("develop"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: src.buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: lut.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: out_rgba.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: out_f32.as_entire_binding() },
-            ],
-        });
         let mut encoder = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("develop") });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("develop"), timestamp_writes: None });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+            // The image the next pass reads: the source, then the scratch images in turn.
+            let mut input = &src.buffer;
+            let mut next_image = images.iter().copied().cycle();
+            for (k, segment) in segments.iter().enumerate() {
+                match segment.first {
+                    Stage::Linear => {}
+                    Stage::Tone => {
+                        if p.noise_reduction_active() {
+                            let out = next_image.next().expect("noise reduction has a scratch image");
+                            let b = [(binding::PARAMS, &frame.params), (binding::IMG_IN, input), (binding::IMG_OUT, out)];
+                            self.dispatch(&mut pass, &self.pipelines.noise_reduction, &b, (w, h));
+                            input = out;
+                        }
+                        if p.dark_channel_needed() {
+                            self.reduced_plane(&mut pass, &frame, &self.pipelines.dark_downsample, input, layout.dark, DARK_CHANNEL_SIGMA);
+                        }
+                    }
+                    Stage::Color => {
+                        if p.clarity != 0.0 {
+                            self.reduced_plane(&mut pass, &frame, &self.pipelines.luma_downsample, input, layout.clarity, blur_plan(p.clarity_sigma).1);
+                        }
+                        if p.texture != 0.0 {
+                            self.reduced_plane(&mut pass, &frame, &self.pipelines.luma_downsample, input, layout.texture, blur_plan(p.texture_sigma).1);
+                        }
+                    }
+                    Stage::Final => {
+                        self.reduced_plane(&mut pass, &frame, &self.pipelines.luma_downsample, input, layout.sharpen, blur_plan(p.sharpen_sigma).1);
+                    }
+                }
+                let args = self.args_buffer(PassArgs::new([segment.first as u32, segment.last as u32, 0, 0]));
+                let common = [(binding::PARAMS, &frame.params), (binding::PASS_ARGS, &args), (binding::IMG_IN, input), (binding::LUT, &frame.lut), (binding::PLANES, frame.planes)];
+                if k + 1 == segments.len() {
+                    let b = [&common[..], &[(binding::OUT_RGBA8, &out_rgba), (binding::OUT_F32, &out_f32)]].concat();
+                    self.dispatch(&mut pass, &self.pipelines.develop_to_output, &b, (w, h));
+                } else {
+                    let out = next_image.next().expect("a pass before the last has a scratch image");
+                    let b = [&common[..], &[(binding::IMG_OUT, out)]].concat();
+                    self.dispatch(&mut pass, &self.pipelines.develop_to_image, &b, (w, h));
+                    input = out;
+                }
+            }
         }
         encoder.copy_buffer_to_buffer(&out_rgba, 0, &read_rgba, 0, rgba_size);
         if let Some(rf) = &read_f32 {
@@ -320,4 +541,49 @@ impl GpuRenderer {
         let readback_ms = read_start.elapsed().as_secs_f64() * 1e3;
         Ok(GpuOutput { width: w, height: h, rgba8, encoded, output, timings: GpuTimings { compute_ms, readback_ms } })
     }
+
+    fn args_buffer(&self, args: PassArgs) -> wgpu::Buffer {
+        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("pass args"), contents: bytemuck::bytes_of(&args), usage: wgpu::BufferUsages::UNIFORM })
+    }
+
+    /// Runs `pipeline` over a `size.0` × `size.1` grid with exactly the bindings its entry point
+    /// uses (the pipelines have automatic layouts).
+    fn dispatch(&self, pass: &mut wgpu::ComputePass<'_>, pipeline: &wgpu::ComputePipeline, bindings: &[(u32, &wgpu::Buffer)], size: (u32, u32)) {
+        let entries: Vec<wgpu::BindGroupEntry> = bindings.iter().map(|&(binding, buffer)| wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }).collect();
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &entries });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(size.0.div_ceil(16), size.1.div_ceil(16), 1);
+    }
+
+    /// Downsamples `input` with `downsample` (block luma or dark channel) and blurs the result
+    /// with `sigma` (in plane pixels) into its place in the planes buffer.
+    fn reduced_plane(&self, pass: &mut wgpu::ComputePass<'_>, frame: &Frame, downsample: &wgpu::ComputePipeline, input: &wgpu::Buffer, info: PlaneInfo, sigma: f64) {
+        let size = (info.width, info.height);
+        let [tmp_a, tmp_b] = frame.tmp_planes;
+        let args = self.args_buffer(PassArgs::plane([info.factor, 0, 0, 0], 0, 0, info.width, info.height));
+        let b = [(binding::PARAMS, &frame.params), (binding::PASS_ARGS, &args), (binding::IMG_IN, input), (binding::PLANE_OUT, tmp_a)];
+        self.dispatch(pass, downsample, &b, size);
+
+        let weights = gaussian_kernel(sigma);
+        let mut kernel = [[0.0f32; 4]; KERNEL_VECTORS];
+        for (i, &wt) in weights.iter().enumerate() {
+            kernel[i / 4][i % 4] = wt;
+        }
+        let radius = (weights.len() / 2) as u32;
+        let horizontal = self.args_buffer(PassArgs { kernel, ..PassArgs::plane([radius, 0, 0, 0], 0, 0, info.width, info.height) });
+        let vertical = self.args_buffer(PassArgs { kernel, ..PassArgs::plane([radius, 1, 0, 0], 0, info.offset as u64, info.width, info.height) });
+        let b = [(binding::PASS_ARGS, &horizontal), (binding::PLANE_IN, tmp_a), (binding::PLANE_OUT, tmp_b)];
+        self.dispatch(pass, &self.pipelines.blur, &b, size);
+        let b = [(binding::PASS_ARGS, &vertical), (binding::PLANE_IN, tmp_b), (binding::PLANE_OUT, frame.planes)];
+        self.dispatch(pass, &self.pipelines.blur, &b, size);
+    }
+}
+
+/// Makes `slot` a storage buffer of at least `size` bytes, keeping the current one if it fits.
+fn ensure_buffer(device: &wgpu::Device, slot: &mut Option<wgpu::Buffer>, label: &str, size: u64) {
+    if slot.as_ref().is_some_and(|b| b.size() >= size) {
+        return;
+    }
+    *slot = Some(device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false }));
 }

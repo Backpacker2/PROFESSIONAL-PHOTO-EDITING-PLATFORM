@@ -101,7 +101,7 @@ impl PreviewRenderer {
         self.prepare();
         let source = self.source.as_ref().ok_or(PreviewError::NoSource)?;
         let params = build_render_params(settings, &source.context);
-        if let (true, Some(Ok(gpu))) = (source.on_gpu, &self.gpu) {
+        if let (true, Some(Ok(gpu))) = (source.on_gpu, self.gpu.as_mut()) {
             let out = gpu.render(&params, ColorSpace::Srgb, false).map_err(PreviewError::Gpu)?;
             return Ok(Frame {
                 width: out.width,

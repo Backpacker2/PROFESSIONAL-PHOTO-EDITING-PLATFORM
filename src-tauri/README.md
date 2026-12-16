@@ -11,8 +11,9 @@ device, there is no server and nothing in it costs money.
 | `src/lib.rs` | The app: opens the window, gives workers their Content Security Policy |
 | `src/commands.rs`, `src/engine.rs` | The Rust photo engine's commands for the page (see below) |
 | `capabilities/main.json` | The only permissions: the engine's commands, for the main window |
-| `icons/` | App icons, generated from `public/icon-512.png` with `npm run tauri -- icon public/icon-512.png` |
-| `gen/` | Created by `tauri android init` / `tauri ios init` (Android Studio and Xcode projects) |
+| `icons/` | App icons, generated from `public/icon-512.png` with `npm run tauri -- icon public/icon-512.png` (also writes the Android icons in `gen/android`) |
+| `gen/android/` | Android Studio project, made by `tauri android init` (Tauri CLI 2.13.1) and committed |
+| `gen/apple/` | Xcode project, made by `tauri ios init` on a Mac; not committed yet (CI generates it) |
 
 ## How it differs from the web app
 
@@ -176,12 +177,38 @@ yourself.
    - `ANDROID_HOME`: the SDK (macOS: `~/Library/Android/sdk`, Windows: `%LOCALAPPDATA%\Android\Sdk`)
    - `NDK_HOME`: `$ANDROID_HOME/ndk/<version>`
 3. `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`
-4. `npm run tauri -- android init` (creates `src-tauri/gen/android`; commit it).
+4. The Android Studio project is committed in `src-tauri/gen/android`. After a Tauri CLI upgrade
+   or an `identifier` change, recreate it: delete it, run `npm run tauri -- android init`, review
+   the diff and commit it.
 5. Emulator or phone (USB debugging on): `npm run tauri -- android dev`.
 6. An installable APK: `npm run tauri -- android build --apk --debug` (debug-signed), then
    `adb install` the APK from `src-tauri/gen/android/app/build/outputs/apk/`. A release build must
    be signed with your own key (free, made with `keytool`; see
    [Tauri: Android code signing](https://v2.tauri.app/distribute/sign/android/)).
+
+## Ready-made builds from CI
+
+GitHub Actions builds the app on free GitHub-hosted runners after every push to a `claude/**`
+branch that touches the app. Download: the repository on GitHub → **Actions** → pick the workflow
+→ the newest green run → **Artifacts** at the bottom of the page (you must be signed in to GitHub).
+Artefacts are kept for 7 days; run the workflow again with **Run workflow** for a fresh one.
+
+| Workflow | Runs | Artefact | Contents |
+| -------- | ---- | -------- | -------- |
+| `app-linux` | on push | `photo-editor-linux` | `.deb`, `.rpm`, `.AppImage` (after the smoke test passed) |
+| `app-windows` | on push | `photo-editor-windows` | `*-setup.exe` (NSIS) and `.msi` |
+| `app-android` | on push | `photo-editor-android-aarch64-debug` | debug APK for 64-bit ARM phones |
+| `app-apple` | manual only | `photo-editor-macos`, `photo-editor-ios-unsigned` | zipped `.app` + `.dmg`; zipped simulator `.app` + unsigned `.ipa` |
+| `native-windows` | on push | none | Rust core tests on Windows, GPU tests on WARP (software Direct3D 12) |
+
+None of them is signed (signing costs money), see the platform sections below for the first start.
+The Android APK is a debug build, signed with a throwaway debug key: allow installing from your
+file manager or browser, or use `adb install`. The unsigned `.ipa` cannot be installed as-is; it
+proves the device build; for your own iPhone, build it in Xcode with your free Personal Team
+(see iPhone / iPad).
+`app-apple` only runs when started by hand (Actions → app-apple → Run workflow): macOS runners
+were not acquired for this repository so far. Until `src-tauri/gen/apple` is committed, that
+workflow generates it and uploads it as the artefact `ios-xcode-project`.
 
 ## Not done yet
 
@@ -190,4 +217,5 @@ yourself.
   Rust core in `native/crates` step by step (docs/NATIVE_PLAN.md §10).
 - The cloud libraries (Supabase, Anthropic SDK) are still in the local bundle as unreachable code;
   the policy blocks every other host regardless.
-- Android: not built yet (the build machine could not download the Android SDK).
+- Android, Windows, macOS and iOS builds exist only in CI (this build machine has no Android SDK,
+  MSVC or Xcode) and are unproven until those workflows have passed; Linux is also tested locally.

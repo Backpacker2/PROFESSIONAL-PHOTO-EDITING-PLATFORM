@@ -231,13 +231,59 @@ impl Default for Grain {
     }
 }
 
-/// The rendered part of `effects`; texture, clarity and dehaze need blur passes and are not
-/// ported yet (reported by [`unsupported_settings`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Effects {
+    /// -100..100 each.
+    pub texture: f64,
+    pub clarity: f64,
+    pub dehaze: f64,
     pub vignette: Vignette,
     pub grain: Grain,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sharpening {
+    /// 0..150
+    pub amount: f64,
+    /// 0.5..3 pixels (at full resolution).
+    pub radius: f64,
+    /// 0..100: low values suppress halos.
+    pub detail: f64,
+    /// 0..100: restricts sharpening to edges.
+    pub masking: f64,
+}
+
+impl Default for Sharpening {
+    fn default() -> Self {
+        Sharpening { amount: 0.0, radius: 1.0, detail: 25.0, masking: 0.0 }
+    }
+}
+
+/// All 0..100.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NoiseReduction {
+    pub luminance: f64,
+    pub luminance_detail: f64,
+    pub luminance_contrast: f64,
+    pub color: f64,
+    pub color_detail: f64,
+    pub color_smoothness: f64,
+}
+
+impl Default for NoiseReduction {
+    fn default() -> Self {
+        NoiseReduction { luminance: 0.0, luminance_detail: 50.0, luminance_contrast: 0.0, color: 0.0, color_detail: 50.0, color_smoothness: 50.0 }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Detail {
+    pub sharpening: Sharpening,
+    pub noise_reduction: NoiseReduction,
 }
 
 /// Camera calibration: shifts the primaries of the colour pipeline. All -100..100.
@@ -267,6 +313,7 @@ pub struct DevelopSettings {
     pub black_and_white: BlackAndWhite,
     pub color_grading: ColorGrading,
     pub effects: Effects,
+    pub detail: Detail,
     pub calibration: Calibration,
 }
 
@@ -284,6 +331,7 @@ impl Default for DevelopSettings {
             black_and_white: BlackAndWhite::default(),
             color_grading: ColorGrading::default(),
             effects: Effects::default(),
+            detail: Detail::default(),
             calibration: Calibration::default(),
         }
     }
@@ -334,6 +382,19 @@ impl DevelopSettings {
         g.blending = clamp_or_zero(g.blending, 0.0, 100.0);
         g.balance = clamp_or_zero(g.balance, -100.0, 100.0);
 
+        let fx = &mut s.effects;
+        clamp_all([&mut fx.texture, &mut fx.clarity, &mut fx.dehaze], -100.0, 100.0);
+        let sh = &mut s.detail.sharpening;
+        sh.amount = clamp_or_zero(sh.amount, 0.0, 150.0);
+        sh.radius = clamp_or_zero(sh.radius, 0.5, 3.0);
+        clamp_all([&mut sh.detail, &mut sh.masking], 0.0, 100.0);
+        let nr = &mut s.detail.noise_reduction;
+        clamp_all(
+            [&mut nr.luminance, &mut nr.luminance_detail, &mut nr.luminance_contrast, &mut nr.color, &mut nr.color_detail, &mut nr.color_smoothness],
+            0.0,
+            100.0,
+        );
+
         let v = &mut s.effects.vignette;
         clamp_all([&mut v.amount, &mut v.roundness], -100.0, 100.0);
         clamp_all([&mut v.midpoint, &mut v.feather, &mut v.highlights], 0.0, 100.0);
@@ -367,15 +428,15 @@ const SUPPORTED_PATHS: [&str; 15] = [
     "pointColors",
     "blackAndWhite",
     "colorGrading",
-    "effects.vignette",
-    "effects.grain",
+    "effects",
+    "detail",
     "calibration",
     // Only "auto" changes the render (checked below); "asShot" and "custom" render alike.
     "whiteBalance.mode",
 ];
 
 /// Dotted paths of settings that differ from the web app's defaults but are not rendered by
-/// this port yet (for example `effects.clarity`), plus settings it renders only in part
+/// this port yet (for example `optics.distortion`), plus settings it renders only in part
 /// (a profile it does not know, automatic white balance).
 pub fn unsupported_settings(settings: &Value) -> Vec<String> {
     let defaults: Value = serde_json::from_str(WEB_DEFAULTS).expect("embedded defaults are valid JSON");
@@ -443,13 +504,14 @@ mod tests {
         v["effects"]["clarity"] = 30.into();
         v["effects"]["vignette"]["amount"] = (-40).into();
         v["detail"]["sharpening"]["amount"] = 40.into();
+        v["optics"]["distortion"] = 20.into();
         v["profile"] = "my-own-profile".into();
         v["whiteBalance"]["mode"] = "auto".into();
         v["light"]["exposure"] = 1.into();
         v["colorGrading"]["global"]["saturation"] = 20.into();
         let mut list = unsupported_settings(&v);
         list.sort();
-        assert_eq!(list, ["detail.sharpening.amount", "effects.clarity", "profile", "whiteBalance.mode"]);
+        assert_eq!(list, ["optics.distortion", "profile", "whiteBalance.mode"]);
     }
 
     #[test]
