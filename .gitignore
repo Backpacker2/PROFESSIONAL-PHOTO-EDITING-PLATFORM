@@ -52,3 +52,4 @@ next-env.d.ts
 /public/models/
 # AI test photos downloaded by `npm run fixtures`
 /tests/fixtures/ai/
+.claude/worktrees/

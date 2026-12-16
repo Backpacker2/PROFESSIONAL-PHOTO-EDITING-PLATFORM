@@ -22,9 +22,12 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 |----|------|-----------|-------|-------|
 | T1 | Tauri 2 shell around the existing Next.js UI; local-only product build (no Supabase/Stripe/cloud AI); Linux build verified; build docs for Windows/macOS/Android/iOS | M1 | agent | in progress |
 | T2 | Port the rest of colorStage (HSL mixer, B&W, point colour, colour grading, calibration) and finalStage (vignette, grain) to pe-develop, CPU + WGSL, golden-tested | M3 | agent | in progress |
-| T3 | Reuse research: LightCraft, RAWmakase, RapidRAW (ideas), Rust crates for catalogue/XMP/EXIF/encoders/ICC/AI → docs/REUSE.md | all | agent | in progress |
+| T3 | Reuse research → [docs/REUSE.md](../docs/REUSE.md) | all | agent | done |
 | T4 | Verify the Swift app on a Mac (owner, later) or a macOS CI runner (blocked: runner not acquired) | A | owner | blocked |
-| T5 | Check that GitHub Actions runs at all on this repo (Linux job); needed for Windows/Android CI | M1 | boss | todo |
+| T5 | Linux CI for the Rust core (`native-linux.yml`): tests incl. GPU on llvmpipe, clippy, FFI smoke | M1 | boss | done: Actions works on Linux; only macOS runners are not acquired. Rust pinned to 1.97.0 (`native/rust-toolchain.toml`) after CI's newer clippy failed |
+| T6 | Upgrade LibRaw to the current release (rsraw-sys bundles 0.21.3 from 2024): fork/vendor or own -sys crate; LibRaw source + CDDL notice shipped with builds | M2 | agent | todo |
+| T7 | Evaluate LightCraft craft-libs (craft-raw, craft-metadata, craft-cms; MIT/Apache, pin a commit) against our golden tests and fixtures | M2–M4 | agent | todo |
+| T8 | Export in Rust: encoders (image/png/tiff, jpeg-encoder, image-webp), ICC via moxcms, resize via fast_image_resize (golden test vs export/resize.ts) | M2 | agent | todo |
 
 ## Reflection log
 
@@ -34,6 +37,12 @@ One entry per finished task: what went well, what not, what changes.
   6e-8; worth repeating for every stage. Swift could not be compiled here and the macOS runner was
   never acquired: verify platform code in CI early, and prefer a shell (Tauri) that can be built
   and tested on Linux.
+
+- **T3 (reuse research).** Reading the actual LICENSE files and build scripts (not summaries)
+  caught a hidden trap: rsraw-sys says MIT but statically links LibRaw, so we must use LibRaw under
+  CDDL and ship its source. Rule added to docs/LICENSES.md. Lesson: verify licences at the source.
+- **T5 (Linux CI).** CI caught a lint that the local toolchain didn't know: pin toolchains so
+  agents, CI and owner see the same results.
 
 ## Phase A details
 

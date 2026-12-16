@@ -17,6 +17,25 @@
 | Supabase JS | MIT | Cloud backend client |
 | Stripe Node | MIT | Payments |
 
+### Native core (`native/`)
+
+| Component | Licence | Use |
+| --------- | ------- | --- |
+| LibRaw (compiled into the binary by `rsraw-sys`) | LGPL-2.1 or CDDL-1.0; used under **CDDL-1.0** because it is linked statically (the crate's "MIT" covers only its wrapper). Ship LibRaw's source and notices with every build | RAW decoding |
+| rsraw-sys | MIT | LibRaw bindings |
+| wgpu, bytemuck, pollster, serde, serde_json, image | MIT or Apache-2.0 | GPU renderer, data, image decoding |
+| UniFFI | MPL-2.0 (file-level copyleft: unmodified use is fine) | Swift/Kotlin bindings |
+
+### Reuse rules (see [REUSE.md](REUSE.md))
+
+- GPL/AGPL code (RapidRAW, darktable, RawTherapee, ART, CalibRaw) and statically linked LGPL crates
+  (rawler/dnglab, rawloader, imagepipe, lensfun-rs): ideas only, no code.
+- AI model weights must have a licence that allows free redistribution in a free product. Not
+  allowed: RMBG (CC BY-NC), SegFormer (NVIDIA non-commercial), MobileCLIP (research only),
+  InsightFace/SCRFD, Depth Anything V2 Base/Large. Record each model's weights licence *and*
+  training-data notes here before shipping it.
+- HEIC/HEVC: no OS codec that costs money (Windows Store add-on); use a free decoder.
+
 The four AI models are published by Google in MediaPipe's model storage. They are downloaded at build
 time by `scripts/fetch-models.mjs` (each checked by its SHA-256) and are not committed; the
 Apache-2.0 text is served with them (`/models/LICENSE`).
