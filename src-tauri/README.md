@@ -93,6 +93,13 @@ check when updating) and a second compile of the engine crates.
 
 Without the RAW samples (`npm run fixtures`) the RAW test in `src/engine.rs` prints `NOT RUN`.
 
+**Measured** (Linux container, 4 cores, llvmpipe, Canon 5D Mark II CR2, same web view; the smoke
+test prints these): Develop decode (half size, 1409 × 938) 0.9 s through the engine vs 1.0–1.2 s
+with WebAssembly; one rendered frame incl. transfer ≈ 80–100 ms, like WebGL on llvmpipe. The full-
+resolution decode (export) is slower through the engine, 5.5 s vs 3.3 s: LibRaw itself takes 2.2 s,
+but WebKitGTK's IPC moves only ~55 MB/s, and 21 MP of 16-bit RGB are 127 MB. Large images should
+stay in Rust (export in Rust, T8) rather than cross the IPC.
+
 ## Every platform: what you need
 
 - [Node.js](https://nodejs.org) 22 and npm, then `npm ci` in the repository.
