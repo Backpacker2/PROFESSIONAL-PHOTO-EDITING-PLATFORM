@@ -20,7 +20,7 @@ wgpu/WGSL on the GPU), and show it in a SwiftUI window on a Mac with sliders, fa
 | 6 | pe-cli: render/bench a RAW or JPEG to PNG, timings | done | `pe-cli render/bench`; GPU vs CPU PNG: max 1 code value apart on 0.005 % of pixels |
 | 7 | pe-ffi: UniFFI API (`Editor.open/render`), Swift bindings generated | done | `scripts/ffi_smoke.sh`: same scaffolding exercised through generated Python bindings (open, errors, 5 renders) |
 | 8 | apple/: SwiftUI app (Swift package, `PhotoPoc`), Swift CLI check (`PhotoPocCheck`), `build.sh` (xcframework) | written, not yet compiled | needs a Mac: see CI (task 9) |
-| 9 | CI on a macOS runner (`.github/workflows/native-macos.yml`): cargo test, FFI smoke, bench, xcframework, swift build, PhotoPocCheck | running | GitHub Actions run on branch `claude/rust-poc` |
+| 9 | CI on a macOS runner (`.github/workflows/native-macos.yml`): cargo test, FFI smoke, bench, xcframework, swift build, PhotoPocCheck | waiting for a runner | 1st attempt (run 49867876121): cancelled, "job was not acquired by a hosted runner" (GitHub macOS arm64 capacity / account limits), no code ran; re-run started |
 | 10 | Run on a real Mac, measure (owner) | todo | |
 
 ## Supported settings (so far)
