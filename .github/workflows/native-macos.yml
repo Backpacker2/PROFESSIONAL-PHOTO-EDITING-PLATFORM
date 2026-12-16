@@ -2,10 +2,8 @@
 # Rust tests, the FFI smoke test, the xcframework, the Swift package, and a Swift → Rust run.
 name: native-macos
 
+# Manual only: hosted macOS runners were not acquired for this repository (see native/PROGRESS.md).
 on:
-  push:
-    branches: [claude/rust-poc]
-    paths: ["native/**", ".github/workflows/native-macos.yml"]
   workflow_dispatch:
 
 jobs:

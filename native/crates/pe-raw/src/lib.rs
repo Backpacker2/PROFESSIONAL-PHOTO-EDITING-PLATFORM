@@ -214,15 +214,15 @@ pub fn downscale(image: &LinearImage, max_side: u32) -> LinearImage {
             for sy in y0..y1 {
                 for sx in x0..x1 {
                     let i = ((sy * image.width + sx) * 4) as usize;
-                    for c in 0..3 {
-                        sum[c] += image.data[i + c] as f64;
+                    for (total, &v) in sum.iter_mut().zip(&image.data[i..i + 3]) {
+                        *total += v as f64;
                     }
                 }
             }
             let count = ((y1 - y0) * (x1 - x0)) as f64;
             let o = ((y * w + x) * 4) as usize;
-            for c in 0..3 {
-                data[o + c] = (sum[c] / count) as f32;
+            for (out, total) in data[o..o + 3].iter_mut().zip(sum) {
+                *out = (total / count) as f32;
             }
             data[o + 3] = 1.0;
         }

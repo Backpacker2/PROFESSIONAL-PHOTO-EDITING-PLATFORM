@@ -1,0 +1,35 @@
+# Rust core tests on Linux, with a software Vulkan driver (llvmpipe) so the GPU tests really run.
+name: native-linux
+
+on:
+  push:
+    branches: [claude/rust-poc]
+    paths: ["native/**", ".github/workflows/native-linux.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages (software Vulkan driver, clang for bindgen)
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 clang
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: native-linux-${{ hashFiles('native/Cargo.lock') }}
+      - name: RAW samples
+        run: bash scripts/fetch-fixtures.sh
+      - name: Rust tests
+        working-directory: native
+        run: cargo test --release -- --nocapture
+      - name: Clippy
+        working-directory: native
+        run: cargo clippy --release --all-targets -- -D warnings
+      - name: FFI smoke test
+        working-directory: native
+        run: ./scripts/ffi_smoke.sh
