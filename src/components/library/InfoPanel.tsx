@@ -39,14 +39,14 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
           </div>
           <div className="flex items-center justify-between">
             <span className="text-dim">Label</span>
-            <span className="flex gap-1.5">
+            <span className="flex gap-1.5 pointer-coarse:gap-3">
               {(Object.keys(LABEL_COLORS) as Array<Exclude<ColorLabel, null>>).map((label) => (
                 <button
                   key={label}
                   type="button"
                   aria-label={`${label} label`}
                   aria-pressed={photo.colorLabel === label}
-                  className={`h-4 w-4 rounded-full ${LABEL_COLORS[label]} ${photo.colorLabel === label ? "ring-2 ring-text" : "opacity-50 hover:opacity-100"}`}
+                  className={`h-4 w-4 rounded-full pointer-coarse:h-8 pointer-coarse:w-8 ${LABEL_COLORS[label]} ${photo.colorLabel === label ? "ring-2 ring-text" : "opacity-50 hover:opacity-100"}`}
                   onClick={() => void update(targets, () => ({ colorLabel: photo.colorLabel === label ? null : label }))}
                 />
               ))}
@@ -62,7 +62,7 @@ export function InfoPanel({ photo, selection }: { photo: Photo | undefined; sele
               void update(targets, (p) => ({ metadata: { ...p.metadata, keywords: applyKeywordChange(p.metadata.keywords ?? [], added, removed) } }))
             }
           />
-          <button type="button" className="text-accent hover:underline" onClick={() => setSuggesting(true)}>
+          <button type="button" className="text-left text-accent hover:underline pointer-coarse:py-2" onClick={() => setSuggesting(true)}>
             Suggest title, caption and keywords (cloud AI)…
           </button>
           {suggesting && <CloudSuggestDialog key={photo.id} photo={photo} onClose={() => setSuggesting(false)} />}

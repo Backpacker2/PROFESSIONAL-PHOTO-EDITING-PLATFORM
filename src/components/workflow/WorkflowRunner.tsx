@@ -4,8 +4,12 @@ import { STEP_TYPES } from "@/modules/workflow";
 import { describe, useWorkflows } from "@/state/workflowStore";
 import { Button } from "../ui/Button";
 
-/** Floating panel for the running workflow: current step, Continue / Skip / Cancel, log. */
-export function WorkflowRunner() {
+/**
+ * Panel for the running workflow: current step, Continue / Skip / Cancel, log. It floats over the
+ * desktop layout; on a phone it is `docked` under the header, so a slide-up panel never covers it
+ * and it never covers the panel (the manual steps are done in those panels).
+ */
+export function WorkflowRunner({ docked = false }: { docked?: boolean }) {
   const run = useWorkflows((s) => s.run);
   const continueRun = useWorkflows((s) => s.continueRun);
   const skipStep = useWorkflows((s) => s.skipStep);
@@ -21,7 +25,11 @@ export function WorkflowRunner() {
       aria-label="Running workflow"
       data-testid="workflow-runner"
       data-status={run.status}
-      className="fixed bottom-32 left-1/2 z-40 w-80 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 space-y-2 rounded-lg border border-line bg-panel p-3 text-xs shadow-2xl"
+      className={
+        docked
+          ? "shrink-0 space-y-2 border-b border-line bg-panel px-3 py-2 text-xs"
+          : "fixed bottom-32 left-1/2 z-40 w-80 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 space-y-2 rounded-lg border border-line bg-panel p-3 text-xs shadow-2xl"
+      }
     >
       <header className="flex items-center gap-2">
         <span className="flex-1 truncate font-semibold">{run.workflow.name}</span>
@@ -46,7 +54,7 @@ export function WorkflowRunner() {
       {run.status === "cancelled" && <p className="text-dim">Workflow cancelled.</p>}
       {run.error && <p className="text-danger">{run.error}</p>}
       {run.log.length > 0 && (
-        <ol className="max-h-28 list-decimal space-y-0.5 overflow-auto pl-5 text-dim" data-testid="workflow-log">
+        <ol className={`${docked ? "max-h-16" : "max-h-28"} list-decimal space-y-0.5 overflow-auto pl-5 text-dim`} data-testid="workflow-log">
           {run.log.map((line, i) => (
             <li key={i}>{line}</li>
           ))}

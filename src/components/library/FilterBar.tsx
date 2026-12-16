@@ -81,7 +81,7 @@ export function FilterBar({ count, phone = false }: { count: number; phone?: boo
         <option value="unflagged">Unflagged</option>
         <option value="reject">Rejected</option>
       </select>
-      <div className="flex items-center gap-1" role="radiogroup" aria-label="Color label filter">
+      <div className="flex items-center gap-1 pointer-coarse:gap-3" role="radiogroup" aria-label="Color label filter">
         {(Object.keys(LABEL_COLORS) as Array<Exclude<ColorLabel, null>>).map((label) => (
           <button
             key={label}
@@ -89,7 +89,7 @@ export function FilterBar({ count, phone = false }: { count: number; phone?: boo
             role="radio"
             aria-checked={filter.colorLabel === label}
             aria-label={`${label} label`}
-            className={`h-3.5 w-3.5 rounded-full ${LABEL_COLORS[label]} ${filter.colorLabel === label ? "ring-2 ring-text" : "opacity-60 hover:opacity-100"}`}
+            className={`h-3.5 w-3.5 rounded-full pointer-coarse:h-8 pointer-coarse:w-8 ${LABEL_COLORS[label]} ${filter.colorLabel === label ? "ring-2 ring-text" : "opacity-60 hover:opacity-100"}`}
             onClick={() => setFilter({ colorLabel: filter.colorLabel === label ? undefined : label })}
           />
         ))}
@@ -141,12 +141,12 @@ export function FilterBar({ count, phone = false }: { count: number; phone?: boo
           onChange={(e) => setFilter({ dateTo: dateRuleValue(e.target.value, "lte") })}
         />
       </label>
-      <button type="button" className="text-accent hover:underline" aria-expanded={more} aria-controls="exposure-filters" onClick={() => setMore(!more)}>
+      <button type="button" className="text-accent hover:underline pointer-coarse:py-2" aria-expanded={more} aria-controls="exposure-filters" onClick={() => setMore(!more)}>
         {more ? "Fewer filters" : "More filters"}
         {exposureCount > 0 && ` (${exposureCount})`}
       </button>
       {active && (
-        <button type="button" className="text-accent hover:underline" onClick={clearFilter}>
+        <button type="button" className="text-accent hover:underline pointer-coarse:py-2" onClick={clearFilter}>
           Clear filters
         </button>
       )}
