@@ -35,6 +35,10 @@ are generated with `new Function`. Without that exception RAW files cannot be op
 LibRaw then fails with "Refused to evaluate a string as JavaScript because 'unsafe-eval' ... is
 not an allowed source"). The page itself never may use eval.
 
+`npm run tauri:dev` loads the Next.js dev server directly, so none of this policy applies there;
+check policy-related changes with a build (`npm run tauri:build -- --no-bundle` and
+`npm run test:tauri`).
+
 **Permissions.** The app exposes no commands and grants no capabilities (there is no
 `capabilities/` directory), so the page cannot call into the app or the system beyond what a
 browser allows. Add a capability only together with a feature that needs it.
