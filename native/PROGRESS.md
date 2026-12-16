@@ -21,7 +21,10 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 | ID | Task | Milestone | Owner | State |
 |----|------|-----------|-------|-------|
 | T1 | Tauri 2 shell around the existing Next.js UI; local-only product build (no Supabase/Stripe/cloud AI); Linux build verified; build docs for Windows/macOS/Android/iOS | M1 | agent | in progress |
-| T2 | Port the rest of colorStage (HSL mixer, B&W, point colour, colour grading, calibration) and finalStage (vignette, grain) to pe-develop, CPU + WGSL, golden-tested | M3 | agent | in progress |
+| T2 | Colour mixer, B&W, point colour, grading, calibration, vignette, grain, all 9 profiles in pe-develop (CPU + WGSL) | M3 | agent | done: 54 golden cases, CPU vs TS max diff 0, GPU vs CPU ≤ 7.2e-6 |
+| T9 | Blur-based passes in pe-develop: clarity, texture, sharpening, noise reduction, dehaze (separate GPU passes), golden-tested | M3 | agent | in progress |
+| T10 | Crop and geometry/optics (output size ≠ source size; asserts in gpu.rs mark the hook) | M3 | agent | todo |
+| T11 | Web app bug found by T2: `profileAmount` is used before clamping in profiles.ts (`resolveEffectiveSettings`); fix in TS, regenerate golden data (the Rust test then fails on purpose: fix Rust the same way) | M3 | agent | todo |
 | T3 | Reuse research → [docs/REUSE.md](../docs/REUSE.md) | all | agent | done |
 | T4 | Verify the Swift app on a Mac (owner, later) or a macOS CI runner (blocked: runner not acquired) | A | owner | blocked |
 | T5 | Linux CI for the Rust core (`native-linux.yml`): tests incl. GPU on llvmpipe, clippy, FFI smoke | M1 | boss | done: Actions works on Linux; only macOS runners are not acquired. Rust pinned to 1.97.0 (`native/rust-toolchain.toml`) after CI's newer clippy failed |
@@ -43,6 +46,11 @@ One entry per finished task: what went well, what not, what changes.
   CDDL and ship its source. Rule added to docs/LICENSES.md. Lesson: verify licences at the source.
 - **T5 (Linux CI).** CI caught a lint that the local toolchain didn't know: pin toolchains so
   agents, CI and owner see the same results.
+
+- **T2 (colour/final stages).** Matching TS storage precision (Float32Array band weights) took the
+  diff from 6e-8 to exactly 0; golden tests also surfaced a real TS bug (T11). The agent split CPU
+  and WGSL into one module per stage: keep that structure. Big commits are hard to avoid when CPU,
+  GPU and golden data must change together; acceptable when tests stay green.
 
 ## Phase A details
 
@@ -68,9 +76,9 @@ wgpu/WGSL on the GPU), and show it in a SwiftUI window on a Mac with sliders, fa
 
 ## Supported settings (so far)
 
-White balance (temperature, tint; mode "asShot"), exposure, contrast, highlights, shadows, whites,
-blacks, parametric tone curve, point curves (master/R/G/B), vibrance, saturation; profile
-"Standard" incl. its RAW base contrast. Any other setting that differs from the web app's
+White balance (temperature, tint), light, parametric + point tone curves, vibrance, saturation,
+colour mixer, point colour, black & white, colour grading, calibration, vignette, grain, all 9
+profiles (look, RAW base contrast, amount). Any other setting that differs from the web app's
 defaults is listed by `pe_develop::settings::unsupported_settings` (never silently ignored).
 
 ## How to run
@@ -113,5 +121,5 @@ swift run -c release PhotoPocCheck ../../tests/fixtures/raw/canon-eos-m50.cr3   
 - **Blocker for task 8/9/10:** nothing Swift has been compiled yet. First thing on a Mac: `cd native/apple && ./build.sh && swift run -c release PhotoPocCheck <photo>`; fix compile errors there (most likely spots: Swift concurrency warnings in EditorModel.swift, linker flags in Package.swift).
 - After that works, phase A's remaining question is speed on real hardware: note the PhotoPocCheck numbers and the frames/s shown in the app here.
 - Possible next step after phase A: render straight into a CAMetalLayer (wgpu surface) instead of reading pixels back, see docs/NATIVE_PLAN.md §3.
-- Keep cpu.rs, develop.wgsl and the TypeScript pixelOps.ts in step; the tests above catch drift.
+- Keep `pe-develop/src/cpu/`, `src/shaders/` and the TypeScript pixelOps.ts in step; the tests above catch drift.
 - The Swift part cannot be compiled in a Linux container: verify it on the macOS CI runner.
