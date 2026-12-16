@@ -31,12 +31,16 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 | T6 | Own `libraw-sys` crate vendoring LibRaw 0.23.0-Snapshot202611 (master 81b02b2d, pinned SHA-256), hand-written bindings, no bindgen | M2 | agent | done: all fixtures decode; fixes the Sony FX30 colour matrix and edge crop; MinGW cross-build links; MSVC/iOS/Android not built yet |
 | T7 | Evaluate LightCraft craft-libs (craft-raw, craft-metadata, craft-cms; MIT/Apache, pin a commit) against our golden tests and fixtures | M2–M4 | agent | todo |
 | T8 | Export in Rust: encoders (image/png/tiff, jpeg-encoder, image-webp), ICC via moxcms, resize via fast_image_resize (golden test vs export/resize.ts) | M2 | agent | in progress |
-| T12 | M2: Rust engine inside the Tauri app: `src-tauri` uses pe-raw/pe-develop through Tauri commands (open RAW → render preview → binary frame to the page), feature-detected in the UI so the browser build keeps the WASM/WebGL path | M2 | agent | in progress |
-| T13 | CI for all platforms on free GitHub runners: app-linux, native-windows + app-windows, app-android, app-apple (manual) | M1 | agent | done: Android debug APK and Linux bundles build in CI; native-windows found a real bug (FXC could not compile the shader: every Windows GPU render failed), fixed by dropping wgpu's loop guard for our trusted shaders |
+| T12 | M2: Rust engine inside the Tauri app: commands `open_photo` (bytes, not paths), `preview_pixels`, `render_preview`, `engine_info`; ACL grants only these to the main window; `src/lib/nativeEngine.ts` used for RAW decode in Develop/export/Auto Tone | M2 | agent | done: smoke test decodes + renders a CR2 through IPC in the real app; half-size decode 0.9–1.1 s vs 1.0–1.2 s WASM; full-size decode slower (5.5 s vs 3.3 s: 127 MB over IPC) until export moves to Rust (T8); Android falls back to WASM (no raw IPC bodies) |
+| T13 | CI for all platforms on free GitHub runners: app-linux, native-windows + app-windows, app-android, app-apple (manual) | M1 | agent | done: Linux, Windows (installer + native tests, GPU tests on DX12 WARP, max diff ≤ 1e-6) and Android APK all green. Windows found a real bug: FXC could not compile `band_weights` (indexed write in a loop); rewritten loop-free |
+| T19 | `next build` runs out of memory (11 GB) when `native/target`, `src-tauri/target` or `.claude/worktrees` are inside the tree: exclude them in next.config.ts / tsconfig / tracing; combine with T14 (drop cloud libs from the local bundle) | M1 | agent | in progress |
+| T20 | Native engine on Android: Tauri cannot pass raw request bodies there; use a Channel/chunked transfer or a custom URI scheme, so Android also decodes with LibRaw 0.23 | M2 | agent | todo |
+| T21 | Robustness: decode limits for untrusted files (image crate `Limits`, LibRaw memory caps), fuzz pe-raw open with cargo-fuzz; native LibRaw no longer has the WASM sandbox | G13 | agent | todo |
+| T22 | Use `render_preview` for Develop in the app once pe-develop covers crop and masks (after T10); then Develop runs fully on the Rust GPU engine | M3 | agent | todo |
 | T17 | Expose the new develop settings (detail, effects, colour, grading, …) through pe-ffi `Adjustments`, or better: accept the DevelopSettings JSON like pe-cli | M2 | agent | todo |
 | T18 | Faster GPU blurs: workgroup shared memory, separable passes, half-precision intermediates; target < 16 ms per 2560 px frame on a real GPU | G2 | agent | todo |
 | T16 | After the first app-apple run, commit the generated `src-tauri/gen/apple`; drop the unneeded Android `INTERNET` permission if the local app works without it | M1 | boss | todo |
-| T14 | Drop the unreachable cloud libraries (Supabase, Anthropic) from the local bundle | M1 | agent | todo |
+| T14 | Drop the unreachable cloud libraries (Supabase, Anthropic) from the local bundle | M1 | agent | in progress (with T19) |
 | T15 | zlib in libraw-sys (deflate/HDR-merge DNGs) | M2 | agent | todo |
 
 ## Reflection log
@@ -78,6 +82,15 @@ One entry per finished task: what went well, what not, what changes.
   fallback got ~12% slower for default settings (stage dispatch); acceptable, revisit in T18.
 - **Windows CI.** The first Windows run paid for itself: wgpu's default DX12 compiler rejected the
   shader, which would have broken every Windows user. Cheap CI on a real target beats reasoning.
+
+- **T12 (engine in app).** Measuring first paid off (16-bit instead of f32 cut transfer 4×), and
+  reading Tauri's source settled ACL enforcement, the IPC CSP entries and Android's limits. Lesson
+  for the boss: run a cheap IPC throughput test before designing around moving pixels; large
+  images should stay in Rust (export in Rust, T8). After merging, `npm ci` is needed when an agent
+  adds a package: 12 "failed" test files were only a missing `@tauri-apps/api`.
+- **Windows fix, take two.** The first fix (dropping wgpu's loop guard) was a plausible guess that
+  CI disproved within the hour; reverting it kept `unsafe` out. Verify a fix on the failing target
+  before calling it fixed.
 
 ## Phase A details
 
