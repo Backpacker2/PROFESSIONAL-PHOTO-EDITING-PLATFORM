@@ -1,0 +1,136 @@
+# The app for macOS (.app and .dmg) and iPhone/iPad (simulator .app and an unsigned .ipa), built
+# without signing: signing needs the paid Apple Developer Program. Install steps for your own Mac
+# and iPhone are in src-tauri/README.md.
+name: app-apple
+
+# Manual only: hosted macOS runners were not acquired for this repository (see native/PROGRESS.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-rust
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.5"
+          cache: npm
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+            !src-tauri/target/release/bundle
+          key: app-macos-${{ hashFiles('src-tauri/Cargo.lock', 'native/rust-toolchain.toml') }}
+          restore-keys: app-macos-
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Build the app and the disk image (npm run tauri:build)
+        run: npm run tauri:build -- --bundles app,dmg
+
+      # An artefact does not keep file modes or symlinks; ditto zips the .app as macOS expects.
+      - name: Zip the .app
+        working-directory: src-tauri/target/release/bundle/macos
+        run: for app in *.app; do ditto -c -k --keepParent "$app" "$app.zip"; done
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v5
+        with:
+          name: photo-editor-macos
+          path: |
+            src-tauri/target/release/bundle/macos/*.app.zip
+            src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: aarch64-apple-ios aarch64-apple-ios-sim
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.5"
+          cache: npm
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: app-ios-${{ hashFiles('src-tauri/Cargo.lock', 'native/rust-toolchain.toml') }}
+          restore-keys: app-ios-
+
+      - name: Tool versions (Xcode, XcodeGen, CocoaPods)
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen --version
+          pod --version
+
+      - name: npm ci
+        run: npm ci
+
+      # src-tauri/gen/apple can only be generated on a Mac. Until it is committed, CI generates it
+      # and uploads it (artefact "ios-xcode-project") so it can be reviewed and committed.
+      - name: Generate the Xcode project if it is not committed (tauri ios init)
+        run: |
+          if [[ -d src-tauri/gen/apple ]]; then
+            echo "Using the committed src-tauri/gen/apple"
+          else
+            npm run tauri -- ios init --ci
+          fi
+
+      - name: Upload the Xcode project
+        uses: actions/upload-artifact@v5
+        with:
+          name: ios-xcode-project
+          path: src-tauri/gen/apple/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build for the iOS simulator (tauri ios build --target aarch64-sim)
+        run: npm run tauri -- ios build --target aarch64-sim --no-sign
+
+      - name: Build for iPhone and iPad, unsigned .ipa (tauri ios build --no-sign)
+        run: npm run tauri -- ios build --target aarch64 --no-sign
+
+      - name: Zip the simulator .app
+        working-directory: src-tauri/gen/apple/build
+        run: find . -maxdepth 2 -name '*.app' -exec ditto -c -k --keepParent {} {}.zip \;
+
+      - name: Upload the iOS builds
+        uses: actions/upload-artifact@v5
+        with:
+          name: photo-editor-ios-unsigned
+          path: |
+            src-tauri/gen/apple/build/**/*.app.zip
+            src-tauri/gen/apple/build/**/*.ipa
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

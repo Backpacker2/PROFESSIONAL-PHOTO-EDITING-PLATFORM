@@ -1,0 +1,97 @@
+# The installable app (src-tauri/) on Linux: builds the .deb, .rpm and AppImage, runs the WebDriver
+# smoke test (tests/tauri/smoke.mjs) under Xvfb, and uploads the installers as artefacts.
+name: app-linux
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "src-tauri/**"
+      - "native/crates/**"
+      - "native/Cargo.lock"
+      - "native/rust-toolchain.toml"
+      - "scripts/*.mjs"
+      - "third_party/**"
+      - "tests/tauri/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.ts"
+      - "tsconfig.json"
+      - ".github/actions/setup-rust/**"
+      - ".github/workflows/app-linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: System packages (Tauri build dependencies, WebKit WebDriver, Xvfb)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb
+
+      - uses: ./.github/actions/setup-rust
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.5"
+          cache: npm
+
+      # Also keeps the AppImage tools that the Tauri CLI downloads on its first bundle.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.cache/tauri/
+            src-tauri/target/
+            !src-tauri/target/release/bundle
+          key: app-linux-${{ hashFiles('src-tauri/Cargo.lock', 'native/rust-toolchain.toml') }}
+          restore-keys: app-linux-
+
+      - name: Install tauri-driver (WebDriver for the smoke test)
+        run: cargo install tauri-driver --locked --version 2.0.6
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Build the app and the installers (npm run tauri:build)
+        run: npm run tauri:build
+
+      - name: Smoke test of the built app (npm run test:tauri, under Xvfb)
+        run: xvfb-run -a npm run test:tauri
+
+      - name: Upload the smoke test screenshot
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: linux-smoke-screenshot
+          path: test-results/tauri-smoke.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@v5
+        with:
+          name: photo-editor-linux
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
