@@ -179,6 +179,41 @@ test("mobile: every control in the bars and panels is big enough for a finger", 
   }
 });
 
+test("mobile: the one-line workflow bar says what each step does, and a step that asks first shows its details", async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, [JPEG_A], page.getByTestId("tab-import"));
+  await page.getByRole("button", { name: "Workflows" }).tap();
+  const dialog = page.getByRole("dialog", { name: "Workflows" });
+  await dialog.getByRole("button", { name: "Client delivery" }).tap();
+  await dialog.getByTestId("run-workflow").tap();
+  const runner = page.getByTestId("workflow-runner");
+  const summary = runner.getByRole("status");
+  const toggle = (name: string) => runner.getByRole("button", { name }).tap();
+
+  // A manual step: its instruction is on the bar; the details stay closed.
+  await expect(runner).toHaveAttribute("data-status", "waiting");
+  await expect(summary).toContainText("Rate and flag the photos, then continue.");
+  await expect(runner.getByRole("button", { name: "Show workflow details" })).toBeVisible();
+  await page.locator("[data-photo-id]").first().tap();
+  await page.getByTestId("tab-info").tap();
+  await page.getByTestId("mobile-sheet").getByRole("button", { name: "Pick (P)" }).tap();
+  await page.getByTestId("tab-info").tap();
+  await runner.getByTestId("workflow-continue").tap();
+  await expect(summary).toContainText("Edit the photos, then continue.");
+  await runner.getByTestId("workflow-continue").tap();
+
+  // The export asks first: its details open by themselves, naming the export preset.
+  await expect(runner.getByTestId("workflow-continue")).toHaveText("Run step");
+  await expect(runner).toContainText("Run this step now? Export with “Full size JPEG (sRGB)”.");
+  await toggle("Hide workflow details");
+  await expect(runner).not.toContainText("Run this step now?");
+  await toggle("Show workflow details");
+  await runner.getByRole("button", { name: "Cancel workflow" }).tap();
+  await expect(runner).toHaveAttribute("data-status", "cancelled");
+  // The finished run's details start closed.
+  await expect(runner.getByRole("button", { name: "Show workflow details" })).toBeVisible();
+});
+
 test.describe("phone on its side", () => {
   test.use({ viewport: { width: 863, height: 360 } });
   test("mobile: a phone turned on its side keeps the phone layout", async ({ page }) => {

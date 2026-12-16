@@ -9,8 +9,10 @@ import { Button, IconButton } from "../ui/Button";
  * Panel for the running workflow: current step, Continue / Skip / Cancel, log. It floats over the
  * desktop layout; on a phone it is `docked` under the header, so a slide-up panel never covers it
  * and it never covers the panel (the manual steps are done in those panels). Docked, it is one
- * line (name, current step, the main action) that opens to the details, so a phone on its side
- * keeps room for the photo.
+ * line (name, what the current step does, the main action) that opens to the details, so a phone
+ * on its side keeps room for the photo. The details open by themselves for a step that asks before
+ * it runs, so its full description is read before "Run step"; opening or closing them by hand holds
+ * for the current step only.
  */
 export function WorkflowRunner({ docked = false }: { docked?: boolean }) {
   const run = useWorkflows((s) => s.run);
@@ -18,9 +20,12 @@ export function WorkflowRunner({ docked = false }: { docked?: boolean }) {
   const skipStep = useWorkflows((s) => s.skipStep);
   const cancelRun = useWorkflows((s) => s.cancelRun);
   const dismissRun = useWorkflows((s) => s.dismissRun);
-  const [expanded, setExpanded] = useState(false);
+  const [toggled, setToggled] = useState<{ step: string; open: boolean } | null>(null);
   if (!run) return null;
   const step = run.workflow.steps[run.index];
+  const stepKey = `${run.workflow.id}\n${run.index}\n${run.status}\n${run.waitingFor ?? ""}`;
+  const asks = run.status === "waiting" && run.waitingFor === "confirm";
+  const expanded = toggled?.step === stepKey ? toggled.open : asks;
   const active = run.status === "running" || run.status === "waiting";
   const total = run.workflow.steps.length;
   const waiting = run.status === "waiting" && step;
@@ -40,7 +45,7 @@ export function WorkflowRunner({ docked = false }: { docked?: boolean }) {
     const summary = run.error
       ? run.error
       : waiting
-        ? STEP_TYPES[step.type].label
+        ? describe(step)
         : run.status === "running"
           ? "Running…"
           : run.status === "done"
@@ -65,7 +70,7 @@ export function WorkflowRunner({ docked = false }: { docked?: boolean }) {
             icon={expanded ? "chevronDown" : "chevronRight"}
             label={expanded ? "Hide workflow details" : "Show workflow details"}
             active={expanded}
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => setToggled({ step: stepKey, open: !expanded })}
           />
         </header>
         {expanded && (
