@@ -8,5 +8,5 @@ publish.workspace = true
 
 [dependencies]
 pe-develop = { path = "../pe-develop" }
-rsraw-sys.workspace = true
+libraw-sys.workspace = true
 image.workspace = true
