@@ -5,7 +5,7 @@ name: native-windows
 on:
   push:
     branches: ["claude/**"]
-    paths: ["native/**", ".github/actions/setup-rust/**", ".github/workflows/native-windows.yml"]
+    paths: ["native/**", "!native/**/*.md", ".github/actions/setup-rust/**", ".github/workflows/native-windows.yml"]
   workflow_dispatch:
 
 permissions:

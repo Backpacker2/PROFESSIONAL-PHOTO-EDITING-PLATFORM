@@ -22,7 +22,7 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 |----|------|-----------|-------|-------|
 | T1 | Tauri 2 shell (`src-tauri/`) around the static export of the UI; local-only build (`BUILD_TARGET=local`: no billing/sync/cloud AI); CSP incl. workers | M1 | agent | done: Linux .deb/.rpm/AppImage build, WebDriver smoke test (`npm run test:tauri`) passes incl. RAW import; Android blocked here (dl.google.com); steps per platform in `src-tauri/README.md` |
 | T2 | Colour mixer, B&W, point colour, grading, calibration, vignette, grain, all 9 profiles in pe-develop (CPU + WGSL) | M3 | agent | done: 54 golden cases, CPU vs TS max diff 0, GPU vs CPU ≤ 7.2e-6 |
-| T9 | Blur-based passes in pe-develop: clarity, texture, sharpening, noise reduction, dehaze (separate GPU passes), golden-tested | M3 | agent | in progress |
+| T9 | Clarity, texture, sharpening, noise reduction, dehaze in pe-develop (`src/pipeline.rs` splits passes only where a blur needs the whole image) | M3 | agent | done: 72 golden cases + filter tests, CPU vs TS max diff 0, GPU vs CPU ≤ 2.7e-6; `GpuRenderer::render` is now `&mut self` |
 | T10 | Crop and geometry/optics (output size ≠ source size; asserts in gpu.rs mark the hook) | M3 | agent | todo |
 | T11 | Web app bug found by T2: `profileAmount` is used before clamping in profiles.ts (`resolveEffectiveSettings`); fix in TS, regenerate golden data (the Rust test then fails on purpose: fix Rust the same way) | M3 | agent | todo |
 | T3 | Reuse research → [docs/REUSE.md](../docs/REUSE.md) | all | agent | done |
@@ -32,7 +32,9 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 | T7 | Evaluate LightCraft craft-libs (craft-raw, craft-metadata, craft-cms; MIT/Apache, pin a commit) against our golden tests and fixtures | M2–M4 | agent | todo |
 | T8 | Export in Rust: encoders (image/png/tiff, jpeg-encoder, image-webp), ICC via moxcms, resize via fast_image_resize (golden test vs export/resize.ts) | M2 | agent | todo |
 | T12 | M2: Rust engine inside the Tauri app: `src-tauri` uses pe-raw/pe-develop through Tauri commands (open RAW → render preview → binary frame to the page), feature-detected in the UI so the browser build keeps the WASM/WebGL path | M2 | agent | in progress |
-| T13 | CI for all platforms on free GitHub runners: app-linux (bundles + smoke test), native-windows + app-windows (MSVC, WARP GPU, NSIS/MSI), app-android (debug APK from committed `src-tauri/gen/android`), app-apple (manual: .app/.dmg, unsigned iOS sim/.ipa) | M1 | agent | merged; awaiting first CI results (see reflection log) |
+| T13 | CI for all platforms on free GitHub runners: app-linux, native-windows + app-windows, app-android, app-apple (manual) | M1 | agent | done: Android debug APK and Linux bundles build in CI; native-windows found a real bug (FXC could not compile the shader: every Windows GPU render failed), fixed by dropping wgpu's loop guard for our trusted shaders |
+| T17 | Expose the new develop settings (detail, effects, colour, grading, …) through pe-ffi `Adjustments`, or better: accept the DevelopSettings JSON like pe-cli | M2 | agent | todo |
+| T18 | Faster GPU blurs: workgroup shared memory, separable passes, half-precision intermediates; target < 16 ms per 2560 px frame on a real GPU | G2 | agent | todo |
 | T16 | After the first app-apple run, commit the generated `src-tauri/gen/apple`; drop the unneeded Android `INTERNET` permission if the local app works without it | M1 | boss | todo |
 | T14 | Drop the unreachable cloud libraries (Supabase, Anthropic) from the local bundle | M1 | agent | todo |
 | T15 | zlib in libraw-sys (deflate/HDR-merge DNGs) | M2 | agent | todo |
@@ -70,6 +72,12 @@ One entry per finished task: what went well, what not, what changes.
   (`--no-sign`, `aarch64-sim`, WARP, libc++_shared) instead of guessing. Discovering that
   `tauri android init` runs offline turned generated code into a reviewed, committed project.
   Free-tier limits matter: Windows minutes count double, artefacts are kept 7 days.
+
+- **T9 (blur passes).** Porting in the TypeScript's own order gave diff 0 at the first try again.
+  Timing on this shared machine swings 2×: use interleaved runs or instruction counts. The CPU
+  fallback got ~12% slower for default settings (stage dispatch); acceptable, revisit in T18.
+- **Windows CI.** The first Windows run paid for itself: wgpu's default DX12 compiler rejected the
+  shader, which would have broken every Windows user. Cheap CI on a real target beats reasoning.
 
 ## Phase A details
 

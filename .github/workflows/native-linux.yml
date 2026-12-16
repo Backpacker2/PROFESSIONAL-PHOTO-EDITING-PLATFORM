@@ -4,7 +4,7 @@ name: native-linux
 on:
   push:
     branches: [claude/rust-poc]
-    paths: ["native/**", ".github/workflows/native-linux.yml"]
+    paths: ["native/**", "!native/**/*.md", ".github/workflows/native-linux.yml"]
   workflow_dispatch:
 
 jobs:
