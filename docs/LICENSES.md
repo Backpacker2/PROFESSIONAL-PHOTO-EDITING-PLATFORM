@@ -16,6 +16,7 @@
 | DeepLab v3 segmentation model (MediaPipe build) | Not stated in the file and no model card found; DeepLab is published in tensorflow/models, an Apache-2.0 repository. To be confirmed, see TODO | AI selections of subjects other than people |
 | Supabase JS | MIT | Cloud backend client |
 | Stripe Node | MIT | Payments |
+| Tauri 2 (`tauri`, `tauri-build`, `@tauri-apps/cli`; `tauri-driver` for the smoke test) | MIT or Apache-2.0 | Installable app shell (`src-tauri`); its Rust dependencies (Linux, checked with `cargo metadata`) are permissive (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0), plus five MPL-2.0 crates (`cssparser`, `cssparser-macros`, `selectors`, `dtoa-short`, `option-ext`): file-level copyleft, which only matters if those files are modified |
 
 The four AI models are published by Google in MediaPipe's model storage. They are downloaded at build
 time by `scripts/fetch-models.mjs` (each checked by its SHA-256) and are not committed; the
