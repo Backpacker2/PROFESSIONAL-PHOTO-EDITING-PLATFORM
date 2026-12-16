@@ -1,0 +1,4 @@
+# One Rust version for local builds, CI and agents (reproducible builds; update deliberately).
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
