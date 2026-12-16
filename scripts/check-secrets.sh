@@ -35,7 +35,8 @@ gitleaks git --no-banner --redact --pre-commit --staged . || status=1
 diff_base=${range%%..*}
 emails=$( { [[ -n "$diff_base" ]] && git diff "$diff_base" -- . ':!package-lock.json' ':!native/Cargo.lock'; git diff HEAD -- . ':!package-lock.json' ':!native/Cargo.lock'; } \
   | grep -E '^\+' | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' \
-  | grep -vE '@(anthropic\.com|example\.(com|org)|users\.noreply\.github\.com)$|^noreply@' | sort -u || true)
+  | grep -vE '@(anthropic\.com|example\.(com|org)|users\.noreply\.github\.com)$|^noreply@' \
+  | grep -vE '@[0-9]x\.(png|jpe?g|webp)$' | sort -u || true)  # not e-mail: retina image names (icon@2x.png)
 if [[ -n "$emails" ]]; then
   echo "E-mail addresses in the changes (check they are meant to be public):"
   echo "$emails"
