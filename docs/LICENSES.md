@@ -21,8 +21,8 @@
 
 | Component | Licence | Use |
 | --------- | ------- | --- |
-| LibRaw (compiled into the binary by `rsraw-sys`) | LGPL-2.1 or CDDL-1.0; used under **CDDL-1.0** because it is linked statically (the crate's "MIT" covers only its wrapper). Ship LibRaw's source and notices with every build | RAW decoding |
-| rsraw-sys | MIT | LibRaw bindings |
+| LibRaw 0.23.0-Snapshot202611 (vendored in `native/crates/libraw-sys/vendor/LibRaw`, compiled into the binary) | LGPL-2.1 or CDDL-1.0; used under **CDDL-1.0** because it is linked statically. The unmodified source and its licence texts (`COPYRIGHT`, `LICENSE.CDDL`, `LICENSE.LGPL`) sit in that folder; ship them (or a link to them) with every build | RAW decoding |
+| libraw-sys (`native/crates/libraw-sys`) | Ours (project licence); contains no LibRaw code beyond calls to its API | Builds LibRaw with `cc`, minimal hand-written bindings |
 | wgpu, bytemuck, pollster, serde, serde_json, image | MIT or Apache-2.0 | GPU renderer, data, image decoding |
 | UniFFI | MPL-2.0 (file-level copyleft: unmodified use is fine) | Swift/Kotlin bindings |
 

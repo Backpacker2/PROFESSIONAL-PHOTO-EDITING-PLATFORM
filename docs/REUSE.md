@@ -43,7 +43,7 @@ blocked** from this environment, so model cards there could not be read: those r
 
 | Option | Licence | Latest / updated | Notes | Verdict | M |
 |---|---|---|---|---|---|
-| [rsraw-sys](https://crates.io/crates/rsraw-sys) (in use) | MIT wrapper; **bundles LibRaw 0.21.3** (LGPL-2.1 or CDDL-1.0) | 0.1.1 / 2026-03 | Compiles LibRaw **statically** from source (`build.rs`, `cc`). The crates.io "MIT" hides the LibRaw licence. LibRaw 0.21.3 is from Sep 2024: newer cameras missing | **Use now, under CDDL-1.0** (file-level copyleft allows static linking; ship LibRaw source + notices). Plan a fork/upgrade to current LibRaw for G4 | M2 |
+| [rsraw-sys](https://crates.io/crates/rsraw-sys) (replaced by our `libraw-sys`, T6) | MIT wrapper; **bundles LibRaw 0.21.3** (LGPL-2.1 or CDDL-1.0) | 0.1.1 / 2026-03 | Compiles LibRaw **statically** from source (`build.rs`, `cc`). The crates.io "MIT" hides the LibRaw licence. LibRaw 0.21.3 is from Sep 2024: newer cameras missing | **Use now, under CDDL-1.0** (file-level copyleft allows static linking; ship LibRaw source + notices). Plan a fork/upgrade to current LibRaw for G4 | M2 |
 | [craft-raw](https://github.com/storytold/craft-libs/tree/main/crates/raw) | MIT OR Apache-2.0 | git only, daily | Pure Rust, no `unsafe`, wasm-ready, DNG read **and write** | **Evaluate** as second decoder (iOS/Web builds without C++, DNG export); keep LibRaw for camera coverage | M2–M3 |
 | [rawler / dnglab](https://github.com/dnglab/dnglab) | **LGPL-2.1-only** | 0.8.0 / 2026-08 | Good DNG writer, used by RapidRAW/CalibRaw | **Ideas only** (static LGPL) | – |
 | [rawloader](https://crates.io/crates/rawloader) / imagepipe | **LGPL-2.1 / LGPL-3.0** | 2026-08 | | **Ideas only** | – |
@@ -168,7 +168,7 @@ training-data terms in [LICENSES.md](LICENSES.md) before adding a model.
 
 | Area | Decision | One-line reason | M |
 |---|---|---|---|
-| RAW decode | LibRaw via rsraw-sys (CDDL), evaluate craft-raw | Widest camera support today; pure-Rust path for iOS/web later | M2 |
+| RAW decode | LibRaw via our `libraw-sys` (vendored snapshot, CDDL), evaluate craft-raw | Widest camera support today; pure-Rust path for iOS/web later | M2 |
 | DNG write | craft-raw `dngwrite` (evaluate) else own | rawler is LGPL | M3 |
 | Develop pipeline | **Own** (port of TS engine, golden-tested) | Our look must match the web app and Lightroom presets; no library does that | M3 |
 | Catalogue | rusqlite bundled + FTS5 | Proven, local, same everywhere | M4 |
@@ -197,7 +197,7 @@ training-data terms in [LICENSES.md](LICENSES.md) before adding a model.
 | `hdr/*`, `panorama/*` | **Port**; compare with LightCraft `crates/merge` (MIT/Apache) before porting | Ours is tested; LightCraft's may be more complete |
 | `sync/engine.ts`, `sync/merge.ts` | **Port** logic; replace Supabase side with iroh transport | Merge rules already tested |
 | `catalog/*` (IndexedDB) | **Replace storage** with rusqlite; port `query.ts`/`keywords.ts` semantics | SQLite + FTS5 does search better |
-| `raw/rawDecoder.ts` (libraw-wasm) | **Replace** with rsraw-sys | Native LibRaw, same settings |
+| `raw/rawDecoder.ts` (libraw-wasm) | **Replace** with pe-raw (`libraw-sys`) | Native LibRaw, same settings |
 | `import/metadata.ts`, `import/cr3.ts` (exifr) | **Replace** with kamadak-exif / nom-exif | Maintained crates |
 | `export/icc.ts` | **Replace** with moxcms profile builders | Same profiles, less code |
 | `export/resize.ts` | **Replace** with fast_image_resize (golden test vs TS output) | SIMD speed |

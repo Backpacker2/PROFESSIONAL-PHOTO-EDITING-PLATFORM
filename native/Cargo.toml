@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pe-develop", "crates/pe-raw", "crates/pe-ffi", "crates/pe-cli"]
+members = ["crates/libraw-sys", "crates/pe-develop", "crates/pe-raw", "crates/pe-ffi", "crates/pe-cli"]
 
 [workspace.package]
 edition = "2021"
@@ -15,7 +15,7 @@ wgpu = "31"
 pollster = "1"
 bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
-rsraw-sys = "0.1.1"
+libraw-sys = { path = "crates/libraw-sys" }
 uniffi = "0.33"
 
 [profile.release]

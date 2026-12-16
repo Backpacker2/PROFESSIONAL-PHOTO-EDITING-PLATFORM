@@ -8,12 +8,13 @@
 //! LibRaw is used under its CDDL-1.0 / LGPL-2.1 licence; see docs/LICENSES.md.
 
 use std::ffi::CStr;
+use std::mem::MaybeUninit;
 use std::path::Path;
 use std::time::Instant;
 
 use pe_develop::color::{apply_mat3, conversion_matrix, decode, ColorSpace};
 use pe_develop::LinearImage;
-use rsraw_sys as lr;
+use libraw_sys as lr;
 
 #[derive(Debug)]
 pub enum OpenError {
@@ -77,7 +78,7 @@ pub fn open_file(path: &Path, options: OpenOptions) -> Result<OpenedPhoto, OpenE
     }
 }
 
-/// LibRaw's version string, e.g. "0.21.3-Release".
+/// LibRaw's version string, e.g. "0.23.0-Snapshot202611".
 pub fn libraw_version() -> String {
     unsafe { CStr::from_ptr(lr::libraw_version()) }.to_string_lossy().into_owned()
 }
@@ -114,17 +115,17 @@ pub fn decode_raw(bytes: &[u8], options: OpenOptions) -> Result<OpenedPhoto, Ope
         if code != 0 {
             return Err(libraw_error("open", code));
         }
-        let p = &mut (*handle.0).params;
         // Same settings as rawDecoder.ts.
-        p.half_size = options.half_size as i32;
-        p.use_camera_wb = 1;
-        p.output_color = 8; // Rec.2020
-        p.output_bps = 16;
-        p.gamm[0] = 1.0;
-        p.gamm[1] = 1.0;
-        p.no_auto_bright = 1;
-        p.highlight = 2; // blend
-        p.user_qual = 3; // AHD
+        let p = handle.0;
+        lr::pe_libraw_set_half_size(p, options.half_size as i32);
+        lr::pe_libraw_set_use_camera_wb(p, 1);
+        lr::libraw_set_output_color(p, lr::OUTPUT_COLOR_REC2020);
+        lr::libraw_set_output_bps(p, 16);
+        lr::libraw_set_gamma(p, 0, 1.0);
+        lr::libraw_set_gamma(p, 1, 1.0);
+        lr::libraw_set_no_auto_bright(p, 1);
+        lr::libraw_set_highlight(p, lr::HIGHLIGHT_BLEND);
+        lr::libraw_set_demosaic(p, lr::DEMOSAIC_AHD);
         let code = lr::libraw_unpack(handle.0);
         if code != 0 {
             return Err(libraw_error("unpack", code));
@@ -144,7 +145,9 @@ pub fn decode_raw(bytes: &[u8], options: OpenOptions) -> Result<OpenedPhoto, Ope
         let result = if bits != 16 || colors < 3 || (m.data_size as usize) < n * colors * 2 {
             Err(OpenError::LibRaw { step: "make_mem_image", code: -1, message: format!("unexpected output: {colors} colours, {bits} bits") })
         } else {
-            let samples = std::slice::from_raw_parts(m.data.as_ptr().cast::<u16>(), n * colors);
+            // `data` is declared as one byte but holds `data_size` bytes: index it through the
+            // raw pointer, not through the reference.
+            let samples = std::slice::from_raw_parts(std::ptr::addr_of!((*mem).data).cast::<u16>(), n * colors);
             let mut data = Vec::with_capacity(n * 4);
             for px in samples.chunks_exact(colors) {
                 data.extend_from_slice(&[px[0] as f32 / 65535.0, px[1] as f32 / 65535.0, px[2] as f32 / 65535.0, 1.0]);
@@ -153,15 +156,16 @@ pub fn decode_raw(bytes: &[u8], options: OpenOptions) -> Result<OpenedPhoto, Ope
         };
         lr::libraw_dcraw_clear_mem(mem);
         let data = result?;
-        let idata = &(*handle.0).idata;
-        let other = &(*handle.0).other;
+        let mut meta = MaybeUninit::<lr::pe_libraw_photo_info>::uninit();
+        lr::pe_libraw_get_photo_info(handle.0, meta.as_mut_ptr());
+        let meta = meta.assume_init();
         let info = PhotoInfo {
-            make: c_string(&idata.make),
-            model: c_string(&idata.model),
-            iso: other.iso_speed,
-            shutter: other.shutter,
-            aperture: other.aperture,
-            focal_length: other.focal_len,
+            make: c_string(&meta.make),
+            model: c_string(&meta.model),
+            iso: meta.iso_speed,
+            shutter: meta.shutter,
+            aperture: meta.aperture,
+            focal_length: meta.focal_len,
         };
         Ok(OpenedPhoto {
             image: LinearImage { width: w, height: h, data },
