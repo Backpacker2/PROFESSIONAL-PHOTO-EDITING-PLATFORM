@@ -1,0 +1,29 @@
+# Installs the Rust version pinned in native/rust-toolchain.toml and makes it the toolchain of every
+# later step of the job (RUSTUP_TOOLCHAIN), so the app in src-tauri/ is built with the same version
+# as the Rust core.
+name: Set up Rust
+description: Install the pinned Rust toolchain plus extra compilation targets
+inputs:
+  targets:
+    description: Extra targets, separated by spaces (e.g. "aarch64-linux-android")
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Rust toolchain
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        toolchain=$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' native/rust-toolchain.toml)
+        if [[ -z "$toolchain" ]]; then
+          echo "::error file=native/rust-toolchain.toml::no channel found"
+          exit 1
+        fi
+        rustup toolchain install "$toolchain" --profile minimal --no-self-update
+        for target in $TARGETS; do
+          rustup target add --toolchain "$toolchain" "$target"
+        done
+        echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+        rustc "+$toolchain" --version

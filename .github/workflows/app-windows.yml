@@ -1,0 +1,103 @@
+# The installable app (src-tauri/) on Windows (MSVC): builds the NSIS setup .exe and the .msi and
+# uploads them as artefacts. Unsigned: SmartScreen asks once (More info → Run anyway).
+name: app-windows
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "src-tauri/**"
+      - "native/crates/**"
+      - "native/Cargo.lock"
+      - "native/rust-toolchain.toml"
+      - "scripts/*.mjs"
+      - "third_party/**"
+      - "tests/tauri/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.ts"
+      - "tsconfig.json"
+      - ".github/actions/setup-rust/**"
+      - ".github/workflows/app-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-rust
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.23.5"
+          cache: npm
+
+      # Also keeps the WiX and NSIS tools that the Tauri CLI downloads on its first bundle.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/AppData/Local/tauri/
+            src-tauri/target/
+            !src-tauri/target/release/bundle
+          key: app-windows-${{ hashFiles('src-tauri/Cargo.lock', 'native/rust-toolchain.toml') }}
+          restore-keys: app-windows-
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Build the app and the installers (npm run tauri:build)
+        run: npm run tauri:build
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@v5
+        with:
+          name: photo-editor-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      # Experimental until it has passed once: tauri-driver drives WebView2 through Microsoft Edge
+      # WebDriver, whose version must match the WebView2 runtime. Both versions are printed.
+      - name: Install tauri-driver and Edge WebDriver (smoke test, experimental)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $webview2 = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          Write-Output "WebView2 runtime: $((Get-ItemProperty $webview2).pv)"
+          & "$env:EDGEWEBDRIVER\msedgedriver.exe" --version
+          Add-Content $env:GITHUB_PATH $env:EDGEWEBDRIVER
+          cargo install tauri-driver --locked --version 2.0.6
+
+      - name: Smoke test of the built app (npm run test:tauri, experimental)
+        continue-on-error: true
+        run: npm run test:tauri
+
+      - name: Upload the smoke test screenshot
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-smoke-screenshot
+          path: test-results/tauri-smoke.png
+          if-no-files-found: ignore
+          retention-days: 7
