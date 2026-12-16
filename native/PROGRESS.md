@@ -1,7 +1,41 @@
-# Native proof of concept (Rust + Swift): progress
+# Task board: native product (Rust core + Tauri shell)
 
-Branch: `claude/rust-poc`. Plan and background: [../docs/NATIVE_PLAN.md](../docs/NATIVE_PLAN.md) (phase A).
-This file is the hand-over between sessions/agents: update it with every commit.
+Branch: `claude/rust-poc`. The boss (lead agent) owns this file: agents report back, the boss
+updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) · goals:
+[../docs/GOALS.md](../docs/GOALS.md) · plan: [../docs/NATIVE_PLAN.md](../docs/NATIVE_PLAN.md) §10.
+
+## Milestones
+
+| Milestone | Meaning | State |
+|-----------|---------|-------|
+| A | Proof of concept: Rust core (decode + develop CPU/GPU) + Swift shell | Rust part done; Swift untested (no Mac yet) |
+| M1 | Usable everywhere: Tauri 2 shell with the existing UI, local-only build, all 4 platforms | in progress |
+| M2 | Rust engine inside the app: RAW decode, render, export through the Rust core | todo |
+| M3 | Full develop pipeline in Rust (all panels, masks, healing) with golden tests | in progress |
+| M4 | Catalogue in SQLite + sidecars, originals stay where they are | todo |
+| M5 | Local AI (masks, object removal, text search) via ONNX | todo |
+| M6 | Peer-to-peer sync between own devices, encrypted, no server | todo |
+
+## Open tasks
+
+| ID | Task | Milestone | Owner | State |
+|----|------|-----------|-------|-------|
+| T1 | Tauri 2 shell around the existing Next.js UI; local-only product build (no Supabase/Stripe/cloud AI); Linux build verified; build docs for Windows/macOS/Android/iOS | M1 | agent | in progress |
+| T2 | Port the rest of colorStage (HSL mixer, B&W, point colour, colour grading, calibration) and finalStage (vignette, grain) to pe-develop, CPU + WGSL, golden-tested | M3 | agent | in progress |
+| T3 | Reuse research: LightCraft, RAWmakase, RapidRAW (ideas), Rust crates for catalogue/XMP/EXIF/encoders/ICC/AI → docs/REUSE.md | all | agent | in progress |
+| T4 | Verify the Swift app on a Mac (owner, later) or a macOS CI runner (blocked: runner not acquired) | A | owner | blocked |
+| T5 | Check that GitHub Actions runs at all on this repo (Linux job); needed for Windows/Android CI | M1 | boss | todo |
+
+## Reflection log
+
+One entry per finished task: what went well, what not, what changes.
+
+- **Phase A (Rust core).** Golden data from the TypeScript renderer made the port verifiable to
+  6e-8; worth repeating for every stage. Swift could not be compiled here and the macOS runner was
+  never acquired: verify platform code in CI early, and prefer a shell (Tauri) that can be built
+  and tested on Linux.
+
+## Phase A details
 
 ## Goal of phase A (go/no-go)
 

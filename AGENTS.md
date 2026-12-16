@@ -15,3 +15,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Working method (owner's standing instructions)
+
+Every session and agent follows [docs/WORKING_METHOD.md](docs/WORKING_METHOD.md): the end goal (a free,
+fully local product on macOS, iPhone, Android and Windows), the boss/agent loop, the code
+requirements, and the secret check before every push. Goals: [docs/GOALS.md](docs/GOALS.md).
+Task board: [native/PROGRESS.md](native/PROGRESS.md).

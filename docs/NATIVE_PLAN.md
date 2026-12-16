@@ -249,3 +249,48 @@ De huidige webversie blijft ondertussen gewoon werken; de native versie groeit e
 - Swift ↔ Rust: [UniFFI-opzet (jffi)](https://docs.rs/crate/jffi/0.4.25),
   [voorbeeld gedeelde Rust-kern voor SwiftUI/Compose](https://docs.rs/crate/kymostudio-core/0.4.10/source/src/ffi.rs)
 - Kleurbeheer: [lcms2](https://docs.rs/crate/lcms2/latest)
+
+---
+
+## 10. Update december 2026: platformkeuze en hergebruik
+
+**Eindeis van de eigenaar:** werkend op MacBook, iPhone, Android en Windows, volledig lokaal,
+niets kost geld. Werkwijze: [WORKING_METHOD.md](WORKING_METHOD.md); doelen: [GOALS.md](GOALS.md).
+
+**Besluit: Tauri 2 als schil voor alle vier de platformen, met de bestaande React-interface, op de
+gedeelde Rust-kern.**
+
+- Tauri 2 bouwt voor Windows, macOS, Linux, Android en iOS vanuit één project; de huidige
+  interface (workspaces, panelen, bibliotheek, ~50 % van de code) wordt hergebruikt in plaats van
+  vier keer opnieuw gebouwd. RapidRAW bewijst dat Rust + Tauri + React werkt voor een RAW-editor,
+  inclusief Android.
+- Zwaar werk (RAW, render, export, catalogus, AI) verhuist stap voor stap van TypeScript/WASM naar
+  de Rust-kern (`native/crates`), elke stap bewezen gelijk met golden tests.
+- Risico: groot binair verkeer tussen Rust en de webview is traag op Windows (~200 ms per 10 MB
+  gemeld). Aanpak: pixels blijven in Rust; het scherm krijgt een kleine preview, en later rendert
+  wgpu direct in het venster onder de webview (RapidRAW deed dit ook).
+- De SwiftUI-app (`native/apple`) blijft als experiment voor een volledig native Apple-versie,
+  maar is niet meer het hoofdspoor.
+- Wat geen geld kost voor de gebruiker: alle software. Kanttekening voor de eigenaar: voor de App
+  Store is een Apple Developer-account nodig (€99/jaar); op je eigen iPhone kan het gratis via
+  Xcode (7 dagen geldig per installatie). Android en Windows: gratis te verspreiden.
+
+**Hergebruik (eerste onderzoek):**
+
+| Project | Licentie | Gebruik |
+|---------|----------|---------|
+| RapidRAW (Rust, Tauri, React) | AGPL-3.0 | Alleen ideeën/architectuur; code overnemen maakt ons product AGPL |
+| LightCraft (pure Rust) | Apache-2.0 | Onderdelen mogelijk herbruikbaar: te onderzoeken |
+| RAWmakase (Rust) | MIT | Onderdelen mogelijk herbruikbaar: te onderzoeken |
+| LibRaw | LGPL-2.1 / CDDL-1.0 | In gebruik (rsraw-sys) |
+| wgpu, UniFFI, image, lcms2/moxcms, ort | MIT/Apache | In gebruik of gepland |
+
+**Nieuwe mijlpalen** (de takenlijst staat in [../native/PROGRESS.md](../native/PROGRESS.md)):
+
+1. **M1 Overal bruikbaar:** Tauri-schil met de bestaande interface, lokale build zonder
+   Supabase/Stripe/cloud-AI, builds voor alle vier de platformen.
+2. **M2 Rust-motor erin:** RAW-decodering, render en export via de Rust-kern in de Tauri-app.
+3. **M3 Volledige develop-pipeline in Rust:** alle panelen, maskers, healing; golden tests.
+4. **M4 Catalogus:** SQLite + sidecar-bestanden, originelen blijven op hun plek.
+5. **M5 Lokale AI:** maskers, objecten verwijderen, zoeken op tekst (ONNX via `ort`).
+6. **M6 Eigen apparaten als cloud:** peer-to-peer sync, versleuteld, zonder server.
