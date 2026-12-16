@@ -20,7 +20,7 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 
 | ID | Task | Milestone | Owner | State |
 |----|------|-----------|-------|-------|
-| T1 | Tauri 2 shell around the existing Next.js UI; local-only product build (no Supabase/Stripe/cloud AI); Linux build verified; build docs for Windows/macOS/Android/iOS | M1 | agent | in progress |
+| T1 | Tauri 2 shell (`src-tauri/`) around the static export of the UI; local-only build (`BUILD_TARGET=local`: no billing/sync/cloud AI); CSP incl. workers | M1 | agent | done: Linux .deb/.rpm/AppImage build, WebDriver smoke test (`npm run test:tauri`) passes incl. RAW import; Android blocked here (dl.google.com); steps per platform in `src-tauri/README.md` |
 | T2 | Colour mixer, B&W, point colour, grading, calibration, vignette, grain, all 9 profiles in pe-develop (CPU + WGSL) | M3 | agent | done: 54 golden cases, CPU vs TS max diff 0, GPU vs CPU ≤ 7.2e-6 |
 | T9 | Blur-based passes in pe-develop: clarity, texture, sharpening, noise reduction, dehaze (separate GPU passes), golden-tested | M3 | agent | in progress |
 | T10 | Crop and geometry/optics (output size ≠ source size; asserts in gpu.rs mark the hook) | M3 | agent | todo |
@@ -28,9 +28,13 @@ updates it. How we work: [../docs/WORKING_METHOD.md](../docs/WORKING_METHOD.md) 
 | T3 | Reuse research → [docs/REUSE.md](../docs/REUSE.md) | all | agent | done |
 | T4 | Verify the Swift app on a Mac (owner, later) or a macOS CI runner (blocked: runner not acquired) | A | owner | blocked |
 | T5 | Linux CI for the Rust core (`native-linux.yml`): tests incl. GPU on llvmpipe, clippy, FFI smoke | M1 | boss | done: Actions works on Linux; only macOS runners are not acquired. Rust pinned to 1.97.0 (`native/rust-toolchain.toml`) after CI's newer clippy failed |
-| T6 | Upgrade LibRaw to the current release (rsraw-sys bundles 0.21.3 from 2024): fork/vendor or own -sys crate; LibRaw source + CDDL notice shipped with builds | M2 | agent | todo |
+| T6 | Own `libraw-sys` crate vendoring LibRaw 0.23.0-Snapshot202611 (master 81b02b2d, pinned SHA-256), hand-written bindings, no bindgen | M2 | agent | done: all fixtures decode; fixes the Sony FX30 colour matrix and edge crop; MinGW cross-build links; MSVC/iOS/Android not built yet |
 | T7 | Evaluate LightCraft craft-libs (craft-raw, craft-metadata, craft-cms; MIT/Apache, pin a commit) against our golden tests and fixtures | M2–M4 | agent | todo |
 | T8 | Export in Rust: encoders (image/png/tiff, jpeg-encoder, image-webp), ICC via moxcms, resize via fast_image_resize (golden test vs export/resize.ts) | M2 | agent | todo |
+| T12 | M2: Rust engine inside the Tauri app: `src-tauri` uses pe-raw/pe-develop through Tauri commands (open RAW → render preview → binary frame to the page), feature-detected in the UI so the browser build keeps the WASM/WebGL path | M2 | agent | in progress |
+| T13 | CI for all platforms with free GitHub runners: Tauri Linux build + `test:tauri` under xvfb; Windows (MSVC) app build + native tests; Android APK on ubuntu (runner has the SDK/NDK preinstalled, so dl.google.com is not needed); upload artefacts | M1 | agent | in progress |
+| T14 | Drop the unreachable cloud libraries (Supabase, Anthropic) from the local bundle | M1 | agent | todo |
+| T15 | zlib in libraw-sys (deflate/HDR-merge DNGs) | M2 | agent | todo |
 
 ## Reflection log
 
@@ -51,6 +55,15 @@ One entry per finished task: what went well, what not, what changes.
   diff from 6e-8 to exactly 0; golden tests also surfaced a real TS bug (T11). The agent split CPU
   and WGSL into one module per stage: keep that structure. Big commits are hard to avoid when CPU,
   GPU and golden data must change together; acceptable when tests stay green.
+
+- **T6 (LibRaw).** Pixel-comparing old vs new decodes on our own fixtures found a real colour bug
+  in the old LibRaw (FX30 fell back to the FX3 matrix): keeping LibRaw current pays off. Opaque
+  `libraw_data_t` + a tiny C shim avoids per-target bindgen layouts. Vendored upstream source
+  contains author e-mails; `check-secrets.sh` now skips the vendor tree.
+- **T1 (Tauri).** Reading Tauri's source found that its CSP only covers HTML, so workers would have
+  run without a policy; fixed and proven with a failing experiment. The smoke test drives the real
+  app. Android, macOS, iOS and Windows remain unproven here: T13 moves those builds to CI runners,
+  which do have the Android SDK, instead of waiting for a local toolchain.
 
 ## Phase A details
 
