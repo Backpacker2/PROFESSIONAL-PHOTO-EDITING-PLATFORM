@@ -2,6 +2,7 @@ import { localFieldsAsUtc } from "@/lib/time";
 import type { PhotoMetadata } from "@/modules/catalog/types";
 import { linear16ToWorkingResized } from "@/modules/develop/pipeline/convert";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
+import { loadLibRaw, type LibRawInstance } from "./libraw";
 
 /**
  * RAW development front-end: LibRaw (WebAssembly, in its own Web Worker) performs
@@ -38,25 +39,15 @@ export interface DecodedRaw {
 // 5 XYZ, 6 ACES, 7 DCI-P3, 8 Rec.2020).
 const OUTPUT_REC2020 = 8;
 
-type LibRawInstance = {
-  open(bytes: BufferSource, settings?: Record<string, unknown>): Promise<void>;
-  metadata(full?: boolean): Promise<Record<string, unknown> | undefined>;
-  imageData(): Promise<{ width: number; height: number; colors: number; bits: number; data: Uint8Array | Uint16Array } | undefined>;
-  thumbnailData(): Promise<{ data: Uint8Array; format: string } | undefined>;
-  dispose(): void;
-};
-
 /**
  * LibRaw is served as static files (copied by scripts/copy-vendor.mjs) and loaded without
  * the bundler: its Emscripten worker spawns workers of itself, which the bundler cannot chunk.
  */
 const LIBRAW_URL = "/vendor/libraw/index.js";
 
-async function createLibRaw(): Promise<LibRawInstance> {
-  const { default: LibRaw } = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ LIBRAW_URL)) as {
-    default: new () => LibRawInstance;
-  };
-  return new LibRaw();
+/** Missing decoder files become a RawDecoderMissingError instead of a vague browser error. */
+function createLibRaw(): Promise<LibRawInstance> {
+  return loadLibRaw(LIBRAW_URL);
 }
 
 function metadataFromLibRaw(m: Record<string, unknown> | undefined): PhotoMetadata {
