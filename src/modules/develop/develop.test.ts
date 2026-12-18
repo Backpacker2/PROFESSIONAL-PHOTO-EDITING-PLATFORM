@@ -341,3 +341,16 @@ describe("crop aspect", () => {
     expect(cropToAspect(full, "original", 6000, 4000)).toMatchObject({ left: 0, right: 1, top: 0, bottom: 1 });
   });
 });
+
+describe("memory", () => {
+  it("renders on the CPU without changing the source it was given", () => {
+    const img = testImage();
+    const before = img.data.slice();
+    const { out } = render(img, (s) => {
+      s.light.exposure = 0.5;
+    });
+    expect(out).not.toBe(img);
+    expect(img.data).toEqual(before);
+  });
+
+});
