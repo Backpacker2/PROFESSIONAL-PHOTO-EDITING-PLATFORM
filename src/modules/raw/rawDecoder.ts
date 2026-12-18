@@ -1,6 +1,6 @@
 import { localFieldsAsUtc } from "@/lib/time";
 import type { PhotoMetadata } from "@/modules/catalog/types";
-import { linear16ToWorking } from "@/modules/develop/pipeline/convert";
+import { linear16ToWorkingResized } from "@/modules/develop/pipeline/convert";
 import type { FloatImage } from "@/modules/develop/pipeline/image";
 
 /**
@@ -15,10 +15,20 @@ export interface RawDecodeOptions {
   halfSize?: boolean;
   /** Highlight reconstruction mode: 0 clip, 1 unclip, 2 blend (default), 3-9 rebuild. */
   highlightMode?: number;
+  /** Long-side limit of the returned image; it is downscaled while converting (default: none). */
+  maxSize?: number;
+  /**
+   * Hand `bytes` over to the decoder instead of copying them: the caller must not use them
+   * afterwards (their buffer is moved to the decoder's worker). Saves a copy of the file.
+   */
+  transfer?: boolean;
 }
 
 export interface DecodedRaw {
   image: FloatImage;
+  /** Size LibRaw decoded at (half the sensor size with halfSize), before any maxSize downscale. */
+  decodedWidth: number;
+  decodedHeight: number;
   metadata: PhotoMetadata;
   /** Embedded camera preview (usually JPEG), when the file has one. */
   thumbnail?: { data: Uint8Array; format: string };
@@ -94,10 +104,10 @@ export async function readRawPreview(bytes: Uint8Array): Promise<{ metadata: Pho
 }
 
 /** Fully develops RAW data into a linear working-space image. */
-export async function decodeRaw(bytes: Uint8Array, options: RawDecodeOptions = {}): Promise<DecodedRaw> {
+export async function decodeRaw(bytes: Uint8Array<ArrayBuffer>, options: RawDecodeOptions = {}): Promise<DecodedRaw> {
   const raw = await createLibRaw();
   try {
-    await raw.open(bytes.slice(), {
+    await raw.open(options.transfer ? bytes : bytes.slice(), {
       halfSize: options.halfSize ?? false,
       useCameraWb: true,
       outputColor: OUTPUT_REC2020,
@@ -110,8 +120,8 @@ export async function decodeRaw(bytes: Uint8Array, options: RawDecodeOptions = {
     const meta = await raw.metadata(true);
     const data = await raw.imageData();
     if (!data || !(data.data instanceof Uint16Array)) throw new Error("LibRaw returned no 16-bit image data.");
-    const image = linear16ToWorking(data.data, data.width, data.height, "rec2020", data.colors);
-    return { image, metadata: metadataFromLibRaw(meta) };
+    const image = linear16ToWorkingResized(data.data, data.width, data.height, "rec2020", data.colors, options.maxSize ?? Infinity);
+    return { image, decodedWidth: data.width, decodedHeight: data.height, metadata: metadataFromLibRaw(meta) };
   } finally {
     raw.dispose();
   }
